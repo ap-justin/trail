@@ -164,6 +164,23 @@ describe("waiting items in the lists", () => {
     expect(describedBy("TRL-68")).toHaveLength(2);
   });
 
+  test.each([
+    ["null", null],
+    ["empty", ""],
+  ])(
+    "a waiting row with %s ask shows no ask paragraph and describes itself by two ids that exist",
+    (_, ask) => {
+      renderLists([{ ...waiting, ask }]);
+      const link = phoneLink("TRL-67");
+      // the person still shows; only the ask paragraph is absent, in both lists
+      expect(document.querySelectorAll("[data-waiting-mark]")).toHaveLength(2);
+      expect(document.querySelector("p")).toBeNull();
+      const ids = (link.getAttribute("aria-describedby") ?? "").split(" ");
+      expect(ids).toHaveLength(2);
+      for (const id of ids) expect(document.getElementById(id)).not.toBeNull();
+    },
+  );
+
   test("a long unbroken token in an ask wraps within its two lines instead of running past the row", async () => {
     const ask = `Approve https://github.com/trail/trail/pull/1234/files${"-x".repeat(40)}`;
     const { container } = renderLists([{ ...waiting, ask }]);

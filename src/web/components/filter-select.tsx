@@ -93,9 +93,10 @@ export function FilterSelect<T extends string>({
           </SelectTrigger>
         </div>
       ) : (
-        // whole by default, so a row too narrow wraps it. A chosen name is the one part that
-        // gives way: the lead sits outside SelectValue, whose vendored line-clamp-1 makes it
-        // overflow:hidden and so free to shrink to nothing, and only the name is inside it.
+        // whole by default, so a row too narrow wraps it; a chosen name truncates at max-w-48
+        // either way. With a lead the chip also gives way, and only the name does: the lead
+        // sits outside SelectValue, whose vendored line-clamp-1 makes it overflow:hidden and
+        // so free to shrink to nothing, and only the name is inside it.
         <SelectTrigger
           aria-label={label}
           className={cn("font-medium", leadShown ? "min-w-0" : "shrink-0")}
@@ -110,7 +111,6 @@ export function FilterSelect<T extends string>({
             {(chosen: T | null) => {
               const item = chosenItem(chosen);
               if (!item || item.value === null) return allLabel;
-              if (!chipLead) return item.label;
               return (
                 <span className="max-w-48 min-w-0 truncate">{item.label}</span>
               );

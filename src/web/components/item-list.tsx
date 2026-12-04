@@ -308,7 +308,7 @@ export function ItemFilterBar({
         counts={typeCounts}
         belowLg={sheet !== undefined}
       />
-      {/* chips that don't fit wrap; only a chosen name gives way, see FilterSelect */}
+      {/* chips that don't fit wrap; a chosen name truncates at a cap, see FilterSelect */}
       <div
         className={cn(
           "flex min-w-0 items-center gap-2 max-lg:px-4 max-lg:pt-3 lg:mb-0.5 lg:ml-auto lg:flex-wrap",

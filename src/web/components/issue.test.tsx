@@ -1718,6 +1718,20 @@ describe("waiting on a person", () => {
     expect(getComputedStyle(quoted).minWidth).toBe("0px");
   });
 
+  test("a long unbroken name wraps inside the callout's name line", async () => {
+    const waitingOn = `Maximiliana${"-Featherstonehaugh".repeat(8)}`;
+    const { container } = renderIssue({
+      issue: ready(waitingIssue({ waitingOn })),
+    });
+    onTestFinished(await applyCompiledCss(container));
+    const callout = screen.getByRole("region", {
+      name: `Waiting on ${waitingOn}`,
+    });
+    const nameLine = callout.querySelector("p") as HTMLElement;
+    expect(nameLine).toHaveTextContent(`Waiting on ${waitingOn}`);
+    expect(getComputedStyle(nameLine).overflowWrap).toBe("break-word");
+  });
+
   test("the rail names whom after Status at lg, and after Priority below", () => {
     renderIssue({ issue: ready(waitingIssue()) });
     const props = screen.getByRole("region", { name: "Properties" });

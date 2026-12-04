@@ -52,9 +52,13 @@ describe("FilterSelect as a chip", () => {
     expect(within(chip).queryByTestId("before-a")).toBeNull();
   });
 
-  test("without a lead, chosen or not, the chip keeps its width so a narrow row wraps it rather than clipping it", async () => {
-    for (const value of [null, "a"]) {
-      const { container, unmount } = render(
+  test.each([
+    ["nothing chosen", null],
+    ["something chosen", "a"],
+  ])(
+    "without a lead, with %s, the chip keeps its width so a narrow row wraps it rather than clipping it",
+    async (_, value) => {
+      const { container } = render(
         <FilterSelect
           label="Filter by bot"
           allLabel="All bots"
@@ -64,12 +68,31 @@ describe("FilterSelect as a chip", () => {
           onChange={vi.fn()}
         />,
       );
-      const removeCss = await applyCompiledCss(container);
+      onTestFinished(await applyCompiledCss(container));
       const chip = screen.getByRole("combobox", { name: "Filter by bot" });
       expect(getComputedStyle(chip).flexShrink).toBe("0");
-      removeCss();
-      unmount();
-    }
+    },
+  );
+
+  test("without a lead, a long chosen name truncates at a cap, so the whole chip still fits a row", async () => {
+    const long =
+      "Release coordination bot for the northern desk, nightly builds and staged rollouts";
+    const { container } = render(
+      <FilterSelect
+        label="Filter by bot"
+        allLabel="All bots"
+        icon={FolderIcon}
+        options={[{ value: "long", label: long }]}
+        value="long"
+        onChange={vi.fn()}
+      />,
+    );
+    onTestFinished(await applyCompiledCss(container));
+    const chip = screen.getByRole("combobox", { name: "Filter by bot" });
+    const shown = within(chip).getByText(long);
+    expect(shown).toHaveClass("max-w-48");
+    expect(getComputedStyle(shown).minWidth).toBe("0px");
+    expect(getComputedStyle(shown).textOverflow).toBe("ellipsis");
   });
 
   test("a value gone from the options reads as the All label", () => {
@@ -138,6 +161,27 @@ describe("WaitingOnSelect as a chip", () => {
     expect(chip).toHaveTextContent("Waiting on");
     expect(chip).not.toHaveTextContent(name);
     onTestFinished(await applyCompiledCss(container));
+    expect(getComputedStyle(chip).flexShrink).toBe("0");
+  });
+
+  // WaitingOnSelect itself keeps a name no longer listed (it adds it as an option), so the
+  // value-gone state is FilterSelect's own, reached with a chipLead
+  test("a chipLead chip whose value is gone from the options reads as the All label, with no lead and its width kept", async () => {
+    const { container } = render(
+      <FilterSelect
+        label="Filter by waiting on"
+        allLabel="Waiting on"
+        chipLead="Waiting on"
+        icon={FolderIcon}
+        options={options}
+        value="gone"
+        onChange={vi.fn()}
+      />,
+    );
+    onTestFinished(await applyCompiledCss(container));
+    const chip = screen.getByRole("combobox", { name: "Filter by waiting on" });
+    expect(chip.textContent).toBe("Waiting on▼");
+    expect(within(chip).getAllByText("Waiting on")).toHaveLength(1);
     expect(getComputedStyle(chip).flexShrink).toBe("0");
   });
 });
