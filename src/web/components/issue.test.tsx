@@ -7,12 +7,21 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import {
   IssueBreadcrumb,
   IssueView,
   type IssueViewProps,
 } from "@/components/issue";
+import { applyCompiledCss } from "@/test/compiled-css";
 import {
   alpha,
   beta,
@@ -1668,6 +1677,45 @@ describe("waiting on a person", () => {
         .getByRole("heading", { level: 1 })
         .compareDocumentPosition(callout) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+
+  test("the callout is named by its first line, and its hourglass sits in a box one line tall", () => {
+    renderIssue({ issue: ready(waitingIssue()) });
+    const callout = screen.getByRole("region", { name: "Waiting on Justin" });
+    expect(callout).not.toHaveAttribute("aria-label");
+    const first = callout.querySelector("p") as HTMLElement;
+    expect(callout).toHaveAttribute("aria-labelledby", first.id);
+    expect(first).toHaveTextContent("Waiting on Justin");
+    const icon = callout.querySelector("svg") as SVGElement;
+    expect(icon).not.toHaveClass("mt-0.5");
+    expect(icon.parentElement).toHaveClass("h-lh", "items-center");
+  });
+
+  test("a long unbroken token in the ask wraps inside the callout and in a quoted ask", async () => {
+    const url = `https://github.com/trail/trail/pull/1234/files${"-x".repeat(40)}`;
+    const { container } = renderIssue({
+      issue: ready(
+        waitingIssue({
+          ask: `Approve ${url}`,
+          timeline: [
+            waitEntry("a1", "2026-11-10T09:00:00.000Z", { ask: `See ${url}` }),
+            waitEntry("a2", since, { ask: `Approve ${url}` }),
+          ],
+        }),
+      ),
+    });
+    onTestFinished(await applyCompiledCss(container));
+    const callout = screen.getByRole("region", { name: "Waiting on Justin" });
+    expect(
+      getComputedStyle(within(callout).getByText(`Approve ${url}`))
+        .overflowWrap,
+    ).toBe("break-word");
+    const quoted = within(
+      document.querySelector('[data-entry-id="a1"]') as HTMLElement,
+    ).getByText(`See ${url}`);
+    expect(getComputedStyle(quoted).overflowWrap).toBe("break-word");
+    // a flex item: without min-width 0 its min-content is the whole token
+    expect(getComputedStyle(quoted).minWidth).toBe("0px");
   });
 
   test("the rail names whom after Status at lg, and after Priority below", () => {

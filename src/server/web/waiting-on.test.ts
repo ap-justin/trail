@@ -1,8 +1,11 @@
+import { and, eq } from "drizzle-orm";
 import { expect, test } from "vitest";
+import { issue } from "../db/schema.js";
 import { atFakeTimeAsync, setupTestApp } from "../test-app.js";
 import { type Body, webSeed } from "./test-seed.js";
+import { waitingOnYouQuery } from "./waiting-on.js";
 
-const { request, addMember, addProject, bot } = setupTestApp();
+const { request, addMember, addProject, auth, bot, db } = setupTestApp();
 const seed = webSeed(request);
 
 /** Makes item `key` wait on `name` with `ask`, as the test bot. */
@@ -88,6 +91,54 @@ test("someone else's items, items in products the viewer can't see, and done ite
   expect(
     body.groups.flatMap((g: Body) => g.items.map((i: Body) => i.key)),
   ).toEqual([mine]);
+});
+
+test("a closed item is left out even when a write past the service leaves its wait", async () => {
+  const product = addProject("closed");
+  const open = await seed.item(product.key, "todo");
+  await wait(open, "Cleo", "Still open");
+  const closed = await seed.item(product.key, "todo");
+  await wait(closed, "Cleo", "Closed under me");
+  // no CHECK ties a closed status to no wait: only updateItem and the import clear it
+  db.update(issue)
+    .set({ status: "canceled", completedAt: new Date() })
+    .where(
+      and(
+        eq(issue.productId, product.id),
+        eq(issue.number, Number(closed.split("-")[1])),
+      ),
+    )
+    .run();
+  const cookie = await addMember("cleo", [product.id], { name: "Cleo" });
+  const body = await waitingOnYou(cookie);
+  expect(body.total).toBe(1);
+  expect(
+    body.groups.flatMap((g: Body) => g.items.map((i: Body) => i.key)),
+  ).toEqual([open]);
+});
+
+test("the home read finds the viewer's items through issue_waiting_on_idx, whatever names and products it matches", async () => {
+  const first = addProject("plan-one");
+  const second = addProject("plan-two");
+  // three names to match: display name, login and first word
+  const cookie = await addMember("pia-l", [first.id, second.id], {
+    name: "Pia Lund",
+  });
+  for (const product of [first, second]) {
+    for (let i = 0; i < 15; i++) await seed.item(product.key, "todo");
+    await wait(await seed.item(product.key, "todo"), "Pia", "Over to you");
+  }
+  // the statistics `pragma optimize` gathers on a served file, which the planner weighs
+  db.$client.exec("analyze");
+  const viewer = await auth.resolveViewer(new Headers({ cookie }));
+  if (viewer.kind !== "member") throw new Error(`signed in as ${viewer.kind}`);
+  const { sql, params } = waitingOnYouQuery(db, viewer).toSQL();
+  const plan = db.$client
+    .prepare(`explain query plan ${sql}`)
+    .all(...params) as { detail: string }[];
+  expect(plan.map((r) => r.detail).join("\n")).toContain(
+    "USING INDEX issue_waiting_on_idx",
+  );
 });
 
 test("groups run by their longest-waiting item, rows longest waiting first, and total counts them all", async () => {
@@ -194,10 +245,17 @@ test("a project's item list and search filter by waitingOn too", async () => {
 test("the item page carries the wait and who set it, and its timeline reads asked and cleared with the ask each time", async () => {
   const product = addProject("page");
   const key = await seed.item(product.key, "todo");
-  const [, replaced] = await atFakeTimeAsync([
-    () => wait(key, "Uma", "Pick a region"),
-    () => wait(key, "Uma", "Pick a region in the EU"),
-  ]);
+  const [first = {}, replaced = {}] = await atFakeTimeAsync(
+    [
+      () => wait(key, "Uma", "Pick a region"),
+      () => wait(key, "Uma", "Pick a region in the EU"),
+    ],
+    60_000,
+  );
+  // a replaced ask restamps: the page must not keep the first stamp
+  expect(
+    Date.parse(replaced.waitingSince) - Date.parse(first.waitingSince),
+  ).toBe(60_000);
   const cookie = await addMember("pager", [product.id]);
   const waiting = (await seed.get(`/items/${key}`, cookie)).body;
   expect(waiting).toMatchObject({
@@ -206,6 +264,7 @@ test("the item page carries the wait and who set it, and its timeline reads aske
     waitingSince: replaced.waitingSince,
     waitingSetBy: testerActor,
   });
+  expect(waiting.waitingSince).not.toBe(first.waitingSince);
   await atFakeTimeAsync([() => wait(key, null)]);
   const cleared = (await seed.get(`/items/${key}`, cookie)).body;
   expect(cleared).toMatchObject({
@@ -270,4 +329,86 @@ test("done ends the wait: the feed reads the status change and the ask cleared, 
     waitingSince: null,
     waitingSetBy: null,
   });
+});
+
+test("past the 100-row cap the view holds the 100 longest waiting and total still counts every match", async () => {
+  const product = addProject("capped");
+  const keys: string[] = [];
+  for (let i = 0; i < 101; i++) keys.push(await seed.item(product.key, "todo"));
+  // one minute apart, so the last ask is the one waiting least
+  await atFakeTimeAsync(
+    keys.map((key) => () => wait(key, "Cap Cory", "Look")),
+    60_000,
+  );
+  const cookie = await addMember("cap-c", [product.id], { name: "Cap Cory" });
+  const body = await waitingOnYou(cookie);
+  const shown = body.groups.flatMap((g: Body) =>
+    g.items.map((i: Body) => i.key),
+  );
+  expect(body.total).toBe(101);
+  expect(shown).toEqual(keys.slice(0, 100));
+});
+
+test("asks stamped alike are listed by item id, whatever order the rows were written in", async () => {
+  const product = addProject("ties");
+  const since = new Date(Date.now() - 3_600_000);
+  // written with the highest id first, so storage order is the reverse of id order
+  for (const [number, id] of [
+    [1, "tie-c"],
+    [2, "tie-b"],
+    [3, "tie-a"],
+  ] as const) {
+    db.insert(issue)
+      .values({
+        id,
+        productId: product.id,
+        number,
+        type: "todo",
+        title: `tie ${id}`,
+        createdBy: bot.actor.id,
+        assigneeId: bot.actor.id,
+        waitingOn: "Tie Tam",
+        ask: "Look",
+        waitingSince: since,
+        waitingSetBy: bot.actor.id,
+      })
+      .run();
+  }
+  const cookie = await addMember("tie-t", [product.id], { name: "Tie Tam" });
+  const body = await waitingOnYou(cookie);
+  expect(
+    body.groups.flatMap((g: Body) => g.items.map((i: Body) => i.title)),
+  ).toEqual(["tie tie-a", "tie tie-b", "tie tie-c"]);
+});
+
+test("a viewer with no GitHub login is matched by display name and first word only", async () => {
+  const product = addProject("nologin");
+  const byLogin = await seed.item(product.key, "todo");
+  const byWord = await seed.item(product.key, "todo");
+  await wait(byLogin, "nl-login", "By login");
+  await wait(byWord, "Nell", "By first word");
+  const cookie = await addMember("nl-login", [product.id], {
+    name: "Nell Quist",
+  });
+  const viewer = await auth.resolveViewer(new Headers({ cookie }));
+  if (viewer.kind !== "member") throw new Error(`signed in as ${viewer.kind}`);
+  const keysFor = (member: typeof viewer) =>
+    waitingOnYouQuery(db, member)
+      .all()
+      .map((r) => r.key);
+  expect(keysFor(viewer).sort()).toEqual([byLogin, byWord].sort());
+  expect(keysFor({ ...viewer, login: null })).toEqual([byWord]);
+});
+
+test("a one-word display name matches that word in any case and not a longer name that starts with it", async () => {
+  const product = addProject("oneword");
+  const mine = await seed.item(product.key, "todo");
+  await wait(mine, "hANA", "Yours");
+  await wait(await seed.item(product.key, "todo"), "Hana Mori", "Not yours");
+  const cookie = await addMember("ow-h", [product.id], { name: "Hana" });
+  const body = await waitingOnYou(cookie);
+  expect(body.total).toBe(1);
+  expect(
+    body.groups.flatMap((g: Body) => g.items.map((i: Body) => i.key)),
+  ).toEqual([mine]);
 });

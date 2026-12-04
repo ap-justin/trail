@@ -14,6 +14,7 @@ import {
   typeLabel,
   WaitingAsk,
   WaitingMark,
+  waitingOnOf,
 } from "@/components/status";
 import { Age } from "@/components/status-updates";
 import { KeyPill, KeyText, LabelChip } from "@/components/text";
@@ -309,7 +310,7 @@ export function ItemFilterBar({
       />
       <div
         className={cn(
-          "flex items-center gap-2 max-lg:px-4 max-lg:pt-3 lg:mb-0.5 lg:ml-auto",
+          "flex min-w-0 items-center gap-2 max-lg:px-4 max-lg:pt-3 lg:mb-0.5 lg:ml-auto",
           sheet && "max-lg:hidden",
         )}
       >
@@ -669,7 +670,10 @@ export function ItemRows({
             {group.items.map((item) => {
               const typeId = `${id}-${item.key}-type`;
               const metaId = `${id}-${item.key}-meta`;
-              const askId = `${id}-${item.key}-ask`;
+              const askId =
+                waitingOnOf(item) !== null && item.ask
+                  ? `${id}-${item.key}-ask`
+                  : undefined;
               return (
                 <li
                   key={item.key}
@@ -679,7 +683,9 @@ export function ItemRows({
                   <AppLink
                     href={paths.issue(item.key)}
                     aria-label={`${item.key} ${item.title}`}
-                    aria-describedby={`${typeId} ${metaId} ${askId}`}
+                    aria-describedby={[typeId, metaId, askId]
+                      .filter(Boolean)
+                      .join(" ")}
                     className="flex gap-2.5 py-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                   >
                     <StatusIcon status={item.status} className="mt-0.75" />

@@ -203,20 +203,22 @@ function Header({ issue }: { issue: WebItemView }) {
  */
 function WaitingCallout({ issue }: { issue: WebItemView }) {
   const now = useMinuteClock(undefined);
+  const nameId = useId();
   const name = waitingOnOf(issue);
   const { ask, waitingSince, waitingSetBy } = issue;
   if (name === null || !ask || !waitingSince || !waitingSetBy) return null;
   return (
     <section
-      aria-label={`Waiting on ${name}`}
+      aria-labelledby={nameId}
       className="mx-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 rounded-xl bg-warning-muted px-3 py-2.5 lg:mx-0 lg:mt-4"
     >
-      <HourglassIcon
-        aria-hidden="true"
-        className="row-span-3 mt-0.5 size-4 text-warning"
-      />
-      <p className="font-medium">Waiting on {name}</p>
-      <p>{ask}</p>
+      <span className="row-span-3 flex h-lh items-center self-start">
+        <HourglassIcon aria-hidden="true" className="size-4 text-warning" />
+      </span>
+      <p id={nameId} className="font-medium">
+        Waiting on {name}
+      </p>
+      <p className="break-words">{ask}</p>
       <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
         <ActorAvatar actor={waitingSetBy} size="xs" />
         <span>
@@ -948,7 +950,7 @@ function ChangeLine({
       </span>
       <EntryTime iso={entry.createdAt} className="ml-auto" />
       {quote && (
-        <p className="basis-full pl-6 text-foreground max-lg:order-3 lg:pl-7">
+        <p className="min-w-0 basis-full pl-6 break-words text-foreground max-lg:order-3 lg:pl-7">
           {quote}
         </p>
       )}

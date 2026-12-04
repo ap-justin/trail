@@ -35,6 +35,8 @@ const notesOfGroups = (list: WebProjectItemsView): NotesRead => ({
   total: list.counts.notes.current,
 });
 
+const waitingOnOf = (list: WebProjectItemsView) => list.waitingOn;
+
 export const Route = createFileRoute("/_app/projects/$slug")({
   validateSearch: (search: Record<string, unknown>): ProjectSearch => ({
     ...validateItemSearch(search),
@@ -82,6 +84,16 @@ function ProjectPage() {
     ...projectItemsQuery(slug, { ...filters, waitingOn }),
     enabled: productSettled,
   });
+  // the items' placeholder stays within one product, so across a product change this observer
+  // lends the last product's names, keeping the Waiting on select in place until the new list
+  // names its own; a failed read ends the placeholder, so the stale names go with it
+  const waitingOnOptions = useQuery({
+    ...projectItemsQuery(slug, { ...filters, waitingOn }),
+    enabled: productSettled,
+    select: waitingOnOf,
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === slug ? previous : undefined,
+  }).data;
   // the placeholder lends only its counts: its groups' counts follow the last tab's filters
   const counts = items.data?.counts ?? null;
   const shownItems = items.isPlaceholderData
@@ -168,7 +180,7 @@ function ProjectPage() {
           })
         }
         waitingOn={waitingOn}
-        waitingOnOptions={items.data?.waitingOn ?? null}
+        waitingOnOptions={waitingOnOptions ?? null}
         onWaitingOnChange={(name) =>
           void navigate({
             search: (prev) => ({ ...prev, waitingOn: name ?? undefined }),

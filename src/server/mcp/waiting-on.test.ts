@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { createBot } from "../service/keys.js";
-import { projectKey, setupTestApp } from "../test-app.js";
+import { atFakeTimeAsync, projectKey, setupTestApp } from "../test-app.js";
 import { type Body, mcpClients } from "./test-client.js";
 
 const { app, db } = setupTestApp();
@@ -58,20 +58,28 @@ const waitOf = (item: Body) => ({
 
 test("ask alone on a waiting item replaces the ask, stamps it again and records the change", async () => {
   const alpha = await productBot("Rhea");
-  const first = await call(alpha.client, "update_item", {
-    item: alpha.todo.key,
-    waiting_on: "Justin",
-    ask: "Pick a region",
-  });
-  const replaced = await call(alpha.client, "update_item", {
-    item: alpha.todo.key,
-    ask: "Pick a region in the EU",
-  });
+  // a minute apart on the fake clock: a kept stamp would read as no gap
+  const [first = {}, replaced = {}] = await atFakeTimeAsync(
+    [
+      () =>
+        call(alpha.client, "update_item", {
+          item: alpha.todo.key,
+          waiting_on: "Justin",
+          ask: "Pick a region",
+        }),
+      () =>
+        call(alpha.client, "update_item", {
+          item: alpha.todo.key,
+          ask: "Pick a region in the EU",
+        }),
+    ],
+    60_000,
+  );
   expect(replaced.waitingOn).toBe("Justin");
   expect(replaced.ask).toBe("Pick a region in the EU");
-  expect(Date.parse(replaced.waitingSince)).toBeGreaterThanOrEqual(
-    Date.parse(first.waitingSince),
-  );
+  expect(
+    Date.parse(replaced.waitingSince) - Date.parse(first.waitingSince),
+  ).toBe(60_000);
   const events = await updatesOf(alpha.client, alpha.todo.id);
   expect(events.map((e: Body) => e.payload)).toEqual([
     {
@@ -207,6 +215,99 @@ test("a note never waits: waiting_on on a note is refused", async () => {
   ).toBe(
     `validation_failed: ${note.key} is a note, and a note never waits on anyone: set waiting_on and ask on the issue or todo the person's answer moves along`,
   );
+});
+
+const noWait = {
+  waitingOn: null,
+  ask: null,
+  waitingSince: null,
+  waitingSetBy: null,
+};
+
+const closedRefusal = (key: string, verb: "is" | "becomes", status: string) =>
+  `validation_failed: ${key} ${verb} ${status}, and a done or canceled item waits on nobody: send status open with waiting_on and ask to reopen it waiting`;
+
+test.each(["done", "canceled"])(
+  "a wait on an item that is already %s is refused and nothing is stored",
+  async (status) => {
+    const alpha = await productBot(`Closed ${status}`);
+    await call(alpha.client, "update_item", { item: alpha.todo.key, status });
+    expect(
+      await callError(alpha.client, "update_item", {
+        item: alpha.todo.key,
+        waiting_on: "Justin",
+        ask: "Pick a region",
+      }),
+    ).toBe(closedRefusal(alpha.todo.key, "is", status));
+    expect(
+      waitOf(await call(alpha.client, "get_item", { item: alpha.todo.key })),
+    ).toEqual(noWait);
+  },
+);
+
+test("status open with waiting_on and ask reopens a done item waiting, in one call", async () => {
+  const alpha = await productBot("Reopen");
+  await call(alpha.client, "update_item", {
+    item: alpha.todo.key,
+    status: "done",
+  });
+  const reopened = await call(alpha.client, "update_item", {
+    item: alpha.todo.key,
+    status: "open",
+    waiting_on: "Justin",
+    ask: "Pick a region",
+  });
+  expect(reopened).toMatchObject({
+    status: "open",
+    waitingOn: "Justin",
+    ask: "Pick a region",
+    waitingSetBy: alpha.actor.id,
+  });
+});
+
+test("status done with waiting_on and ask is refused as becoming done, and the item stays open and not waiting", async () => {
+  const alpha = await productBot("Closing");
+  expect(
+    await callError(alpha.client, "update_item", {
+      item: alpha.todo.key,
+      status: "done",
+      waiting_on: "Justin",
+      ask: "Pick a region",
+    }),
+  ).toBe(closedRefusal(alpha.todo.key, "becomes", "done"));
+  const item = await call(alpha.client, "get_item", { item: alpha.todo.key });
+  expect(item.status).not.toBe("done");
+  expect(waitOf(item)).toEqual(noWait);
+});
+
+test("type note with waiting_on and ask on a todo is refused in the becomes wording", async () => {
+  const alpha = await productBot("Noting");
+  expect(
+    await callError(alpha.client, "update_item", {
+      item: alpha.todo.key,
+      type: "note",
+      waiting_on: "Justin",
+      ask: "Pick a region",
+    }),
+  ).toBe(
+    `validation_failed: type note makes ${alpha.todo.key} a note, and a note never waits on anyone: set waiting_on and ask on the issue or todo the person's answer moves along`,
+  );
+  const item = await call(alpha.client, "get_item", { item: alpha.todo.key });
+  expect(item.type).toBe("todo");
+});
+
+test("waiting_on null on an item that waits on nobody changes nothing and records nothing", async () => {
+  const alpha = await productBot("Idle");
+  const before = await call(alpha.client, "get_item", {
+    item: alpha.todo.key,
+  });
+  const after = await call(alpha.client, "update_item", {
+    item: alpha.todo.key,
+    waiting_on: null,
+  });
+  expect(waitOf(after)).toEqual(noWait);
+  expect(after.updatedAt).toBe(before.updatedAt);
+  expect(await updatesOf(alpha.client, alpha.todo.id)).toEqual([]);
 });
 
 test("turning a waiting item into a note clears the wait in the same write", async () => {
@@ -347,7 +448,12 @@ test("a client that knows only tools/list sets a wait, finds it by name and clea
     expect(description).toContain(
       "list_items with waiting_on lists every item",
     );
+    // NOCASE folds A-Z only: "Émile" and "émile" are two names
+    expect(description).toContain("matched ignoring the case of A-Z");
   }
+  expect(list.description).toContain(
+    "Each row carries waitingOn, ask, waitingSince and waitingSetBy",
+  );
   // only the names asserted above
   const set = await call(alpha.client, "update_item", {
     item: alpha.todo.key,

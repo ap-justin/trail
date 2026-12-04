@@ -42,7 +42,7 @@ export function FilterSelect<T extends string>({
   fieldLabel,
   allLabel,
   icon: Icon,
-  chipLabel = (chosen) => chosen,
+  chipLead,
   options,
   value,
   onChange,
@@ -51,8 +51,8 @@ export function FilterSelect<T extends string>({
   fieldLabel?: string;
   allLabel: string;
   icon: LucideIcon;
-  /** What a chip's trigger reads for a chosen option's label: `Waiting on Justin`. */
-  chipLabel?: (label: string) => string;
+  /** Leads a chip's chosen label and stays whole while the label truncates: `Waiting on`. */
+  chipLead?: string;
   /** `before` and `after` flank the label in the menu; a chip's trigger shows the label alone. */
   options: { value: T; label: string; before?: ReactNode; after?: ReactNode }[];
   value: T | null;
@@ -91,14 +91,22 @@ export function FilterSelect<T extends string>({
           </SelectTrigger>
         </div>
       ) : (
-        <SelectTrigger aria-label={label} className="shrink-0 font-medium">
+        // shrinks in a row too narrow for it, so a chosen name truncates rather than overflowing
+        <SelectTrigger aria-label={label} className="min-w-0 font-medium">
           <Icon aria-hidden="true" className="size-3.5" />
           <SelectValue>
             {(chosen: T | null) => {
               const item = chosenItem(chosen);
-              return item && item.value !== null
-                ? chipLabel(item.label)
-                : allLabel;
+              if (!item || item.value === null) return allLabel;
+              if (!chipLead) return item.label;
+              return (
+                <>
+                  <span className="shrink-0">{chipLead}</span>{" "}
+                  <span className="max-w-48 min-w-0 truncate">
+                    {item.label}
+                  </span>
+                </>
+              );
             }}
           </SelectValue>
         </SelectTrigger>
@@ -287,7 +295,7 @@ export function WaitingOnSelect({
       fieldLabel={fieldLabel}
       allLabel="Waiting on"
       icon={HourglassIcon}
-      chipLabel={(name) => `Waiting on ${name}`}
+      chipLead="Waiting on"
       options={listed.map((o) => ({
         value: o.name,
         label: o.name,

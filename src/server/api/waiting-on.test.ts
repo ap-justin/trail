@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
-import { projectKey, setupTestApp } from "../test-app.js";
+import { createBot } from "../service/keys.js";
+import { atFakeTimeAsync, projectKey, setupTestApp } from "../test-app.js";
 
-const { bot, request } = setupTestApp();
+const { bot, db, request } = setupTestApp();
 
 // biome-ignore lint/suspicious/noExplicitAny: loose response bodies for field reads
 type Body = Record<string, any>;
@@ -152,4 +153,96 @@ test("an import re-run that moves a waiting item to done ends the wait too", asy
     waitingSince: null,
     waitingSetBy: null,
   });
+});
+
+/** A product and `count` todos in it, each waiting on `name`, oldest ask first. */
+async function waitingTodos(name: string, who: string, count: number) {
+  const product = await json(
+    await request("POST", "/api/v1/products", {
+      json: { key: projectKey(), name: `waits of ${name}` },
+    }),
+    201,
+  );
+  const keys: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const todo = await json(
+      await request("POST", "/api/v1/items", {
+        json: { type: "todo", product: product.key, title: `todo ${i}` },
+      }),
+      201,
+    );
+    keys.push(todo.key);
+  }
+  await atFakeTimeAsync(
+    keys.map(
+      (key) => () =>
+        request("PATCH", `/api/v1/items/${key}`, {
+          json: { waiting_on: who, ask: "Look at this" },
+        }),
+    ),
+  );
+  return { product, keys };
+}
+
+test("GET /items?waiting_on with a blank name is a 422 naming the problem, not an empty list", async () => {
+  const res = await request("GET", "/api/v1/items?waiting_on=%20%20");
+  const body = await json(res, 422);
+  expect(body.error.message).toBe(
+    "waiting_on is blank: send the name of a person items wait on, like Justin",
+  );
+});
+
+test("GET /items?waiting_on lists only the products the key reaches", async () => {
+  const mine = await waitingTodos("scoped mine", "Reach Rowan", 1);
+  await waitingTodos("scoped other", "Reach Rowan", 1);
+  const scoped = createBot(db, "reach scoped", {
+    scope: { products: [mine.product.key] },
+  });
+  const seen = await json(
+    await request("GET", "/api/v1/items?waiting_on=reach%20rowan", {
+      key: scoped.key,
+    }),
+    200,
+  );
+  expect(seen.items.map((i: Body) => i.key)).toEqual(mine.keys);
+  const all = await json(
+    await request("GET", "/api/v1/items?waiting_on=reach%20rowan"),
+    200,
+  );
+  expect(all.items).toHaveLength(2);
+});
+
+test("GET /items?waiting_on pages with the filter: each page holds only that name's items and none repeats", async () => {
+  const { keys } = await waitingTodos("paged", "Page Pat", 3);
+  await waitingTodos("paged noise", "Not Pat", 1);
+  const seen: string[] = [];
+  let cursor: string | null = null;
+  let pages = 0;
+  do {
+    const page: Body = await json(
+      await request(
+        "GET",
+        `/api/v1/items?waiting_on=page%20pat&limit=2${cursor ? `&cursor=${cursor}` : ""}`,
+      ),
+      200,
+    );
+    seen.push(...page.items.map((i: Body) => i.key));
+    cursor = page.nextCursor;
+    pages++;
+  } while (cursor && pages < 5);
+  expect(pages).toBe(2);
+  expect([...seen].sort()).toEqual([...keys].sort());
+});
+
+test("PATCH /items/{key} with waitingOn instead of waiting_on is a 422 that names the argument", async () => {
+  const { keys } = await waitingTodos("camel", "Cam Cleo", 1);
+  const body = await json(
+    await request("PATCH", `/api/v1/items/${keys[0]}`, {
+      json: { waitingOn: "Justin", ask: "Pick a region" },
+    }),
+    422,
+  );
+  expect(body.error.message).toContain(
+    "the argument is waiting_on, so send waiting_on instead; waitingOn is the field items answer with",
+  );
 });

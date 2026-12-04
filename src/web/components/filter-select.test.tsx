@@ -1,8 +1,13 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { FolderIcon } from "lucide-react";
-import { describe, expect, test, vi } from "vitest";
-import { FilterSelect, FiltersSheet } from "@/components/filter-select";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
+import {
+  FilterSelect,
+  FiltersSheet,
+  WaitingOnSelect,
+} from "@/components/filter-select";
+import { applyCompiledCss } from "@/test/compiled-css";
 
 const options = [
   {
@@ -68,6 +73,45 @@ describe("FilterSelect as a chip", () => {
     expect(listed[0]).toHaveAttribute("aria-selected", "false");
     await user.click(listed[0] as HTMLElement);
     expect(onChange).toHaveBeenCalledWith(null, expect.anything());
+  });
+});
+
+describe("WaitingOnSelect as a chip", () => {
+  const name = "Maximiliana Featherstonehaugh-Smythe of the Northern Desk";
+
+  test("a long name truncates inside a capped chip, and Waiting on stays whole before it", async () => {
+    const { container } = render(
+      <WaitingOnSelect
+        options={[{ name, count: 2 }]}
+        value={name}
+        onChange={vi.fn()}
+      />,
+    );
+    onTestFinished(await applyCompiledCss(container));
+    const chip = screen.getByRole("combobox", { name: "Filter by waiting on" });
+    expect(chip).toHaveTextContent(`Waiting on ${name}`);
+    // the chip gives way in a row too narrow for it, rather than running past the column
+    expect(chip).not.toHaveClass("shrink-0");
+    expect(getComputedStyle(chip).minWidth).toBe("0px");
+    const lead = within(chip).getByText("Waiting on");
+    expect(getComputedStyle(lead).flexShrink).toBe("0");
+    const shown = within(chip).getByText(name);
+    expect(shown).toHaveClass("max-w-48");
+    expect(getComputedStyle(shown).minWidth).toBe("0px");
+    expect(getComputedStyle(shown).textOverflow).toBe("ellipsis");
+  });
+
+  test("with nobody chosen it reads Waiting on alone", () => {
+    render(
+      <WaitingOnSelect
+        options={[{ name, count: 2 }]}
+        value={null}
+        onChange={vi.fn()}
+      />,
+    );
+    const chip = screen.getByRole("combobox", { name: "Filter by waiting on" });
+    expect(chip).toHaveTextContent("Waiting on");
+    expect(chip).not.toHaveTextContent(name);
   });
 });
 

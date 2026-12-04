@@ -293,7 +293,10 @@ export function WaitingAsk({
   return (
     <p
       id={id}
-      className={cn("line-clamp-2 text-xs text-muted-foreground", className)}
+      className={cn(
+        "line-clamp-2 text-xs break-words text-muted-foreground",
+        className,
+      )}
     >
       {item.ask}
     </p>

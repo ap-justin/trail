@@ -1848,7 +1848,7 @@ export const itemListQuerySchema = pageQuerySchema.extend({
   }),
   waiting_on: z.string().min(1).max(200).optional().meta({
     description:
-      "A person's name, like Justin: the items waiting on them, the name matched trimmed and ignoring case. With no product or project, across every product this key reaches.",
+      "A person's name, like Justin: the items waiting on them, the name matched trimmed and ignoring the case of A-Z. With no product or project, across every product this key reaches.",
     example: "Justin",
   }),
 });

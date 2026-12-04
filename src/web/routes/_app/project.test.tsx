@@ -293,6 +293,44 @@ describe("while the next filter loads", () => {
     await waitFor(() => expect(allTab()).toHaveTextContent("1"));
   });
 
+  test("a new product keeps the Waiting on select in place until its own list names who is waited on", async () => {
+    signedInAs("member");
+    serveProject();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get("/api/web/projects/human-ui/items", async ({ request }) => {
+        const isTrl = new URL(request.url).searchParams.has("product");
+        if (isTrl) await held;
+        return HttpResponse.json({
+          ...projectItems([{ product: trail, items: [todoRow()] }]),
+          waitingOn: [{ name: isTrl ? "Ana" : "Justin", count: 1 }],
+        });
+      }),
+    );
+    const waitingSelect = () =>
+      screen.queryByRole("combobox", { name: "Filter by waiting on" });
+    const { router } = renderApp("/projects/human-ui");
+    await waitFor(() => expect(waitingSelect()).toBeInTheDocument());
+    await router.navigate({
+      to: "/projects/$slug",
+      params: { slug: "human-ui" },
+      search: { product: "TRL" },
+    });
+    expect(waitingSelect()).toBeInTheDocument();
+    release();
+    await userEvent.click(
+      await screen.findByRole("combobox", {
+        name: "Filter by waiting on",
+      }),
+    );
+    expect(
+      await screen.findByRole("option", { name: /Ana/ }),
+    ).toBeInTheDocument();
+  });
+
   test("Open then Done keeps the tab counts, which follow only the product", async () => {
     signedInAs("member");
     serveProject();

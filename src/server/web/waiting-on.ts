@@ -1,5 +1,5 @@
 import { createRoute } from "@hono/zod-openapi";
-import { and, asc, eq, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, notInArray, type SQL, sql } from "drizzle-orm";
 import {
   WEB_WAITING_ON_YOU_MAX,
   type WebWaitingOnYouView,
@@ -8,7 +8,6 @@ import {
 import { jsonContent } from "../api/routes.js";
 import type { Db } from "../db/client.js";
 import { issue, product } from "../db/schema.js";
-import { waitingOnIs } from "../service/index.js";
 import { amongProducts } from "../service/visible.js";
 import { createWebRouter, type Member } from "./env.js";
 import { actorsById, visibleIds } from "./visible.js";
@@ -31,13 +30,18 @@ function namesOf(member: Member): string[] {
   return [...new Set(names.filter((n): n is string => !!n))];
 }
 
-/** Items waiting on any of `names`, ignoring the case of A-Z. */
-const waitingOnAny = (names: string[]): SQL | undefined =>
-  // or() of nothing is undefined, which and() drops: every wait would match
-  names.length === 0 ? sql`0` : or(...names.map(waitingOnIs));
+/**
+ * Items waiting on any of `names`, ignoring the case of A-Z: one IN term, the
+ * form issue_waiting_on_idx serves, where an OR of `waitingOnIs` scans.
+ */
+const waitingOnAny = (names: string[]): SQL =>
+  names.length === 0
+    ? sql`0`
+    : sql`${issue.waitingOn} collate nocase in ${names}`;
 
-function waitingOnYouView(db: Db, member: Member): WebWaitingOnYouView {
-  const rows = db
+/** The home read's rows for `member`, longest waiting first, before it runs. */
+export const waitingOnYouQuery = (db: Db, member: Member) =>
+  db
     .select({
       key: sql<string>`${product.key} || '-' || ${issue.number}`,
       title: issue.title,
@@ -56,13 +60,16 @@ function waitingOnYouView(db: Db, member: Member): WebWaitingOnYouView {
     .where(
       and(
         amongProducts(issue.productId, visibleIds(member)),
-        // open items only, with no status filter: moving to done or canceled clears the wait, and a note never has one
         waitingOnAny(namesOf(member)),
+        // moving to done or canceled clears the wait, but no CHECK holds a write past the service to that
+        notInArray(issue.status, ["done", "canceled"]),
       ),
     )
     .orderBy(asc(issue.waitingSince), asc(issue.id))
-    .limit(WEB_WAITING_ON_YOU_MAX)
-    .all();
+    .limit(WEB_WAITING_ON_YOU_MAX);
+
+function waitingOnYouView(db: Db, member: Member): WebWaitingOnYouView {
+  const rows = waitingOnYouQuery(db, member).all();
   const actorOf = actorsById(
     db,
     rows.map((r) => r.waitingSetBy),

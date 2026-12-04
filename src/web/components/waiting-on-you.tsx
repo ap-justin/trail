@@ -7,7 +7,7 @@ import { TypeIcon, WaitingAsk } from "@/components/status";
 import { KeyText } from "@/components/text";
 import type { WebWaitingOnYouView } from "@/lib/api-types";
 import { paths } from "@/lib/paths";
-import { formatAbsolute, formatWaited } from "@/lib/time";
+import { formatAbsolute, formatWaited, formatWaitedLong } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
 /** Rows shown until Show more. */
@@ -139,7 +139,8 @@ function Waited({
     >
       waiting{" "}
       <time dateTime={iso} title={formatAbsolute(iso)}>
-        {formatWaited(iso, now)}
+        <span aria-hidden="true">{formatWaited(iso, now)}</span>
+        <span className="sr-only">{formatWaitedLong(iso, now)}</span>
       </time>
     </span>
   );

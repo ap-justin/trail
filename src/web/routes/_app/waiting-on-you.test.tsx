@@ -3,7 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { keys, waitingOnYouQuery } from "@/lib/queries";
-import { RECONNECT_MS } from "@/lib/use-live-feed";
+import { RECONNECT_MS, WORK_SETTLE_MS } from "@/lib/use-live-feed";
 import {
   meView,
   renderApp,
@@ -64,9 +64,22 @@ describe("waiting on you, live", () => {
     await waitFor(() => expect(reads.count).toBe(1));
   });
 
-  test("a work event alone doesn't", async () => {
+  test("a work event alone doesn't, even once the read it does cause has landed", async () => {
     const { queryClient, stream, reads } = await openFeed();
+    // a work event's own read is Working now's, one settle later: the window a
+    // wrongly wired waiting-on-you read would also fire in
+    const workingNow = { count: 0 };
+    server.use(
+      http.get("/api/web/working-now", () => {
+        workingNow.count += 1;
+        return HttpResponse.json({ total: 0, entries: [] });
+      }),
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     stream.work(JSON.stringify({ productKey: "TRL" }));
+    act(() => vi.advanceTimersByTime(WORK_SETTLE_MS));
+    vi.useRealTimers();
+    await waitFor(() => expect(workingNow.count).toBe(1));
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
     expect(reads.count).toBe(0);
   });

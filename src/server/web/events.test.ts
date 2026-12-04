@@ -945,16 +945,27 @@ const workMessage = (productKey: string) => ({
   data: JSON.stringify({ productKey }),
 });
 
-/** The named events up to and including the next work event: entries and comment lines left out. */
-async function untilWork(stream: Awaited<ReturnType<typeof openStream>>) {
+const waitingMessage = (productKey: string) => ({
+  event: "waiting",
+  data: JSON.stringify({ productKey }),
+});
+
+/** The named events up to and including the next `event`: entries and comment lines left out. */
+async function untilNamed(
+  stream: Awaited<ReturnType<typeof openStream>>,
+  event: string,
+) {
   const named = [];
   for (;;) {
     const message = await nextMessage(stream);
     if (message === null) return named;
     if (message.event !== undefined) named.push(message);
-    if (message.event === "work") return named;
+    if (message.event === event) return named;
   }
 }
+
+const untilWork = (stream: Awaited<ReturnType<typeof openStream>>) =>
+  untilNamed(stream, "work");
 
 const todo = async (productKey: string, title: string) => {
   const res = await request("POST", "/api/v1/items", {
@@ -1251,5 +1262,84 @@ test("a waiting event, with no id, follows a wait set, changed or cleared in a v
   expect(await stream.nextEntry()).toMatchObject({ kind: "status_changed" });
   expect(await stream.nextEntry()).toMatchObject({ kind: "ask_cleared" });
   expect(await nextMessage(stream)).toStrictEqual(waitingMessage);
+  await stream.cancel();
+});
+
+test("an import into a visible product sends a waiting event after its work event, since it may close an item that waits", async () => {
+  const importOf = (status: string) =>
+    request("POST", "/api/v1/import", {
+      json: {
+        externalRef: "LIN-WAIT",
+        key: "IMPWAIT",
+        name: "Imported for waits",
+        issues: [
+          {
+            externalRef: "lin-1",
+            title: "asked of Justin",
+            status,
+            createdAt: "2026-01-02T03:04:05.000Z",
+            comments: [],
+          },
+        ],
+      },
+    });
+  const first = await importOf("Todo");
+  expect(first.status).toBe(200);
+  const imported = ((await first.json()) as { project: { id: string } }).project
+    .id;
+  const asked = await patchItem("IMPWAIT-1", {
+    waiting_on: "Justin",
+    ask: "Pick a region",
+  });
+  expect(asked.status).toBe(200);
+  const stream = await openStream(await addMember("wait-import", [imported]));
+  // done in Linear: the import clears the wait, and writes no issue event
+  expect((await importOf("Done")).status).toBe(200);
+  expect(await untilNamed(stream, "waiting")).toStrictEqual([
+    workMessage("IMPWAIT"),
+    waitingMessage("IMPWAIT"),
+  ]);
+  await stream.cancel();
+});
+
+test("a waiting event follows any other edit to an item that waits, and none an edit to one that doesn't", async () => {
+  const alpha = addProject("alpha");
+  const beta = addProject("beta");
+  const idle = await todo(alpha.key, "waits on no one");
+  const asked = await todo(beta.key, "waits on Justin");
+  await patchItem(asked, { waiting_on: "Justin", ask: "Pick a region" });
+  const stream = await openStream(
+    await addMember("wait-edits", [alpha.id, beta.id]),
+  );
+  await patchItem(idle, { title: "still waits on no one" });
+  await patchItem(asked, { title: "waits on Justin, renamed" });
+  expect(await untilNamed(stream, "waiting")).toStrictEqual([
+    waitingMessage(beta.key),
+  ]);
+  await stream.cancel();
+});
+
+test("a waiting event follows a product renamed while one of its items waits, and none a rename with nothing waiting", async () => {
+  const alpha = addProject("alpha");
+  const beta = addProject("beta");
+  await todo(alpha.key, "waits on no one");
+  await patchItem(await todo(beta.key, "waits on Justin"), {
+    waiting_on: "Justin",
+    ask: "Pick a region",
+  });
+  const stream = await openStream(
+    await addMember("wait-renames", [alpha.id, beta.id]),
+  );
+  const rename = async (key: string, name: string) => {
+    const res = await request("PATCH", `/api/v1/products/${key}`, {
+      json: { name },
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+  };
+  await rename(alpha.key, "alpha, renamed");
+  await rename(beta.key, "beta, renamed");
+  expect(await untilNamed(stream, "waiting")).toStrictEqual([
+    waitingMessage(beta.key),
+  ]);
   await stream.cancel();
 });

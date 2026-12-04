@@ -491,7 +491,7 @@ export type ItemQuery = PageQuery & {
   assignee?: string;
   /** an item's key: the notes about it */
   about?: string;
-  /** a name: the items waiting on it, matched trimmed and ignoring case */
+  /** a name: the items waiting on it, matched trimmed and ignoring the case of A-Z */
   waitingOn?: string;
 };
 /**
@@ -707,7 +707,7 @@ function waitAfter(
   return ends && row.waitingOn !== null ? NOT_WAITING : undefined;
 }
 
-/** Items waiting on `name`, ignoring case: the form issue_waiting_on_idx serves, where lower() would scan. */
+/** Items waiting on `name`, ignoring the case of A-Z: the form issue_waiting_on_idx serves, where lower() would scan. */
 export const waitingOnIs = (name: string) =>
   sql`${issue.waitingOn} = ${name} collate nocase`;
 

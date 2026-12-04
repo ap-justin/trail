@@ -96,7 +96,11 @@ describe("Waiting on you", () => {
     expect(within(row).getByText("The ask on TRL-67")).toHaveClass(
       "line-clamp-2",
     );
-    expect(row).toHaveTextContent("waiting 3d");
+    // the abbreviation is for the eye; a screen reader hears the words
+    const short = within(row).getAllByText("3d");
+    for (const s of short) expect(s).toHaveAttribute("aria-hidden", "true");
+    for (const long of within(row).getAllByText("3 days"))
+      expect(long).toHaveClass("sr-only");
     // no pill: the section already says whom they wait on
     expect(row.querySelector("[data-waiting-mark]")).toBeNull();
   });
@@ -136,6 +140,22 @@ describe("Waiting on you", () => {
     );
     expect(
       within(section()).queryByRole("heading", { name: /^Job search/ }),
+    ).toBeNull();
+  });
+
+  test("past the server's cap the heading counts every match while Show more counts the rows loaded", async () => {
+    const user = userEvent.setup();
+    const view = viewOf(6);
+    render(<WaitingOnYou waitingOnYou={{ ...view, total: 140 }} now={now} />);
+    expect(
+      within(section()).getByRole("heading", { level: 2 }),
+    ).toHaveTextContent("Waiting on you 140");
+    await user.click(
+      within(section()).getByRole("button", { name: "Show 2 more" }),
+    );
+    expect(shownKeys()).toHaveLength(7);
+    expect(
+      within(section()).queryByRole("button", { name: /Show \d+ more/ }),
     ).toBeNull();
   });
 
