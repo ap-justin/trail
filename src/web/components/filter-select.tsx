@@ -94,9 +94,9 @@ export function FilterSelect<T extends string>({
         </div>
       ) : (
         // whole by default, so a row too narrow wraps it; a chosen name truncates at max-w-48
-        // either way. With a lead the chip also gives way, and only the name does: the lead
-        // sits outside SelectValue, whose vendored line-clamp-1 makes it overflow:hidden and
-        // so free to shrink to nothing, and only the name is inside it.
+        // either way. With a lead the chip also gives way, and only the name shrinks: the
+        // vendored line-clamp-1 makes SelectValue overflow:hidden, so it can shrink to
+        // nothing, and the lead sits outside it.
         <SelectTrigger
           aria-label={label}
           className={cn("font-medium", leadShown ? "min-w-0" : "shrink-0")}

@@ -370,7 +370,7 @@ describe("while the next filter loads", () => {
       });
       // the second project's page is up, its items still held
       expect(await screen.findAllByText("Other")).not.toHaveLength(0);
-      // Justin waits in the first project only: lent to the second, the select would offer him there
+      // Justin waits in the first project only: carried over, its options would offer him here
       expect(waitingSelect()).not.toBeInTheDocument();
     } finally {
       release();
