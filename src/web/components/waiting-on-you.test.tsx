@@ -97,6 +97,9 @@ describe("Waiting on you", () => {
       "line-clamp-2",
     );
     // the abbreviation is for the eye; a screen reader hears the words
+    const seen = row.cloneNode(true) as HTMLElement;
+    for (const hidden of seen.querySelectorAll(".sr-only")) hidden.remove();
+    expect(seen).toHaveTextContent(/waiting 3d\b/);
     const short = within(row).getAllByText("3d");
     for (const s of short) expect(s).toHaveAttribute("aria-hidden", "true");
     for (const long of within(row).getAllByText("3 days"))

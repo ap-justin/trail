@@ -149,16 +149,19 @@ describe("waiting items in the lists", () => {
     expect(within(link).getByText(/^Confirm/)).toHaveClass("line-clamp-2");
   });
 
-  test("a phone row's description points only at ids that exist", () => {
+  test("a phone row's description points only at ids that exist: a waiting row's three, a plain row's two", () => {
     renderLists([waiting, issueRow({ key: "TRL-68" })]);
+    const describedBy = (key: string) => {
+      const ids = phoneLink(key).getAttribute("aria-describedby");
+      if (ids === null) throw new Error(`${key} has no aria-describedby`);
+      return ids.split(" ");
+    };
     for (const key of ["TRL-67", "TRL-68"]) {
-      const ids = phoneLink(key).getAttribute("aria-describedby")?.split(" ");
-      for (const id of ids ?? [])
+      for (const id of describedBy(key))
         expect(document.getElementById(id)).not.toBeNull();
     }
-    expect(
-      phoneLink("TRL-67").getAttribute("aria-describedby")?.split(" "),
-    ).toHaveLength(3);
+    expect(describedBy("TRL-67")).toHaveLength(3);
+    expect(describedBy("TRL-68")).toHaveLength(2);
   });
 
   test("a long unbroken token in an ask wraps within its two lines instead of running past the row", async () => {

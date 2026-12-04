@@ -29,6 +29,7 @@ import type {
   WebProductRefView,
   WebWaitingOnOptionView,
 } from "@/lib/api-types";
+import { cn } from "@/lib/utils";
 
 /**
  * A single-choice filter menu, "All …" first with a check on the chosen row. As a chip
@@ -67,6 +68,7 @@ export function FilterSelect<T extends string>({
   // a value gone from the options (a bot no longer listed) reads as the All label
   const chosenItem = (chosen: T | null) =>
     items.find((item) => item.value === chosen);
+  const leadShown = chipLead !== undefined && !!chosenItem(value)?.value;
   return (
     <Select items={items} value={value} onValueChange={onChange}>
       {fieldLabel ? (
@@ -91,21 +93,26 @@ export function FilterSelect<T extends string>({
           </SelectTrigger>
         </div>
       ) : (
-        // shrinks in a row too narrow for it, so a chosen name truncates rather than overflowing
-        <SelectTrigger aria-label={label} className="min-w-0 font-medium">
+        // whole by default, so a row too narrow wraps it. A chosen name is the one part that
+        // gives way: the lead sits outside SelectValue, whose vendored line-clamp-1 makes it
+        // overflow:hidden and so free to shrink to nothing, and only the name is inside it.
+        <SelectTrigger
+          aria-label={label}
+          className={cn("font-medium", leadShown ? "min-w-0" : "shrink-0")}
+        >
           <Icon aria-hidden="true" className="size-3.5" />
+          {leadShown && (
+            <>
+              <span className="shrink-0">{chipLead}</span>{" "}
+            </>
+          )}
           <SelectValue>
             {(chosen: T | null) => {
               const item = chosenItem(chosen);
               if (!item || item.value === null) return allLabel;
               if (!chipLead) return item.label;
               return (
-                <>
-                  <span className="shrink-0">{chipLead}</span>{" "}
-                  <span className="max-w-48 min-w-0 truncate">
-                    {item.label}
-                  </span>
-                </>
+                <span className="max-w-48 min-w-0 truncate">{item.label}</span>
               );
             }}
           </SelectValue>

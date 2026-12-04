@@ -279,6 +279,13 @@ export function WaitingMark({
   );
 }
 
+/** Whether the item waits on someone and says what for: when `WaitingAsk` renders. */
+export function hasAsk<T extends Waitable & { ask: string | null }>(
+  item: T,
+): item is T & { ask: string } {
+  return waitingOnOf(item) !== null && !!item.ask;
+}
+
 /** What the item waits for, clamped to two lines; nothing while it waits on nobody. */
 export function WaitingAsk({
   item,
@@ -289,7 +296,7 @@ export function WaitingAsk({
   id?: string;
   className?: string;
 }) {
-  if (waitingOnOf(item) === null || !item.ask) return null;
+  if (!hasAsk(item)) return null;
   return (
     <p
       id={id}

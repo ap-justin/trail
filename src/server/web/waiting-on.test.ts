@@ -93,28 +93,53 @@ test("someone else's items, items in products the viewer can't see, and done ite
   ).toEqual([mine]);
 });
 
-test("a closed item is left out even when a write past the service leaves its wait", async () => {
-  const product = addProject("closed");
-  const open = await seed.item(product.key, "todo");
-  await wait(open, "Cleo", "Still open");
-  const closed = await seed.item(product.key, "todo");
-  await wait(closed, "Cleo", "Closed under me");
-  // no CHECK ties a closed status to no wait: only updateItem and the import clear it
-  db.update(issue)
-    .set({ status: "canceled", completedAt: new Date() })
-    .where(
-      and(
-        eq(issue.productId, product.id),
-        eq(issue.number, Number(closed.split("-")[1])),
-      ),
-    )
-    .run();
-  const cookie = await addMember("cleo", [product.id], { name: "Cleo" });
-  const body = await waitingOnYou(cookie);
-  expect(body.total).toBe(1);
-  expect(
-    body.groups.flatMap((g: Body) => g.items.map((i: Body) => i.key)),
-  ).toEqual([open]);
+test.each(["done", "canceled"] as const)(
+  "a %s item is left out even when a write past the service leaves its wait",
+  async (status) => {
+    const product = addProject(`closed-${status}`);
+    const open = await seed.item(product.key, "todo");
+    await wait(open, "Cleo", "Still open");
+    const closed = await seed.item(product.key, "todo");
+    await wait(closed, "Cleo", "Closed under me");
+    // no CHECK ties a closed status to no wait: only updateItem and the import clear it
+    db.update(issue)
+      .set({ status, completedAt: new Date() })
+      .where(
+        and(
+          eq(issue.productId, product.id),
+          eq(issue.number, Number(closed.split("-")[1])),
+        ),
+      )
+      .run();
+    const cookie = await addMember(`cleo-${status}`, [product.id], {
+      name: "Cleo",
+    });
+    const body = await waitingOnYou(cookie);
+    expect(body.total).toBe(1);
+    expect(
+      body.groups.flatMap((g: Body) => g.items.map((i: Body) => i.key)),
+    ).toEqual([open]);
+  },
+);
+
+test("a name matches ignoring the case of A-Z only: Zed matches zED, and É never matches é", async () => {
+  const product = addProject("fold");
+  const accented = await seed.item(product.key, "todo");
+  const lowerAccent = await seed.item(product.key, "todo");
+  const ascii = await seed.item(product.key, "todo");
+  await wait(accented, "Émile", "Accented");
+  await wait(lowerAccent, "éMILE", "Lower accent");
+  await wait(ascii, "Zed", "Plain");
+  const keysFor = async (login: string, name: string) => {
+    const body = await waitingOnYou(
+      await addMember(login, [product.id], { name }),
+    );
+    return body.groups.flatMap((g: Body) => g.items.map((i: Body) => i.key));
+  };
+  expect(await keysFor("fold-exact", "Émile")).toEqual([accented]);
+  // the ASCII letters fold, the accent does not: émile reaches éMILE and not Émile
+  expect(await keysFor("fold-lower", "émile")).toEqual([lowerAccent]);
+  expect(await keysFor("fold-ascii", "zED")).toEqual([ascii]);
 });
 
 test("the home read finds the viewer's items through issue_waiting_on_idx, whatever names and products it matches", async () => {

@@ -331,6 +331,59 @@ describe("while the next filter loads", () => {
     ).toBeInTheDocument();
   });
 
+  test("another project's page keeps the Waiting on select out until its own list names who is waited on", async () => {
+    signedInAs("member");
+    serveProject();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get("/api/web/projects/human-ui/items", () =>
+        HttpResponse.json({
+          ...projectItems([{ product: trail, items: [todoRow()] }]),
+          waitingOn: [{ name: "Justin", count: 1 }],
+        }),
+      ),
+      http.get("/api/web/projects/other", () =>
+        HttpResponse.json(projectDetail({ slug: "other", name: "Other" })),
+      ),
+      http.get("/api/web/projects/other/items", async () => {
+        await held;
+        return HttpResponse.json({
+          ...projectItems([{ product: trail, items: [todoRow()] }]),
+          waitingOn: [{ name: "Ana", count: 1 }],
+        });
+      }),
+      http.get("/api/web/projects/other/status-updates", () =>
+        HttpResponse.json({ items: [], nextCursor: null }),
+      ),
+    );
+    const waitingSelect = () =>
+      screen.queryByRole("combobox", { name: "Filter by waiting on" });
+    const { router } = renderApp("/projects/human-ui");
+    await waitFor(() => expect(waitingSelect()).toBeInTheDocument());
+    try {
+      await router.navigate({
+        to: "/projects/$slug",
+        params: { slug: "other" },
+      });
+      // the second project's page is up, its items still held
+      expect(await screen.findAllByText("Other")).not.toHaveLength(0);
+      // Justin waits in the first project only: lent to the second, the select would offer him there
+      expect(waitingSelect()).not.toBeInTheDocument();
+    } finally {
+      release();
+    }
+    await userEvent.click(
+      await screen.findByRole("combobox", { name: "Filter by waiting on" }),
+    );
+    expect(
+      await screen.findByRole("option", { name: /Ana/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Justin/ })).toBeNull();
+  });
+
   test("Open then Done keeps the tab counts, which follow only the product", async () => {
     signedInAs("member");
     serveProject();

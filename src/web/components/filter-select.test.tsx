@@ -52,6 +52,26 @@ describe("FilterSelect as a chip", () => {
     expect(within(chip).queryByTestId("before-a")).toBeNull();
   });
 
+  test("without a lead, chosen or not, the chip keeps its width so a narrow row wraps it rather than clipping it", async () => {
+    for (const value of [null, "a"]) {
+      const { container, unmount } = render(
+        <FilterSelect
+          label="Filter by bot"
+          allLabel="All bots"
+          icon={FolderIcon}
+          options={options}
+          value={value}
+          onChange={vi.fn()}
+        />,
+      );
+      const removeCss = await applyCompiledCss(container);
+      const chip = screen.getByRole("combobox", { name: "Filter by bot" });
+      expect(getComputedStyle(chip).flexShrink).toBe("0");
+      removeCss();
+      unmount();
+    }
+  });
+
   test("a value gone from the options reads as the All label", () => {
     renderSelect({ value: "gone" });
     expect(
@@ -90,10 +110,15 @@ describe("WaitingOnSelect as a chip", () => {
     onTestFinished(await applyCompiledCss(container));
     const chip = screen.getByRole("combobox", { name: "Filter by waiting on" });
     expect(chip).toHaveTextContent(`Waiting on ${name}`);
-    // the chip gives way in a row too narrow for it, rather than running past the column
-    expect(chip).not.toHaveClass("shrink-0");
+    // the chip gives way in a row too narrow for it, and only the name inside it does:
+    // SelectValue is overflow:hidden, so it shrinks to nothing, and the lead is outside it
     expect(getComputedStyle(chip).minWidth).toBe("0px");
+    const value = chip.querySelector(
+      '[data-slot="select-value"]',
+    ) as HTMLElement;
+    expect(getComputedStyle(value).overflow).toBe("hidden");
     const lead = within(chip).getByText("Waiting on");
+    expect(value).not.toContainElement(lead);
     expect(getComputedStyle(lead).flexShrink).toBe("0");
     const shown = within(chip).getByText(name);
     expect(shown).toHaveClass("max-w-48");
@@ -101,8 +126,8 @@ describe("WaitingOnSelect as a chip", () => {
     expect(getComputedStyle(shown).textOverflow).toBe("ellipsis");
   });
 
-  test("with nobody chosen it reads Waiting on alone", () => {
-    render(
+  test("with nobody chosen it reads Waiting on alone, and keeps its width so a narrow row wraps it rather than clipping it", async () => {
+    const { container } = render(
       <WaitingOnSelect
         options={[{ name, count: 2 }]}
         value={null}
@@ -112,6 +137,8 @@ describe("WaitingOnSelect as a chip", () => {
     const chip = screen.getByRole("combobox", { name: "Filter by waiting on" });
     expect(chip).toHaveTextContent("Waiting on");
     expect(chip).not.toHaveTextContent(name);
+    onTestFinished(await applyCompiledCss(container));
+    expect(getComputedStyle(chip).flexShrink).toBe("0");
   });
 });
 

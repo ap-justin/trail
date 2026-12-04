@@ -215,7 +215,7 @@ function WaitingCallout({ issue }: { issue: WebItemView }) {
       <span className="row-span-3 flex h-lh items-center self-start">
         <HourglassIcon aria-hidden="true" className="size-4 text-warning" />
       </span>
-      <p id={nameId} className="font-medium">
+      <p id={nameId} className="font-medium break-words">
         Waiting on {name}
       </p>
       <p className="break-words">{ask}</p>

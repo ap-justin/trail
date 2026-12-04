@@ -18,7 +18,7 @@ const waitingOnYou = createRoute({
   responses: {
     200: jsonContent(
       webWaitingOnYouSchema,
-      "The open items in visible products waiting on the signed-in person, per product",
+      "The items not done or canceled in visible products waiting on the signed-in person, per product",
     ),
   },
 });

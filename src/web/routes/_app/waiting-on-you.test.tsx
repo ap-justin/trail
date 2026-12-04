@@ -77,7 +77,10 @@ describe("waiting on you, live", () => {
     );
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     stream.work(JSON.stringify({ productKey: "TRL" }));
-    act(() => vi.advanceTimersByTime(WORK_SETTLE_MS));
+    // twice the settle: a waiting read debounced longer than a work one would still be pending at one
+    act(() => vi.advanceTimersByTime(2 * WORK_SETTLE_MS));
+    // restoring real timers drops what is queued, so nothing may be left to drop
+    expect(vi.getTimerCount()).toBe(0);
     vi.useRealTimers();
     await waitFor(() => expect(workingNow.count).toBe(1));
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));

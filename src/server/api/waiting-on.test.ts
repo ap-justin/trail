@@ -246,3 +246,41 @@ test("PATCH /items/{key} with waitingOn instead of waiting_on is a 422 that name
     "the argument is waiting_on, so send waiting_on instead; waitingOn is the field items answer with",
   );
 });
+
+test("GET /items?waiting_on ignores the case of A-Z only: zed finds Zed, émile does not find Émile", async () => {
+  const product = await json(
+    await request("POST", "/api/v1/products", {
+      json: { key: projectKey(), name: "rest fold" },
+    }),
+    201,
+  );
+  const keys: string[] = [];
+  for (const name of ["Zed", "Émile"]) {
+    const todo = await json(
+      await request("POST", "/api/v1/items", {
+        json: { type: "todo", product: product.key, title: name },
+      }),
+      201,
+    );
+    await json(
+      await request("PATCH", `/api/v1/items/${todo.key}`, {
+        json: { waiting_on: name, ask: "Look" },
+      }),
+      200,
+    );
+    keys.push(todo.key);
+  }
+  const keysFor = async (name: string) =>
+    (
+      await json(
+        await request(
+          "GET",
+          `/api/v1/items?waiting_on=${encodeURIComponent(name)}`,
+        ),
+        200,
+      )
+    ).items.map((i: Body) => i.key);
+  expect(await keysFor("zED")).toEqual([keys[0]]);
+  expect(await keysFor("Émile")).toEqual([keys[1]]);
+  expect(await keysFor("émile")).toEqual([]);
+});

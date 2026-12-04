@@ -276,7 +276,7 @@ test("status done with waiting_on and ask is refused as becoming done, and the i
     }),
   ).toBe(closedRefusal(alpha.todo.key, "becomes", "done"));
   const item = await call(alpha.client, "get_item", { item: alpha.todo.key });
-  expect(item.status).not.toBe("done");
+  expect(item.status).toBe("open");
   expect(waitOf(item)).toEqual(noWait);
 });
 
@@ -422,6 +422,28 @@ test("list_items with waiting_on and no product lists every item waiting on that
     [one.todo.key, "Kestrel", "Pick a region", one.product.key],
   ]);
   expect(page.items[0].waitingSince).toMatch(iso);
+});
+
+test("list_items with waiting_on ignores the case of A-Z only: zed finds Zed, émile does not find Émile", async () => {
+  const alpha = await productBot("Folder");
+  const other = await call(alpha.client, "add_todo", { title: "accented" });
+  await call(alpha.client, "update_item", {
+    item: alpha.todo.key,
+    waiting_on: "Zed",
+    ask: "Plain",
+  });
+  await call(alpha.client, "update_item", {
+    item: other.key,
+    waiting_on: "Émile",
+    ask: "Accented",
+  });
+  const keysFor = async (name: string) =>
+    (await call(alpha.client, "list_items", { waiting_on: name })).items.map(
+      (i: Body) => i.key,
+    );
+  expect(await keysFor("zED")).toEqual([alpha.todo.key]);
+  expect(await keysFor("Émile")).toEqual([other.key]);
+  expect(await keysFor("émile")).toEqual([]);
 });
 
 test("a client that knows only tools/list sets a wait, finds it by name and clears it, each on the first try", async () => {

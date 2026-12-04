@@ -1343,3 +1343,106 @@ test("a waiting event follows a product renamed while one of its items waits, an
   ]);
   await stream.cancel();
 });
+
+const patchProduct = async (key: string, json: Record<string, unknown>) => {
+  const res = await request("PATCH", `/api/v1/products/${key}`, { json });
+  expect(res.status, await res.clone().text()).toBe(200);
+};
+
+const importProduct = async (key: string, status = "Todo") => {
+  const res = await request("POST", "/api/v1/import", {
+    json: {
+      externalRef: `LIN-${key}`,
+      key,
+      name: `Imported ${key}`,
+      issues: [
+        {
+          externalRef: `${key}-1`,
+          title: "imported",
+          status,
+          createdAt: "2026-01-02T03:04:05.000Z",
+          comments: [],
+        },
+      ],
+    },
+  });
+  expect(res.status, await res.clone().text()).toBe(200);
+  return ((await res.json()) as { project: { id: string } }).project.id;
+};
+
+const askJustin = (key: string) =>
+  patchItem(key, { waiting_on: "Justin", ask: "Pick a region" });
+
+test("a product the viewer can't see sends no waiting event for a rename, an edit to a waiting item or an import", async () => {
+  const alpha = addProject("alpha");
+  const hidden = addProject("hidden");
+  const hiddenWaits = await todo(hidden.key, "waits in the dark");
+  await askJustin(hiddenWaits);
+  const alphaItem = await todo(alpha.key, "waits in sight");
+  const stream = await openStream(await addMember("wait-blind", [alpha.id]));
+  await patchProduct(hidden.key, { name: "hidden, renamed" });
+  await patchItem(hiddenWaits, { title: "waits in the dark, edited" });
+  await importProduct("DARKIMP");
+  // the visible wait is the live read: the first waiting event on the stream is alpha's
+  await askJustin(alphaItem);
+  expect(await untilNamed(stream, "waiting")).toStrictEqual([
+    waitingMessage(alpha.key),
+  ]);
+  await stream.cancel();
+});
+
+test("the owner's stream gets a waiting event for a rename, an edit to a waiting item and an import, in any product", async () => {
+  const beta = addProject("beta");
+  const key = await todo(beta.key, "waits on Justin");
+  await askJustin(key);
+  const stream = await openStream(ownerCookie);
+  await patchProduct(beta.key, { name: "beta, renamed" });
+  expect(await untilNamed(stream, "waiting")).toStrictEqual([
+    waitingMessage(beta.key),
+  ]);
+  await patchItem(key, { title: "waits on Justin, edited" });
+  expect(await untilNamed(stream, "waiting")).toStrictEqual([
+    waitingMessage(beta.key),
+  ]);
+  await importProduct("OWNIMP");
+  expect(await untilNamed(stream, "waiting")).toStrictEqual([
+    workMessage("OWNIMP"),
+    waitingMessage("OWNIMP"),
+  ]);
+  await stream.cancel();
+});
+
+test("a product edit that isn't a rename sends no waiting event while an item waits, and a rename of it does", async () => {
+  const beta = addProject("beta");
+  const gamma = addProject("gamma");
+  await askJustin(await todo(beta.key, "waits on Justin"));
+  const gammaItem = await todo(gamma.key, "waits later");
+  const stream = await openStream(
+    await addMember("wait-desc", [beta.id, gamma.id]),
+  );
+  await patchProduct(beta.key, { description: "now with a description" });
+  // a waiting event for the description edit would come before gamma's
+  await askJustin(gammaItem);
+  expect(await untilNamed(stream, "waiting")).toStrictEqual([
+    waitingMessage(gamma.key),
+  ]);
+  await patchProduct(beta.key, { name: "beta, renamed" });
+  expect(await untilNamed(stream, "waiting")).toStrictEqual([
+    waitingMessage(beta.key),
+  ]);
+  await stream.cancel();
+});
+
+test("an import with nothing waiting still sends a waiting event after its work event: the import branch does not look for waits", async () => {
+  const imported = await importProduct("NOWAIT");
+  const stream = await openStream(
+    await addMember("wait-import-idle", [imported]),
+  );
+  // a changed re-import: an identical one is a no-op that writes no event
+  await importProduct("NOWAIT", "Done");
+  expect(await untilNamed(stream, "waiting")).toStrictEqual([
+    workMessage("NOWAIT"),
+    waitingMessage("NOWAIT"),
+  ]);
+  await stream.cancel();
+});
