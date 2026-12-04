@@ -128,7 +128,7 @@ function Actor({
 }
 
 const strong = (text: string) => (
-  <span className="break-words font-medium text-foreground">{text}</span>
+  <span className="wrap-anywhere font-medium text-foreground">{text}</span>
 );
 
 /** The type the item was created as, which its current type loses once retyped. */
@@ -221,7 +221,7 @@ function WaitingCallout({ issue }: { issue: WebItemView }) {
       <p className="break-words">{ask}</p>
       <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
         <ActorAvatar actor={waitingSetBy} size="xs" />
-        <span>
+        <span className="min-w-0 wrap-anywhere">
           Asked by {waitingSetBy.name} ·{" "}
           <time dateTime={waitingSince}>{formatAbsolute(waitingSince)}</time> ·
           waiting {formatWaitedLong(waitingSince, now)}
