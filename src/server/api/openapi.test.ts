@@ -362,6 +362,20 @@ test("PATCH /items/{key} says what update_item says about the email an ending se
   );
 });
 
+test("GET /items says a waiting_on name matches ignoring the case of A-Z only, as SQLite's NOCASE folds", async () => {
+  const res = await request("GET", "/api/v1/openapi.json", { key: null });
+  const spec = (await res.json()) as {
+    paths: Record<
+      string,
+      Record<string, { parameters?: { name: string; description?: string }[] }>
+    >;
+  };
+  const param = spec.paths["/items"]?.get?.parameters?.find(
+    (p) => p.name === "waiting_on",
+  );
+  expect(param?.description).toContain("ignoring the case of A-Z");
+});
+
 test("the deprecated label list says what its replacement says about implicitly named products", async () => {
   const res = await request("GET", "/api/v1/openapi.json", { key: null });
   const spec = (await res.json()) as {

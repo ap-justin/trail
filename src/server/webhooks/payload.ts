@@ -37,6 +37,14 @@ type Subject = {
   title: string | null;
   /** issue, todo or note, on an item or a comment on one */
   itemType?: string;
+  /**
+   * On an item or a comment on one, as the item stands when the delivery is
+   * built: whom it waits on, the ask and since when (ISO), each null when it
+   * waits on nobody. Outside `payload`, so the cut never drops them.
+   */
+  waitingOn?: string | null;
+  ask?: string | null;
+  waitingSince?: string | null;
 };
 
 function issueSubject(db: Db, issueId: string) {
@@ -46,6 +54,9 @@ function issueSubject(db: Db, issueId: string) {
       title: issue.title,
       type: issue.type,
       productKey: product.key,
+      waitingOn: issue.waitingOn,
+      ask: issue.ask,
+      waitingSince: issue.waitingSince,
     })
     .from(issue)
     .innerJoin(product, eq(product.id, issue.productId))
@@ -75,7 +86,15 @@ function subjectOf(
     if (!row) return undefined;
     const key = `${row.productKey}-${row.number}`;
     return {
-      subject: { ...base, key, title: row.title, itemType: row.type },
+      subject: {
+        ...base,
+        key,
+        title: row.title,
+        itemType: row.type,
+        waitingOn: row.waitingOn,
+        ask: row.ask,
+        waitingSince: row.waitingSince?.toISOString() ?? null,
+      },
       path: `/issues/${key}`,
     };
   };

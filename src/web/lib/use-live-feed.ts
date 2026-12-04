@@ -226,6 +226,9 @@ export function useLiveFeed(
     clearWorkWait();
     void queryClient.invalidateQueries({ queryKey: keys.workingNow });
   });
+  const readWaitingOnYou = useEffectEvent(() => {
+    void queryClient.invalidateQueries({ queryKey: keys.waitingOnYou });
+  });
   const onWork = useEffectEvent(() => {
     clearTimeout(workSettling.current);
     workSettling.current = setTimeout(() => readWorkingNow(), WORK_SETTLE_MS);
@@ -237,9 +240,9 @@ export function useLiveFeed(
   // what this person may see changed, from `/me`'s products to Working now and the feed, read
   // again; this read also serves a `work` event's waiting one. Every page off screen is dropped,
   // so none can paint a revoked product's content on return: an invalidate only marks those stale.
-  // The feed and Working now on screen start over too, the feed's rows and the stream's alike,
-  // since any of them may be from a revoked product; a 404 on the read again is a filter on one,
-  // cleared as on a close
+  // The feed, Working now and waiting-on-you on screen start over too, the feed's rows and the
+  // stream's alike, since any of them may be from a revoked product; a 404 on the read again is
+  // a filter on one, cleared as on a close
   const onAccess = useEffectEvent((live: () => boolean) => {
     clearWorkWait();
     dispatch({ type: "clear" });
@@ -254,6 +257,7 @@ export function useLiveFeed(
       exact: true,
     });
     void queryClient.resetQueries({ queryKey: keys.workingNow, exact: true });
+    void queryClient.resetQueries({ queryKey: keys.waitingOnYou, exact: true });
     // everything else, `/me` left in flight: a restart would ask it again
     void queryClient.invalidateQueries({
       predicate: (query) => query.queryKey[0] !== keys.me[0],
@@ -312,6 +316,7 @@ export function useLiveFeed(
       else if (attempt > 0) {
         refetch();
         readWorkingNow();
+        readWaitingOnYou();
       }
       opened.current = true;
     });
@@ -332,11 +337,14 @@ export function useLiveFeed(
     });
     // bot work started or stopped in a visible product, whatever this stream's filter
     source.addEventListener("work", () => onWork());
+    // a wait set, changed or cleared in a visible product, whatever this stream's filter
+    source.addEventListener("waiting", () => readWaitingOnYou());
     source.addEventListener("access", () => onAccess(() => live));
     // the server fell too far behind to replay what this stream missed
     source.addEventListener("reset", () => {
       refetch();
       readWorkingNow();
+      readWaitingOnYou();
       recheckSession();
     });
     return () => {

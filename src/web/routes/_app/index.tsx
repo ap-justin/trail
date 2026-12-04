@@ -6,6 +6,7 @@ import type { FeedFilter } from "@/lib/api";
 import { type FeedSearch, validateFeedSearch } from "@/lib/item-search";
 import { workingNowQuery } from "@/lib/queries";
 import { useLiveFeed } from "@/lib/use-live-feed";
+import { useWaitingOnYou } from "@/lib/use-waiting-on-you";
 
 export const Route = createFileRoute("/_app/")({
   validateSearch: validateFeedSearch,
@@ -41,6 +42,7 @@ function FeedPage() {
   // no strip until the first read answers, nor if it fails; a later failed re-read keeps the
   // last good one, except after an access event, which drops it (`useLiveFeed`)
   const workingNow = useQuery(workingNowQuery).data;
+  const waitingOnYou = useWaitingOnYou();
   const noProducts = !session.viewer.isOwner && session.products.length === 0;
   return (
     <AppPage
@@ -86,6 +88,7 @@ function FeedPage() {
         onRetry={feed.retry}
         noProducts={noProducts}
         workingNow={workingNow}
+        waitingOnYou={waitingOnYou}
       />
     </AppPage>
   );

@@ -22,7 +22,12 @@ import {
 } from "../db/schema.js";
 import { page } from "../service/paging.js";
 import { createWebRouter } from "./env.js";
-import { itemCounts, itemFilters, itemRows } from "./items.js";
+import {
+  itemCounts,
+  itemFilters,
+  itemRows,
+  waitingOnOptions,
+} from "./items.js";
 import {
   productSummaries,
   projectSummaries,
@@ -113,12 +118,15 @@ export function productRoutes(db: Db) {
     })
     .openapi(listItems, (c) => {
       const target = visibleProduct(c.var.member, c.req.valid("param").key);
-      const { type, status, ...query } = c.req.valid("query");
+      const { type, status, waitingOn, ...query } = c.req.valid("query");
       const rows = page(
         issue,
         "desc",
         query,
-        [eq(issue.productId, target.id), ...itemFilters({ type, status })],
+        [
+          eq(issue.productId, target.id),
+          ...itemFilters({ type, status, waitingOn }),
+        ],
         (where, orderBy, limit) =>
           db
             .select()
@@ -136,6 +144,7 @@ export function productRoutes(db: Db) {
           ),
           nextCursor: rows.nextCursor,
           counts: itemCounts(db, eq(issue.productId, target.id)),
+          waitingOn: waitingOnOptions(db, eq(issue.productId, target.id)),
         },
         200,
       );

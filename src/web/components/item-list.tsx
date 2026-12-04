@@ -5,6 +5,7 @@ import { AppLink, RowLink } from "@/components/app-link";
 import { FiltersSheet, TypeSelect } from "@/components/filter-select";
 import { EmptyState } from "@/components/states";
 import {
+  hasAsk,
   type ItemType,
   PriorityLabel,
   priorityLabel,
@@ -12,6 +13,8 @@ import {
   statusLabel,
   TypeIcon,
   typeLabel,
+  WaitingAsk,
+  WaitingMark,
 } from "@/components/status";
 import { Age } from "@/components/status-updates";
 import { KeyPill, KeyText, LabelChip } from "@/components/text";
@@ -289,8 +292,8 @@ export function ItemFilterBar({
   counts: WebItemCountsView | null;
   onFiltersChange: (filters: ItemFilters) => void;
   select?: ReactNode;
-  /** `select` as the sheet stacks it (with a `fieldLabel`), and whether it is in force. */
-  sheet?: { select: ReactNode; active: boolean };
+  /** `select` as the sheet stacks it (with a `fieldLabel`), and how many of its filters are in force. */
+  sheet?: { select: ReactNode; activeCount: number };
 }) {
   const typeCounts = counts && tabCounts(counts, filters.type);
   const onTypeChange = (type: ItemType | null) =>
@@ -305,9 +308,10 @@ export function ItemFilterBar({
         counts={typeCounts}
         belowLg={sheet !== undefined}
       />
+      {/* at lg, chips that don't fit wrap; a chosen name truncates at a cap, see FilterSelect */}
       <div
         className={cn(
-          "flex items-center gap-2 max-lg:px-4 max-lg:pt-3 lg:mb-0.5 lg:ml-auto",
+          "flex min-w-0 items-center gap-2 max-lg:px-4 max-lg:pt-3 lg:mb-0.5 lg:ml-auto lg:flex-wrap",
           sheet && "max-lg:hidden",
         )}
       >
@@ -322,9 +326,7 @@ export function ItemFilterBar({
       </div>
       {sheet ? (
         <FiltersSheet
-          activeCount={
-            [sheet.active, filters.type !== null].filter(Boolean).length
-          }
+          activeCount={sheet.activeCount + (filters.type === null ? 0 : 1)}
           doneLabel={showItemsLabel(
             typeCounts?.[filters.status ?? ALL],
             filters.type,
@@ -365,21 +367,26 @@ const nouns: Record<ItemType | "all", string> = {
 /** Items exist, none under the filters: say which, and offer them all back. */
 export function FilterEmpty({
   filters,
+  waitingOn,
   onShowAll,
 }: {
   filters: ItemFilters;
+  /** The waiting-on filter's name, which the title names over the others; null when unset. */
+  waitingOn: string | null;
   onShowAll: () => void;
 }) {
   // "or" where it negates: none of either
   const noun = filters.type ? nouns[filters.type] : "issues or todos";
+  const title =
+    waitingOn !== null
+      ? `No items are waiting on ${waitingOn}`
+      : filters.status
+        ? `No ${noun} are ${statusLabel(filters.status).toLowerCase()}`
+        : `No ${noun} yet`;
   return (
     <EmptyState
       icon={SearchIcon}
-      title={
-        filters.status
-          ? `No ${noun} are ${statusLabel(filters.status).toLowerCase()}`
-          : `No ${noun} yet`
-      }
+      title={title}
       description="Try another filter."
       action={
         <Button variant="outline" size="sm" onClick={onShowAll}>
@@ -456,18 +463,21 @@ export function GroupHeading({
   product,
   count,
   type,
+  noun = (n) => itemNoun(n, type),
 }: {
   product: WebProductRefView;
   count: number;
   /** The page's type filter; null is All. */
   type: ItemType | null;
+  /** What the count counts, where the type filter doesn't say: `items`. */
+  noun?: (count: number) => string;
 }) {
   return (
     <span className="flex min-w-0 items-center gap-2">
       <span className="truncate font-medium">{product.name}</span>{" "}
       <KeyPill>{product.key}</KeyPill>{" "}
       <span className="shrink-0 text-xs font-normal whitespace-nowrap text-muted-foreground">
-        {count} {itemNoun(count, type)}
+        {count} {noun(count)}
       </span>
     </span>
   );
@@ -561,7 +571,8 @@ export function ItemTable({
             <TableRow
               key={item.key}
               data-item-key={item.key}
-              className="relative"
+              // top, so a waiting row's ask runs on under its title and not across the rest
+              className="relative *:align-top"
             >
               <TableCell className="py-2 pr-0 pl-2">
                 <StatusIcon status={item.status} label />
@@ -572,16 +583,23 @@ export function ItemTable({
               <TableCell className="px-0 py-2">
                 <KeyText>{item.key}</KeyText>
               </TableCell>
-              <TableCell className="truncate px-0 py-2 pr-2.5">
-                <RowLink
-                  href={paths.issue(item.key)}
-                  label={`${item.key} ${item.title}`}
-                  className={cn(
-                    item.status === "canceled" && "text-muted-foreground",
-                  )}
-                >
-                  {item.title}
-                </RowLink>
+              <TableCell className="px-0 py-2 pr-2.5">
+                {/* the title gives way to the marker, which never wraps */}
+                <span className="flex min-w-0 items-center gap-2">
+                  <RowLink
+                    href={paths.issue(item.key)}
+                    label={`${item.key} ${item.title}`}
+                    className={cn(
+                      "min-w-0 truncate",
+                      item.status === "canceled" && "text-muted-foreground",
+                    )}
+                  >
+                    {item.title}
+                  </RowLink>
+                  {/* half the cell at most: a long name truncates and the title keeps the rest */}
+                  <WaitingMark item={item} className="max-w-1/2 shrink-0" />
+                </span>
+                <WaitingAsk item={item} className="mt-0.5 whitespace-normal" />
               </TableCell>
               {work && (
                 <TableCell className="px-0 py-2">
@@ -611,9 +629,10 @@ export function ItemTable({
 
 /**
  * Below 1024px, two lines a row beside the status glyph: the title; then the type glyph,
- * key, assignee, priority, labels and age in grey. The whole row is the link, named by
- * key and title and described by its type, status, assignee, priority and labels. A
- * group with a product gets a heading.
+ * key, waiting marker, assignee, priority, labels and age in grey; a waiting item's ask
+ * under them. The whole row is the link, named by key and title and described by its
+ * type, wait, status, assignee, priority, labels and ask. A group with a product gets a
+ * heading.
  */
 export function ItemRows({
   groups,
@@ -652,6 +671,7 @@ export function ItemRows({
             {group.items.map((item) => {
               const typeId = `${id}-${item.key}-type`;
               const metaId = `${id}-${item.key}-meta`;
+              const askId = hasAsk(item) ? `${id}-${item.key}-ask` : undefined;
               return (
                 <li
                   key={item.key}
@@ -661,7 +681,9 @@ export function ItemRows({
                   <AppLink
                     href={paths.issue(item.key)}
                     aria-label={`${item.key} ${item.title}`}
-                    aria-describedby={`${typeId} ${metaId}`}
+                    aria-describedby={[typeId, metaId, askId]
+                      .filter(Boolean)
+                      .join(" ")}
                     className="flex gap-2.5 py-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                   >
                     <StatusIcon status={item.status} className="mt-0.75" />
@@ -680,6 +702,7 @@ export function ItemRows({
                         </span>
                         <KeyText>{item.key}</KeyText>{" "}
                         <span id={metaId} className="contents">
+                          <WaitingMark item={item} />{" "}
                           <span className="sr-only">
                             {statusLabel(item.status)}
                           </span>{" "}
@@ -693,6 +716,7 @@ export function ItemRows({
                         </span>{" "}
                         <Age iso={item.updatedAt} now={now} />
                       </span>
+                      <WaitingAsk item={item} id={askId} />
                     </span>
                   </AppLink>
                 </li>

@@ -33,6 +33,8 @@ export type IssueChanges = {
   links?: Change<Link[]>;
   assigneeId?: Change<string | null>;
   estimate?: Change<number | null>;
+  waitingOn?: Change<string | null>;
+  ask?: Change<string | null>;
 };
 
 /**
@@ -93,12 +95,26 @@ export const shownEvent: SQL = or(
       changed("labels"),
       changed("assigneeId"),
       changed("estimate"),
+      changed("waitingOn"),
       sql`exists (select 1 from json_each(${activityEvent.payload}, '$.links.to') t where t.value ->> 'url' not in (select f.value ->> 'url' from json_each(${activityEvent.payload}, '$.links.from') f))`,
     ),
   ),
 ) as SQL;
 
-type ItemRef = WebItemRefView & { id: string; sourceAuthor: string | null };
+/** Whom the item waits on now, as rows and refs show it. */
+export const waitOf = (
+  row: Pick<typeof issue.$inferSelect, "waitingOn" | "ask" | "waitingSince">,
+) => ({
+  waitingOn: row.waitingOn,
+  ask: row.ask,
+  waitingSince: row.waitingSince?.toISOString() ?? null,
+});
+
+type ItemRef = Pick<WebItemRefView, "key" | "title" | "type"> &
+  Pick<typeof issue.$inferSelect, "waitingOn" | "ask" | "waitingSince"> & {
+    id: string;
+    sourceAuthor: string | null;
+  };
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
   ? Omit<T, K>
@@ -157,7 +173,21 @@ function changeEntries(
   if (changes.estimate && !toNote) {
     parts.push({ kind: "estimate_changed", ...changes.estimate });
   }
+  const wait = waitEntry(changes);
+  if (wait && !toNote) parts.push(wait);
   return parts;
+}
+
+/** An ask set or replaced, or the wait ended: the payload names whom and what either way. */
+function waitEntry({ waitingOn, ask }: IssueChanges): EntryPart | undefined {
+  if (!waitingOn || !ask) return undefined;
+  if (waitingOn.to !== null && ask.to !== null) {
+    return { kind: "asked", waitingOn: waitingOn.to, ask: ask.to };
+  }
+  if (waitingOn.from !== null && ask.from !== null) {
+    return { kind: "ask_cleared", waitingOn: waitingOn.from, ask: ask.from };
+  }
+  return undefined;
 }
 
 /** The actor ids an `issue.updated` payload names as assignees. */
@@ -209,6 +239,9 @@ export function entriesByEvent(db: Db, events: ActivityEvent[]): EntryView[][] {
             title: issue.title,
             type: issue.type,
             sourceAuthor: issue.sourceAuthor,
+            waitingOn: issue.waitingOn,
+            ask: issue.ask,
+            waitingSince: issue.waitingSince,
           })
           .from(issue)
           .innerJoin(product, eq(product.id, issue.productId))
@@ -257,7 +290,14 @@ export function entriesByEvent(db: Db, events: ActivityEvent[]): EntryView[][] {
       event.projectId === null ? undefined : projects(event.projectId);
     const itemRef = (id: string | undefined): WebItemRefView | undefined => {
       const found = id === undefined ? undefined : items.get(id);
-      return found && { key: found.key, title: found.title, type: found.type };
+      return (
+        found && {
+          key: found.key,
+          title: found.title,
+          type: found.type,
+          ...waitOf(found),
+        }
+      );
     };
     const shared = {
       createdAt: event.createdAt.toISOString(),

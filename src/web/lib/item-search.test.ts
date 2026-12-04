@@ -34,6 +34,18 @@ describe("an item list's deep link", () => {
     });
   });
 
+  test("?waitingOn= is kept trimmed, with its casing", () => {
+    expect(validateItemSearch({ waitingOn: "  Justin " }).waitingOn).toBe(
+      "Justin",
+    );
+  });
+
+  test("an empty or blank ?waitingOn= is unset", () => {
+    expect(validateItemSearch({ waitingOn: "" }).waitingOn).toBeUndefined();
+    expect(validateItemSearch({ waitingOn: "   " }).waitingOn).toBeUndefined();
+    expect(validateItemSearch({ waitingOn: ["a"] }).waitingOn).toBeUndefined();
+  });
+
   test("a status the type has is kept", () => {
     expect(validateItemSearch({ type: "note", status: "current" })).toEqual({
       status: "current",

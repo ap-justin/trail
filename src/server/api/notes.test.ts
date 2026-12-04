@@ -310,7 +310,13 @@ test("the OpenAPI spec documents notes on the items routes", async () => {
     /the item is a note and the key's bot is neither its author nor the product's owner/,
   );
   const payload = schemas.ActivityEvent.properties.payload;
-  expect(Object.keys(payload.properties)).toEqual(["about", "aboutOthers"]);
+  expect(Object.keys(payload.properties)).toEqual([
+    "about",
+    "aboutOthers",
+    "waitingOn",
+    "ask",
+    "waitingSince",
+  ]);
   // other actions' fields pass through unchecked
   expect(payload.additionalProperties).toEqual({});
 });

@@ -70,6 +70,9 @@ function props(overrides: Partial<ProjectViewProps> = {}): ProjectViewProps {
     },
     filters: NO_PROJECT_FILTERS,
     onFiltersChange: vi.fn(),
+    waitingOn: null,
+    waitingOnOptions: [],
+    onWaitingOnChange: vi.fn(),
     onRetryProject: vi.fn(),
     onRetryItems: vi.fn(),
     onRetryNotes: vi.fn(),
@@ -1150,5 +1153,55 @@ describe("notes", () => {
   test("a project with no notes has no Notes section", () => {
     renderProject();
     expect(screen.queryByRole("region", { name: /^Notes/ })).toBeNull();
+  });
+});
+
+describe("waiting-on filter", () => {
+  test("set, the tabs drop their counts and there is no Notes section", () => {
+    renderProject({
+      waitingOn: "Justin",
+      waitingOnOptions: [{ name: "Justin", count: 2 }],
+      notes: { status: "ready", data: notesRead([noteRow()]) },
+      noteCounts: { current: 1, archived: 0 },
+    });
+    expect(statusTabs().map((t) => t?.trim())).toEqual([
+      "All",
+      "Open",
+      "In progress",
+      "Done",
+      "Canceled",
+    ]);
+    expect(screen.queryByRole("region", { name: /^Notes/ })).toBeNull();
+  });
+
+  test("sits beside the product select at lg, and the sheet counts it with the product", () => {
+    renderProject({
+      filters: { ...NO_PROJECT_FILTERS, product: "TRL" },
+      waitingOn: "Justin",
+      waitingOnOptions: [{ name: "Justin", count: 2 }],
+    });
+    const product = screen.getByRole("combobox", { name: "Filter by product" });
+    const waiting = screen.getByRole("combobox", {
+      name: "Filter by waiting on",
+    });
+    expect(waiting).toHaveTextContent("Waiting on Justin");
+    expect(product.parentElement).toBe(waiting.parentElement);
+    expect(
+      screen.getByRole("button", { name: /^Filters/ }),
+    ).toHaveAccessibleName("Filters 2 in use");
+  });
+
+  test("no rows under the name says so, and Show all clears the name", async () => {
+    const user = userEvent.setup();
+    const p = renderProject({
+      items: { status: "ready", data: { ...projectItems(groups), groups: [] } },
+      waitingOn: "Justin",
+      waitingOnOptions: [{ name: "Justin", count: 2 }],
+    });
+    expect(
+      screen.getByRole("heading", { name: "No items are waiting on Justin" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show all" }));
+    expect(p.onWaitingOnChange).toHaveBeenCalledWith(null);
   });
 });

@@ -10,6 +10,7 @@ import {
   renderApp,
   serveFeed,
   serveInProgress,
+  serveWaitingOnYou,
   signedInAs,
 } from "@/test/app";
 import { FakeEventSource } from "@/test/event-source";
@@ -27,6 +28,7 @@ async function onFeed() {
 /** The feed a member with no project is served: nothing, nothing to filter by, no bot at work. */
 function serveNoProjectsFeed() {
   serveInProgress();
+  serveWaitingOnYou();
   server.use(
     http.get("/api/web/feed", () =>
       HttpResponse.json({
@@ -198,6 +200,8 @@ describe("session", () => {
       ),
     );
     serveInProgress();
+    serveWaitingOnYou();
+    serveWaitingOnYou();
     serveFeed();
     const { router, queryClient } = renderApp("/");
     expect(await screen.findByText("No activity yet")).toBeInTheDocument();

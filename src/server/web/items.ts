@@ -1,5 +1,14 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { and, asc, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import {
   entrySchema,
   errorSchema,
@@ -10,6 +19,7 @@ import {
   type WebItemType,
   type WebItemView,
   type WebStatusCountsView,
+  type WebWaitingOnOptionView,
   webCommentCreateSchema,
   webIssueCreateSchema,
   webItemSchema,
@@ -28,11 +38,11 @@ import {
   projectItem,
 } from "../db/schema.js";
 import { NotFoundError } from "../service/errors.js";
-import { isNoteStatus, type Service } from "../service/index.js";
+import { isNoteStatus, type Service, waitingOnIs } from "../service/index.js";
 import { photoUrlOf } from "../service/photos.js";
 import { ITEM_NOTES_MAX } from "../service/validate.js";
 import { amongProducts } from "../service/visible.js";
-import { timelineOf } from "./entries.js";
+import { timelineOf, waitOf } from "./entries.js";
 import { createWebRouter, type Member } from "./env.js";
 import { actingAs, actorsById, visibleIds, visibleProduct } from "./visible.js";
 
@@ -145,6 +155,7 @@ export function itemView(
     row.createdBy,
     row.assigneeId,
     row.filedForId,
+    row.waitingSetBy,
   ]);
   return {
     key,
@@ -166,6 +177,8 @@ export function itemView(
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     completedAt: row.completedAt?.toISOString() ?? null,
+    ...waitOf(row),
+    waitingSetBy: row.waitingSetBy === null ? null : actorOf(row.waitingSetBy),
     about:
       row.type === "note"
         ? linkedItems(
@@ -186,7 +199,7 @@ export function itemView(
     timeline: timelineOf(
       db,
       row,
-      { key, title: row.title, type: row.type },
+      { key, title: row.title, type: row.type, ...waitOf(row) },
       productRef,
     ),
   };
@@ -283,16 +296,22 @@ export function itemRows(
     assignee: r.assigneeId === null ? null : actorOf(r.assigneeId),
     filedFor: nameOf(actorOf, r.filedForId),
     updatedAt: r.updatedAt.toISOString(),
+    ...waitOf(r),
   }));
 }
 
-/** The type and status filters of an item list, issues and todos without a type; `open` takes triage too, as the Open tab counts it. */
+/**
+ * The type, status and waitingOn filters of an item list, issues and todos
+ * without a type; `open` takes triage too, as the Open tab counts it.
+ */
 export function itemFilters(query: {
   type?: WebItemType;
   status?: WebItemStatus;
+  waitingOn?: string;
 }): (SQL | undefined)[] {
-  const { type, status } = query;
+  const { type, status, waitingOn } = query;
   return [
+    waitingOn === undefined ? undefined : waitingOnIs(waitingOn),
     type === undefined
       ? inArray(issue.type, ["issue", "todo"])
       : eq(issue.type, type),
@@ -345,6 +364,31 @@ export function itemCounts(db: Db, where: SQL | undefined): WebItemCountsView {
   return counts;
 }
 
+/**
+ * Whom the items `where` picks wait on: names grouped ignoring the case of
+ * A-Z, each in the casing set last, most items first, then A to Z.
+ */
+export function waitingOnOptions(
+  db: Db,
+  where: SQL | undefined,
+): WebWaitingOnOptionView[] {
+  return (
+    db
+      // with max() the bare waiting_on is read from the row holding the maximum: SQLite's documented bare-column rule
+      .select({
+        name: sql<string>`${issue.waitingOn}`,
+        count: sql<number>`count(*)`,
+        latest: sql<number>`max(${issue.waitingSince})`,
+      })
+      .from(issue)
+      .where(and(where, isNotNull(issue.waitingOn)))
+      .groupBy(sql`${issue.waitingOn} collate nocase`)
+      .orderBy(desc(sql`count(*)`), sql`${issue.waitingOn} collate nocase`)
+      .all()
+      .map(({ name, count }) => ({ name, count }))
+  );
+}
+
 export function itemRoutes(db: Db, service: Service) {
   return createWebRouter()
     .openapi(createIssue, (c) => {
@@ -386,6 +430,7 @@ export function itemRoutes(db: Db, service: Service) {
             key: found.key,
             title: found.row.title,
             type: found.row.type,
+            ...waitOf(found.row),
           },
           comment: { id: created.id, body: created.body, sourceAuthor: null },
         },

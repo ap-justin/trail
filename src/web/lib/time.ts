@@ -38,6 +38,31 @@ export function formatRelative(iso: string, now: Date): string {
   return formatDay(date, now);
 }
 
+const waitUnits = [
+  { ms: 24 * HOUR, short: "d", word: "day" },
+  { ms: HOUR, short: "h", word: "hour" },
+  { ms: MINUTE, short: "m", word: "minute" },
+] as const;
+
+/** Time since `iso` in its largest whole unit, a minute at least. */
+function waited(iso: string, now: Date) {
+  const elapsed = now.getTime() - new Date(iso).getTime();
+  const unit = waitUnits.find((u) => elapsed >= u.ms) ?? waitUnits[2];
+  return { count: Math.max(1, Math.floor(elapsed / unit.ms)), unit };
+}
+
+/** How long an ask has waited: `40m`, `5h`, `3d`. */
+export function formatWaited(iso: string, now: Date): string {
+  const { count, unit } = waited(iso, now);
+  return `${count}${unit.short}`;
+}
+
+/** The same in words: `1 hour`, `2 days`. */
+export function formatWaitedLong(iso: string, now: Date): string {
+  const { count, unit } = waited(iso, now);
+  return `${count} ${unit.word}${count === 1 ? "" : "s"}`;
+}
+
 /** `Nov 10, 14:05`: 24-hour, no year. */
 export function formatAbsolute(iso: string): string {
   const date = new Date(iso);

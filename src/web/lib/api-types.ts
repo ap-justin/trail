@@ -31,5 +31,7 @@ export type {
   WebStatusCountsView,
   WebStatusUpdatePageView,
   WebStatusUpdateView,
+  WebWaitingOnOptionView,
+  WebWaitingOnYouView,
   WebWorkingNowView,
 } from "../../shared/schemas";

@@ -35,6 +35,8 @@ const notesOfGroups = (list: WebProjectItemsView): NotesRead => ({
   total: list.counts.notes.current,
 });
 
+const waitingOnOf = (list: WebProjectItemsView) => list.waitingOn;
+
 export const Route = createFileRoute("/_app/projects/$slug")({
   validateSearch: (search: Record<string, unknown>): ProjectSearch => ({
     ...validateItemSearch(search),
@@ -74,13 +76,24 @@ function ProjectPage() {
     type: search.type ?? null,
     status: search.status ?? null,
   };
+  const waitingOn = search.waitingOn ?? null;
   // with ?product=, only the project's own products say whether it applies
   const itemsWaitOnProject = search.product !== undefined;
   const productSettled = !itemsWaitOnProject || project.data !== undefined;
   const items = useQuery({
-    ...projectItemsQuery(slug, filters),
+    ...projectItemsQuery(slug, { ...filters, waitingOn }),
     enabled: productSettled,
   });
+  // the items' placeholder stays within one product, so across a product change this observer
+  // lends the last product's names, keeping the Waiting on select in place until the new list
+  // names its own; a failed read ends the placeholder, so the stale names go with it
+  const waitingOnOptions = useQuery({
+    ...projectItemsQuery(slug, { ...filters, waitingOn }),
+    enabled: productSettled,
+    select: waitingOnOf,
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === slug ? previous : undefined,
+  }).data;
   // the placeholder lends only its counts: its groups' counts follow the last tab's filters
   const counts = items.data?.counts ?? null;
   const shownItems = items.isPlaceholderData
@@ -103,10 +116,16 @@ function ProjectPage() {
   // there are current notes; a list of notes has no section, and the last filter's counts
   // don't say this one has any
   const notes = useQuery({
-    ...projectItemsQuery(slug, { product, type: "note", status: "current" }),
+    ...projectItemsQuery(slug, {
+      product,
+      type: "note",
+      status: "current",
+      waitingOn: null,
+    }),
     enabled:
       productSettled &&
       filters.type !== "note" &&
+      waitingOn === null &&
       !noteCountsQuery.isPlaceholderData &&
       (noteCounts?.current ?? 0) > 0,
     select: notesOfGroups,
@@ -156,7 +175,15 @@ function ProjectPage() {
             search: {
               ...itemSearchOf(next),
               ...(next.product && { product: next.product }),
+              waitingOn: waitingOn ?? undefined,
             },
+          })
+        }
+        waitingOn={waitingOn}
+        waitingOnOptions={waitingOnOptions ?? null}
+        onWaitingOnChange={(name) =>
+          void navigate({
+            search: (prev) => ({ ...prev, waitingOn: name ?? undefined }),
           })
         }
         onRetryProject={() => void project.refetch()}

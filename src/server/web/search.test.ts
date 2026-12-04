@@ -47,6 +47,9 @@ test("finds visible items by title, visible products by name and visible project
         type: "issue",
         status: "triage",
         product: { key: visible.key, name: "Rocket launch" },
+        waitingOn: null,
+        ask: null,
+        waitingSince: null,
       },
     ],
     products: [{ key: visible.key, name: "Rocket launch" }],
@@ -121,4 +124,29 @@ test("an item whose source key is the query comes first, ahead of the 20 newest 
   const { items } = (await res.json()) as Body;
   expect(items).toHaveLength(20);
   expect(items[0]).toMatchObject({ sourceKey: "SRC-1", title: "imported 1" });
+});
+
+test("an item row carries whom it waits on, the ask and since when", async () => {
+  const filed = (await (
+    await file(visible.id, "Waiting on a pad")
+  ).json()) as Body;
+  const set = (await (
+    await request("PATCH", `/api/v1/items/${filed.key}`, {
+      json: { waiting_on: "Justin", ask: "Pick a pad" },
+    })
+  ).json()) as Body;
+  const { body } = await search("waiting on a pad");
+  expect(body.items).toEqual([
+    {
+      key: filed.key,
+      sourceKey: null,
+      title: "Waiting on a pad",
+      type: "issue",
+      status: "triage",
+      product: { key: visible.key, name: "Rocket launch" },
+      waitingOn: "Justin",
+      ask: "Pick a pad",
+      waitingSince: set.waitingSince,
+    },
+  ]);
 });

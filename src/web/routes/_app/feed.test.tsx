@@ -316,7 +316,14 @@ describe("a product taken away by an access event", () => {
   const entryIn = (id: string, minutes: number, product: Product) =>
     commentEntry(id, minutesAgo(minutes), {
       product,
-      item: { key: `${product.key}-1`, title: "Read the queue", type: "issue" },
+      item: {
+        key: `${product.key}-1`,
+        title: "Read the queue",
+        type: "issue",
+        waitingOn: null,
+        ask: null,
+        waitingSince: null,
+      },
     });
 
   /**
@@ -613,7 +620,7 @@ describe("a product taken away by an access event", () => {
     serveAccess([alphaProduct, betaProduct], [b1]);
     serveInProgress([
       {
-        item: { key: "BET-1", title: "Read the queue" },
+        item: { key: "BET-1", title: "Read the queue", waitingOn: null },
         productKey: betaProduct.key,
         bot: alpha,
       },

@@ -11,12 +11,18 @@ const isStatusOf = (
 const isType = (value: unknown): value is ItemType =>
   value === "issue" || value === "todo" || value === "note";
 
-/** `?status=` and `?type=` in an item list's URL; absent is All. */
-export type ItemSearch = { status?: StatusFilter; type?: ItemType };
+/** `?status=`, `?type=` and `?waitingOn=` in an item list's URL; absent is All. */
+export type ItemSearch = {
+  status?: StatusFilter;
+  type?: ItemType;
+  /** A person's name as typed, trimmed: the items waiting on them. */
+  waitingOn?: string;
+};
 
 /**
- * The status and type filters; anything else in ?status= or ?type= is All, and so is a
- * status the type has no tab for, as a deep link or back/forward can carry.
+ * The status, type and waitingOn filters; anything else in ?status= or ?type= is All, and
+ * so is a status the type has no tab for, as a deep link or back/forward can carry, and a
+ * blank ?waitingOn=.
  */
 export const validateItemSearch = (
   search: Record<string, unknown>,
@@ -25,6 +31,7 @@ export const validateItemSearch = (
   return {
     status: isStatusOf(type ?? null, search.status) ? search.status : undefined,
     type,
+    waitingOn: searchText(search.waitingOn)?.trim() || undefined,
   };
 };
 

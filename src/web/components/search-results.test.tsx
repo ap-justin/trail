@@ -1,6 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import { SearchResults } from "@/components/search-results";
+import type { SearchView } from "@/lib/api-types";
 
 const results = {
   products: [{ key: "TRL", name: "trail" }],
@@ -13,6 +14,9 @@ const results = {
       type: "issue" as const,
       status: "in_progress" as const,
       product: { key: "TRL", name: "trail" },
+      waitingOn: null,
+      ask: null,
+      waitingSince: null,
     },
   ],
 };
@@ -68,6 +72,9 @@ describe("SearchResults", () => {
               type: "todo",
               status: "open",
               product: { key: "TRL", name: "trail" },
+              waitingOn: null,
+              ask: null,
+              waitingSince: null,
             },
           ],
         }}
@@ -86,6 +93,9 @@ describe("SearchResults", () => {
       sourceKey: null,
       type: "note" as const,
       product: { key: "TRL", name: "trail" },
+      waitingOn: null,
+      ask: null,
+      waitingSince: null,
     };
     render(
       <SearchResults
@@ -235,5 +245,67 @@ describe("SearchResults", () => {
       />,
     );
     expect(screen.getByRole("status")).toHaveTextContent(/^1 result$/);
+  });
+});
+
+describe("an item waiting on someone", () => {
+  type Item = SearchView["items"][number];
+  const [base] = results.items as [Item];
+  const ask = "Pick the product that owns search results.";
+  const renderItems = (items: Item[]) =>
+    render(
+      <SearchResults
+        query="team"
+        answeredQuery="team"
+        results={{ products: [], projects: [], items }}
+        status="ready"
+      />,
+    );
+  const itemLink = () =>
+    within(screen.getByRole("list", { name: "Search results" })).getByRole(
+      "link",
+    );
+
+  test("carries the marker after the title and the ask under it, both in the link's name", () => {
+    renderItems([
+      {
+        ...base,
+        waitingOn: "Justin",
+        ask,
+        waitingSince: "2026-11-10T12:00:00.000Z",
+      },
+    ]);
+    const link = itemLink();
+    expect(link).toHaveAccessibleName(
+      `Issue TRL-14 Team access: invite people OLD-187, waiting on Justin: ${ask}`,
+    );
+    const mark = link.querySelector("[data-waiting-mark]");
+    expect(mark).toHaveTextContent("Waiting on Justin");
+    expect(
+      within(link)
+        .getByText("Team access: invite people")
+        .compareDocumentPosition(mark as Element) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(within(link).getByText(ask)).toHaveClass("line-clamp-2");
+  });
+
+  test("a note never shows the marker or an ask, whatever it carries", () => {
+    renderItems([
+      {
+        ...base,
+        type: "note",
+        status: "current",
+        waitingOn: "Justin",
+        ask,
+        waitingSince: "2026-11-10T12:00:00.000Z",
+      },
+    ]);
+    const link = itemLink();
+    expect(link.querySelector("[data-waiting-mark]")).toBeNull();
+    expect(within(link).queryByText(ask)).toBeNull();
+    expect(link).toHaveAccessibleName(
+      "Note TRL-14 Team access: invite people OLD-187",
+    );
   });
 });

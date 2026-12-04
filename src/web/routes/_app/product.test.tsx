@@ -81,6 +81,103 @@ describe("product page", () => {
   });
 });
 
+describe("product page waiting-on filter", () => {
+  /** TRL's reads, recording each item-list request's waitingOn and status. */
+  function serveWaiting() {
+    serveProduct();
+    const asked: { waitingOn: string | null; status: string | null }[] = [];
+    server.use(
+      http.get("/api/web/products/TRL/items", ({ request }) => {
+        const query = new URL(request.url).searchParams;
+        if (query.get("type") !== "note") {
+          asked.push({
+            waitingOn: query.get("waitingOn"),
+            status: query.get("status"),
+          });
+        }
+        return HttpResponse.json(issueList([issueRow()]));
+      }),
+    );
+    return asked;
+  }
+
+  test("?waitingOn= is sent trimmed, and a blank one is left out", async () => {
+    signedInAs("member");
+    const asked = serveWaiting();
+    const { router } = renderApp("/products/TRL?waitingOn=%20Justin%20");
+    await waitFor(() =>
+      expect(asked).toContainEqual({ waitingOn: "Justin", status: null }),
+    );
+    await act(() =>
+      router.navigate({
+        to: "/products/$key",
+        params: { key: "TRL" },
+        search: { waitingOn: " " },
+      }),
+    );
+    await waitFor(() =>
+      expect(asked).toContainEqual({ waitingOn: null, status: null }),
+    );
+  });
+
+  test("while another name's list loads, only its rows stand in", async () => {
+    signedInAs("member");
+    serveProduct();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const justins = issueRow({
+      key: "TRL-1",
+      title: "For Justin",
+      waitingOn: "Justin",
+    });
+    const anas = issueRow({ key: "TRL-2", title: "For Ana", waitingOn: "ana" });
+    server.use(
+      http.get("/api/web/products/TRL/items", async ({ request }) => {
+        const waitingOn = new URL(request.url).searchParams.get("waitingOn");
+        if (waitingOn === "Ana") {
+          await held;
+          return HttpResponse.json(issueList([anas]));
+        }
+        return HttpResponse.json(
+          issueList(waitingOn === "Justin" ? [justins] : [justins, anas]),
+        );
+      }),
+    );
+    const { router } = renderApp("/products/TRL");
+    expect(await screen.findAllByText("For Ana")).not.toHaveLength(0);
+    await act(() =>
+      router.navigate({
+        to: "/products/$key",
+        params: { key: "TRL" },
+        search: { waitingOn: "Ana" },
+      }),
+    );
+    // the last list's row waiting on Ana, matched ignoring case, stands in; Justin's doesn't
+    expect(screen.queryAllByText("For Justin")).toHaveLength(0);
+    expect(screen.getAllByText("For Ana")).not.toHaveLength(0);
+    release();
+  });
+
+  test("a status tab keeps the waitingOn filter", async () => {
+    signedInAs("member");
+    const asked = serveWaiting();
+    const { router } = renderApp("/products/TRL?waitingOn=Justin");
+    await screen.findAllByText("Human UI: feed, projects, issue page");
+    await userEvent.click(screen.getByRole("tab", { name: /^Done/ }));
+    await waitFor(() =>
+      expect(router.state.location.search).toEqual({
+        status: "done",
+        waitingOn: "Justin",
+      }),
+    );
+    await waitFor(() =>
+      expect(asked).toContainEqual({ waitingOn: "Justin", status: "done" }),
+    );
+  });
+});
+
 /** How many of TRL's item lists have rows in the cache (the held one counts). */
 const settledLists = (queryClient: QueryClient) =>
   queryClient

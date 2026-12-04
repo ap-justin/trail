@@ -1,5 +1,6 @@
 import { Select as SelectPrimitive } from "@base-ui/react/select";
 import {
+  HourglassIcon,
   type LucideIcon,
   PackageIcon,
   ShapesIcon,
@@ -23,7 +24,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import type { WebItemType, WebProductRefView } from "@/lib/api-types";
+import type {
+  WebItemType,
+  WebProductRefView,
+  WebWaitingOnOptionView,
+} from "@/lib/api-types";
+import { cn } from "@/lib/utils";
 
 /**
  * A single-choice filter menu, "All …" first with a check on the chosen row. As a chip
@@ -37,6 +43,7 @@ export function FilterSelect<T extends string>({
   fieldLabel,
   allLabel,
   icon: Icon,
+  chipLead,
   options,
   value,
   onChange,
@@ -45,6 +52,8 @@ export function FilterSelect<T extends string>({
   fieldLabel?: string;
   allLabel: string;
   icon: LucideIcon;
+  /** Leads a chip's chosen label and stays whole while the label truncates: `Waiting on`. */
+  chipLead?: string;
   /** `before` and `after` flank the label in the menu; a chip's trigger shows the label alone. */
   options: { value: T; label: string; before?: ReactNode; after?: ReactNode }[];
   value: T | null;
@@ -59,6 +68,7 @@ export function FilterSelect<T extends string>({
   // a value gone from the options (a bot no longer listed) reads as the All label
   const chosenItem = (chosen: T | null) =>
     items.find((item) => item.value === chosen);
+  const leadShown = chipLead !== undefined && !!chosenItem(value)?.value;
   return (
     <Select items={items} value={value} onValueChange={onChange}>
       {fieldLabel ? (
@@ -83,10 +93,28 @@ export function FilterSelect<T extends string>({
           </SelectTrigger>
         </div>
       ) : (
-        <SelectTrigger aria-label={label} className="shrink-0 font-medium">
+        // whole by default, so a row too narrow wraps it; a chosen name truncates at max-w-48
+        // either way. With a lead the chip also gives way, and only the name shrinks: the
+        // vendored line-clamp-1 makes SelectValue overflow:hidden, so it can shrink to
+        // nothing, and the lead sits outside it.
+        <SelectTrigger
+          aria-label={label}
+          className={cn("font-medium", leadShown ? "min-w-0" : "shrink-0")}
+        >
           <Icon aria-hidden="true" className="size-3.5" />
+          {leadShown && (
+            <>
+              <span className="shrink-0">{chipLead}</span>{" "}
+            </>
+          )}
           <SelectValue>
-            {(chosen: T | null) => chosenItem(chosen)?.label ?? allLabel}
+            {(chosen: T | null) => {
+              const item = chosenItem(chosen);
+              if (!item || item.value === null) return allLabel;
+              return (
+                <span className="max-w-48 min-w-0 truncate">{item.label}</span>
+              );
+            }}
           </SelectValue>
         </SelectTrigger>
       )}
@@ -235,6 +263,60 @@ export function TypeSelect({
       options={TYPE_OPTIONS}
       value={value}
       onChange={onChange}
+    />
+  );
+}
+
+// the server matches a name ignoring the case of A-Z alone
+const foldAZ = (name: string) =>
+  name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+
+/**
+ * Whom the listed items wait on: "Waiting on" for anyone, or one name with its count.
+ * `value` is the name as the URL has it, shown in the casing of the option it matches; a
+ * name no listed item waits on any more stays listed, so it still reads as set.
+ */
+export function WaitingOnSelect({
+  options,
+  value,
+  onChange,
+  fieldLabel,
+}: {
+  options: WebWaitingOnOptionView[];
+  value: string | null;
+  onChange: (name: string | null) => void;
+  /** Set inside the Filters sheet: the word above the trigger. */
+  fieldLabel?: string;
+}) {
+  const matched =
+    value === null
+      ? undefined
+      : options.find((o) => foldAZ(o.name) === foldAZ(value));
+  const listed =
+    value === null || matched
+      ? options
+      : [...options, { name: value, count: 0 }];
+  return (
+    <FilterSelect
+      label="Filter by waiting on"
+      fieldLabel={fieldLabel}
+      allLabel="Waiting on"
+      icon={HourglassIcon}
+      chipLead="Waiting on"
+      options={listed.map((o) => ({
+        value: o.name,
+        label: o.name,
+        after: o.count > 0 && (
+          <>
+            {" "}
+            <span className="ml-auto text-2xs text-muted-foreground">
+              {o.count}
+            </span>
+          </>
+        ),
+      }))}
+      value={matched?.name ?? value}
+      onChange={(name) => onChange(name)}
     />
   );
 }

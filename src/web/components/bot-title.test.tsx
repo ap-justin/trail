@@ -146,7 +146,14 @@ describe("issue", () => {
     const on = {
       product: trail,
       project: null,
-      item: { key: "TRL-14", title: "Team access", type: "issue" as const },
+      item: {
+        key: "TRL-14",
+        title: "Team access",
+        type: "issue" as const,
+        waitingOn: null,
+        ask: null,
+        waitingSince: null,
+      },
     };
     render(
       <IssueView
@@ -291,6 +298,9 @@ describe("product", () => {
         }}
         filters={{ type: null, status: null }}
         onFiltersChange={vi.fn()}
+        waitingOn={null}
+        waitingOnOptions={[]}
+        onWaitingOnChange={vi.fn()}
         notes={{ status: "ready", data: notesRead([]) }}
         noteCounts={null}
         onRetryItems={vi.fn()}

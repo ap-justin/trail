@@ -156,6 +156,36 @@ describe("project page", () => {
     );
   });
 
+  test("?waitingOn= goes to the items request trimmed, and a tab keeps it", async () => {
+    signedInAs("member");
+    serveProject();
+    const asked: (string | null)[] = [];
+    server.use(
+      http.get("/api/web/projects/human-ui/items", ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        if (params.get("type") !== "note") {
+          asked.push(`${params.get("waitingOn")} ${params.get("status")}`);
+        }
+        return HttpResponse.json(
+          projectItems([{ product: trail, items: [todoRow()] }]),
+        );
+      }),
+    );
+    const { router } = renderApp(
+      "/projects/human-ui?product=TRL&waitingOn=%20Justin",
+    );
+    await screen.findAllByText(todoRow().title);
+    await userEvent.click(screen.getByRole("tab", { name: /^Done/ }));
+    await waitFor(() =>
+      expect(router.state.location.search).toEqual({
+        product: "TRL",
+        status: "done",
+        waitingOn: "Justin",
+      }),
+    );
+    await waitFor(() => expect(asked).toEqual(["Justin null", "Justin done"]));
+  });
+
   test("a project with products the viewer can't see says so", async () => {
     signedInAs("member");
     serveProject(projectDetail({ hiddenProducts: true }));
@@ -261,6 +291,97 @@ describe("while the next filter loads", () => {
     await waitFor(() => expect(allTab()).not.toHaveTextContent("2"));
     release();
     await waitFor(() => expect(allTab()).toHaveTextContent("1"));
+  });
+
+  test("a new product keeps the Waiting on select in place until its own list names who is waited on", async () => {
+    signedInAs("member");
+    serveProject();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get("/api/web/projects/human-ui/items", async ({ request }) => {
+        const isTrl = new URL(request.url).searchParams.has("product");
+        if (isTrl) await held;
+        return HttpResponse.json({
+          ...projectItems([{ product: trail, items: [todoRow()] }]),
+          waitingOn: [{ name: isTrl ? "Ana" : "Justin", count: 1 }],
+        });
+      }),
+    );
+    const waitingSelect = () =>
+      screen.queryByRole("combobox", { name: "Filter by waiting on" });
+    const { router } = renderApp("/projects/human-ui");
+    await waitFor(() => expect(waitingSelect()).toBeInTheDocument());
+    await router.navigate({
+      to: "/projects/$slug",
+      params: { slug: "human-ui" },
+      search: { product: "TRL" },
+    });
+    expect(waitingSelect()).toBeInTheDocument();
+    release();
+    await userEvent.click(
+      await screen.findByRole("combobox", {
+        name: "Filter by waiting on",
+      }),
+    );
+    expect(
+      await screen.findByRole("option", { name: /Ana/ }),
+    ).toBeInTheDocument();
+  });
+
+  test("another project's page keeps the Waiting on select out until its own list names who is waited on", async () => {
+    signedInAs("member");
+    serveProject();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get("/api/web/projects/human-ui/items", () =>
+        HttpResponse.json({
+          ...projectItems([{ product: trail, items: [todoRow()] }]),
+          waitingOn: [{ name: "Justin", count: 1 }],
+        }),
+      ),
+      http.get("/api/web/projects/other", () =>
+        HttpResponse.json(projectDetail({ slug: "other", name: "Other" })),
+      ),
+      http.get("/api/web/projects/other/items", async () => {
+        await held;
+        return HttpResponse.json({
+          ...projectItems([{ product: trail, items: [todoRow()] }]),
+          waitingOn: [{ name: "Ana", count: 1 }],
+        });
+      }),
+      http.get("/api/web/projects/other/status-updates", () =>
+        HttpResponse.json({ items: [], nextCursor: null }),
+      ),
+    );
+    const waitingSelect = () =>
+      screen.queryByRole("combobox", { name: "Filter by waiting on" });
+    const { router } = renderApp("/projects/human-ui");
+    await waitFor(() => expect(waitingSelect()).toBeInTheDocument());
+    try {
+      await router.navigate({
+        to: "/projects/$slug",
+        params: { slug: "other" },
+      });
+      // the second project's page is up, its items still held
+      expect(await screen.findAllByText("Other")).not.toHaveLength(0);
+      // Justin waits in the first project only: carried over, its options would offer him here
+      expect(waitingSelect()).not.toBeInTheDocument();
+    } finally {
+      release();
+    }
+    await userEvent.click(
+      await screen.findByRole("combobox", { name: "Filter by waiting on" }),
+    );
+    expect(
+      await screen.findByRole("option", { name: /Ana/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Justin/ })).toBeNull();
   });
 
   test("Open then Done keeps the tab counts, which follow only the product", async () => {

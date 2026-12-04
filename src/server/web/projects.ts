@@ -40,7 +40,12 @@ import {
   projectProgress,
 } from "../service/progress.js";
 import { createWebRouter } from "./env.js";
-import { itemCounts, itemFilters, itemRows } from "./items.js";
+import {
+  itemCounts,
+  itemFilters,
+  itemRows,
+  waitingOnOptions,
+} from "./items.js";
 import { projectSummaries, toStatusUpdates } from "./summaries.js";
 import { projectIdsAmong, visibleIds, visibleProject } from "./visible.js";
 
@@ -102,6 +107,8 @@ type ItemsFilters = {
   product: string | null;
   type: string | null;
   status: string | null;
+  /** lowercased in A-Z, as the filter matches it */
+  waitingOn: string | null;
 };
 
 const encodeCursor = (
@@ -116,6 +123,7 @@ const encodeCursor = (
       filters.product,
       filters.type,
       filters.status,
+      filters.waitingOn,
     ]),
   ).toString("base64url");
 
@@ -127,7 +135,8 @@ function decodeCursor(cursor: string, filters: ItemsFilters) {
   const filterOrNull = (v: unknown) => v === null || typeof v === "string";
   if (
     !Array.isArray(parsed) ||
-    parsed.length !== 6 ||
+    // a 6-entry cursor names no waitingOn
+    (parsed.length !== 6 && parsed.length !== 7) ||
     typeof parsed[0] !== "string" ||
     !Number.isSafeInteger(parsed[1]) ||
     typeof parsed[2] !== "string" ||
@@ -140,7 +149,8 @@ function decodeCursor(cursor: string, filters: ItemsFilters) {
   if (
     parsed[3] !== filters.product ||
     parsed[4] !== filters.type ||
-    parsed[5] !== filters.status
+    parsed[5] !== filters.status ||
+    (parsed[6] ?? null) !== filters.waitingOn
   ) {
     throw new ValidationError(
       "cursor was issued for other filters: it pages only the list it came from, so leave cursor out to start this list from its first page",
@@ -225,6 +235,7 @@ export function projectRoutes(db: Db) {
         product: productKey,
         type,
         status,
+        waitingOn,
         cursor,
         limit: asked,
       } = c.req.valid("query");
@@ -259,11 +270,16 @@ export function projectRoutes(db: Db) {
           groupsOf.map((p) => p.id),
         ),
       );
-      const filters = itemFilters({ type, status });
+      const inScope = inArray(
+        issue.id,
+        db.select({ id: projectItem.issueId }).from(projectItem).where(scope),
+      );
+      const filters = itemFilters({ type, status, waitingOn });
       const sentFilters: ItemsFilters = {
         product: productKey?.toUpperCase() ?? null,
         type: type ?? null,
         status: status ?? null,
+        waitingOn: waitingOn?.replace(/[A-Z]/g, (c) => c.toLowerCase()) ?? null,
       };
       const rows = db
         .select({ issue, key: product.key })
@@ -318,16 +334,8 @@ export function projectRoutes(db: Db) {
                   sentFilters,
                 )
               : null,
-          counts: itemCounts(
-            db,
-            inArray(
-              issue.id,
-              db
-                .select({ id: projectItem.issueId })
-                .from(projectItem)
-                .where(scope),
-            ),
-          ),
+          counts: itemCounts(db, inScope),
+          waitingOn: waitingOnOptions(db, inScope),
         },
         200,
       );

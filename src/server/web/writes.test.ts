@@ -161,7 +161,14 @@ test("a member comments on a todo too", async () => {
     body: "Looks good.",
   });
   expect(status).toBe(201);
-  expect(body.item).toEqual({ key, title: "planned", type: "todo" });
+  expect(body.item).toEqual({
+    key,
+    title: "planned",
+    type: "todo",
+    waitingOn: null,
+    ask: null,
+    waitingSince: null,
+  });
 });
 
 // a person files issues and comments; todos, projects and every other write stay the bots'

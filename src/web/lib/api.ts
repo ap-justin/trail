@@ -17,6 +17,7 @@ import type {
   WebProjectItemsView,
   WebProjectPageView,
   WebStatusUpdatePageView,
+  WebWaitingOnYouView,
   WebWorkingNowView,
 } from "@/lib/api-types";
 
@@ -99,6 +100,8 @@ export type ItemQuery = {
   type: WebItemType | null;
   /** `open` matches triage too. */
   status: Exclude<WebItemRowView["status"], "triage"> | null;
+  /** A person's name, trimmed: the items waiting on them, matched ignoring the case of A-Z. */
+  waitingOn: string | null;
 };
 
 export type ProjectItemQuery = ItemQuery & {
@@ -160,6 +163,7 @@ export const api = {
   feed: (filter: FeedFilter) =>
     request<FeedView>(web(`/feed${query({ ...filter, limit: MAX_PAGE })}`)),
   workingNow: () => request<WebWorkingNowView>(web("/working-now")),
+  waitingOnYou: () => request<WebWaitingOnYouView>(web("/waiting-on-you")),
   search: (q: string) => request<SearchView>(web(`/search${query({ q })}`)),
   createIssue: (issue: {
     product: string;

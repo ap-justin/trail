@@ -6,6 +6,7 @@ import {
   CircleDotIcon,
   CircleIcon,
   CircleXIcon,
+  HourglassIcon,
   InboxIcon,
   ListTodoIcon,
   type LucideIcon,
@@ -237,5 +238,74 @@ export function PriorityLabel({
       <Icon aria-hidden="true" className="size-3.5 shrink-0" />
       {label}
     </span>
+  );
+}
+
+type Waitable = { type: WebItemType; waitingOn: string | null };
+
+/** Whom the item waits on; null when nobody, and always on a note. */
+export function waitingOnOf(item: Waitable): string | null {
+  return item.type === "note" ? null : item.waitingOn;
+}
+
+/**
+ * "Waiting on Justin" on a warm pill: the words are its name, the hourglass is decoration.
+ * Never wraps; a long name truncates. Not a status. Nothing while the item waits on nobody.
+ */
+export function WaitingMark({
+  item,
+  className,
+}: {
+  item: Waitable;
+  className?: string;
+}) {
+  const name = waitingOnOf(item);
+  if (name === null) return null;
+  return (
+    <span
+      data-waiting-mark
+      className={cn(
+        "inline-flex h-5 max-w-full min-w-0 items-center gap-1 rounded-sm bg-warning-muted px-1.5 text-2xs font-medium whitespace-nowrap text-foreground",
+        className,
+      )}
+    >
+      <HourglassIcon
+        aria-hidden="true"
+        className="size-3 shrink-0 text-warning"
+      />
+      <span className="shrink-0">Waiting on</span>{" "}
+      <span className="min-w-0 truncate">{name}</span>
+    </span>
+  );
+}
+
+/** Whether the item waits on someone and says what for: when `WaitingAsk` renders. */
+export function hasAsk<T extends Waitable & { ask: string | null }>(
+  item: T,
+): item is T & { ask: string } {
+  return waitingOnOf(item) !== null && !!item.ask;
+}
+
+/** What the item waits for, clamped to two lines; nothing while it waits on nobody. */
+export function WaitingAsk({
+  item,
+  id,
+  className,
+}: {
+  item: Waitable & { ask: string | null };
+  id?: string;
+  className?: string;
+}) {
+  if (!hasAsk(item)) return null;
+  return (
+    <p
+      id={id}
+      className={cn(
+        "line-clamp-2 text-xs break-words text-muted-foreground",
+        className,
+      )}
+    >
+      {item.ask}
+    </p>
   );
 }

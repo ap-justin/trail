@@ -450,6 +450,12 @@ export const issue = sqliteTable(
     sourceKey: text("source_key"),
     // the person the issue was filed for, who is emailed when it ends
     filedForId: text("filed_for_id").references(() => actor.id),
+    // who the item waits on, as free text kept as sent and matched case-insensitively, never
+    // an actor id; with what was asked of them, since when, and by whom. All four or none
+    waitingOn: text("waiting_on"),
+    ask: text("ask"),
+    waitingSince: integer("waiting_since", { mode: "timestamp_ms" }),
+    waitingSetBy: text("waiting_set_by").references(() => actor.id),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
     completedAt: integer("completed_at", { mode: "timestamp_ms" }),
@@ -488,6 +494,19 @@ export const issue = sqliteTable(
       "issue_completed_at_check",
       sql`(${oneOf(t.status, completedStatuses)}) = (${c(t.completedAt)} is not null)`,
     ),
+    check(
+      "issue_waiting_on_check",
+      sql`length(${c(t.waitingOn)}) between 1 and 60 and ${c(t.waitingOn)} = trim(${c(t.waitingOn)}, char(9, 10, 13, 32))`,
+    ),
+    check("issue_ask_check", sql`length(${c(t.ask)}) between 1 and 280`),
+    check(
+      "issue_waiting_set_check",
+      sql`(${c(t.waitingOn)} is null) = (${c(t.ask)} is null) and (${c(t.waitingOn)} is null) = (${c(t.waitingSince)} is null) and (${c(t.waitingOn)} is null) = (${c(t.waitingSetBy)} is null)`,
+    ),
+    check(
+      "issue_note_waiting_check",
+      sql`${c(t.type)} <> 'note' or ${c(t.waitingOn)} is null`,
+    ),
     uniqueIndex("issue_product_external_ref_unique")
       .on(t.productId, t.externalRef)
       .where(sql`${c(t.externalRef)} is not null`),
@@ -506,6 +525,10 @@ export const issue = sqliteTable(
     index("issue_assignee_created_idx")
       .on(t.assigneeId, t.createdAt, t.id)
       .where(sql`${c(t.assigneeId)} is not null`),
+    // serves `waiting_on = ? collate nocase`; a lower() on either side can't use it
+    index("issue_waiting_on_idx")
+      .on(sql`${c(t.waitingOn)} collate nocase`)
+      .where(sql`${c(t.waitingOn)} is not null`),
   ],
 );
 

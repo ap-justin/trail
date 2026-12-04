@@ -13,6 +13,9 @@ import {
   statusLabel,
   TypeIcon,
   typeLabel,
+  WaitingAsk,
+  WaitingMark,
+  waitingOnOf,
 } from "@/components/status";
 import { KeyPill, KeyText } from "@/components/text";
 import type { SearchView } from "@/lib/api-types";
@@ -35,6 +38,10 @@ const panel =
 
 const row =
   "flex h-8 items-center gap-2 rounded-md px-2 hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring max-lg:h-11";
+
+// a row that grows past one line: a waiting item's ask wraps under the glyphs
+const itemRow =
+  "flex min-h-8 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md px-2 py-1.5 hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring max-lg:min-h-11";
 
 /**
  * The search box's results, drawn in the shell's `searchResults` slot at both widths:
@@ -161,26 +168,39 @@ function SearchResultsBody({ results }: { results: Results }) {
         <li key={issue.key}>
           <AppLink
             href={paths.issue(issue.key)}
-            aria-label={[
-              typeName(issue.type, issue.status),
-              issue.key,
-              issue.title,
-              issue.sourceKey,
-            ]
-              .filter(Boolean)
-              .join(" ")}
-            className={row}
+            aria-label={itemName(issue)}
+            className={itemRow}
           >
             <StatusIcon status={issue.status} />
             <TypeIcon type={issue.type} decorative />
             <KeyText>{issue.key}</KeyText>
             <span className="min-w-0 flex-1 truncate">{issue.title}</span>
+            <WaitingMark item={issue} className="max-w-1/2 shrink-0" />
             {issue.sourceKey && (
               <KeyText className="font-normal">{issue.sourceKey}</KeyText>
             )}
+            {/* indented past the status and type glyphs, under the key */}
+            <WaitingAsk item={issue} className="basis-full pl-11" />
           </AppLink>
         </li>
       ))}
     </ul>
   );
+}
+
+/** The row's name: type, key, title and old key, then whom it waits on and the ask. */
+function itemName(issue: SearchView["items"][number]): string {
+  const name = [
+    typeName(issue.type, issue.status),
+    issue.key,
+    issue.title,
+    issue.sourceKey,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const waitingOn = waitingOnOf(issue);
+  if (waitingOn === null) return name;
+  return issue.ask
+    ? `${name}, waiting on ${waitingOn}: ${issue.ask}`
+    : `${name}, waiting on ${waitingOn}`;
 }

@@ -5,6 +5,7 @@ import type {
   EntryView,
   FeedView,
   MeView,
+  WebWaitingOnYouView,
   WebWorkingNowView,
 } from "@/lib/api-types";
 import { createQueryClient } from "@/lib/queries";
@@ -68,11 +69,12 @@ export function meView(state: MeView["state"]): MeView {
 }
 
 /**
- * Answers `/me` with `state`, and Working now's read on the feed with nothing in progress;
- * `server.use` it again to change who is signed in.
+ * Answers `/me` with `state`, and the feed's Working now and waiting-on-you reads with
+ * nothing; `server.use` it again to change who is signed in.
  */
 export function signedInAs(state: MeView["state"]) {
   serveInProgress();
+  serveWaitingOnYou();
   server.use(http.get("/api/web/me", () => HttpResponse.json(meView(state))));
 }
 
@@ -99,6 +101,15 @@ export function serveInProgress(entries: WebWorkingNowView["entries"] = []) {
         entries,
       } satisfies WebWorkingNowView),
     ),
+  );
+}
+
+/** Answers /waiting-on-you with `view`, nothing waiting by default. */
+export function serveWaitingOnYou(
+  view: WebWaitingOnYouView = { total: 0, groups: [] },
+) {
+  server.use(
+    http.get("/api/web/waiting-on-you", () => HttpResponse.json(view)),
   );
 }
 

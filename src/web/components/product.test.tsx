@@ -67,6 +67,9 @@ function props(overrides: Partial<ProductViewProps> = {}): ProductViewProps {
     },
     filters: { type: null, status: null },
     onFiltersChange: vi.fn(),
+    waitingOn: null,
+    waitingOnOptions: [],
+    onWaitingOnChange: vi.fn(),
     onNewIssue: vi.fn(),
     onRetryItems: vi.fn(),
     onRetryNotes: vi.fn(),
@@ -442,7 +445,12 @@ describe("type toggle and status tabs", () => {
     const p = renderProduct({
       items: {
         status: "ready",
-        data: { items: [], nextCursor: null, counts: countsOf([noteRow()]) },
+        data: {
+          items: [],
+          nextCursor: null,
+          counts: countsOf([noteRow()]),
+          waitingOn: [],
+        },
       },
       notes: { status: "ready", data: notesRead([noteRow()]) },
     });
@@ -559,6 +567,7 @@ describe("notes", () => {
             items: [archived],
             nextCursor: null,
             counts: onlyArchived.counts,
+            waitingOn: [],
           },
         }}
       />,
@@ -576,6 +585,7 @@ describe("notes", () => {
           items: [archived],
           nextCursor: null,
           counts: countsOf([archived]),
+          waitingOn: [],
         },
       },
     });
@@ -598,6 +608,7 @@ describe("notes", () => {
           items: [archived],
           nextCursor: null,
           counts: countsOf([...current, archived]),
+          waitingOn: [],
         },
       },
     });
@@ -618,6 +629,7 @@ describe("notes", () => {
           items: [{ ...archived, priority: 2 }],
           nextCursor: null,
           counts: countsOf([...current, archived]),
+          waitingOn: [],
         },
       },
     });
@@ -685,6 +697,7 @@ describe("notes", () => {
       items: [...current, archived],
       nextCursor: null,
       counts: workWithNotes.counts,
+      waitingOn: [],
     };
     render(
       <FilteredProduct
@@ -1052,4 +1065,99 @@ test("a team's heading carries the neutral Team badge after its key; a product's
   unmount();
   render(<ProductHeading product={{ key: "TRL", name: "trail" }} />);
   expect(screen.queryByText("Team")).toBeNull();
+});
+
+describe("waiting-on filter", () => {
+  const options = [
+    { name: "Justin", count: 3 },
+    { name: "Maya Chen", count: 1 },
+  ];
+  const waitingSelect = () =>
+    screen.getByRole("combobox", { name: "Filter by waiting on" });
+  const filtersButton = () => screen.getByRole("button", { name: /^Filters/ });
+
+  test("reads Waiting on while unset, lists the names with their counts, and hands back the one picked", async () => {
+    const user = userEvent.setup();
+    const p = renderProduct({ waitingOnOptions: options });
+    expect(waitingSelect()).toHaveTextContent(/^Waiting on\W*$/);
+    // beside the type toggle from lg; below, inside the Filters sheet
+    expect(waitingSelect().closest(".max-lg\\:hidden")).not.toBeNull();
+    await user.click(waitingSelect());
+    expect(
+      (await screen.findAllByRole("option")).map((o) => o.textContent),
+    ).toEqual(["Waiting on", "Justin 3", "Maya Chen 1"]);
+    await user.click(screen.getByRole("option", { name: /^Maya Chen/ }));
+    expect(p.onWaitingOnChange).toHaveBeenCalledWith("Maya Chen");
+  });
+
+  test("set, it reads Waiting on and the name, matched ignoring case", () => {
+    renderProduct({ waitingOnOptions: options, waitingOn: "justin" });
+    expect(waitingSelect()).toHaveTextContent("Waiting on Justin");
+  });
+
+  test("a name nobody waits on any more still reads as set, so it can be cleared", () => {
+    renderProduct({ waitingOnOptions: [], waitingOn: "Ana" });
+    expect(waitingSelect()).toHaveTextContent("Waiting on Ana");
+  });
+
+  test("with nobody waited on and no filter set there is no select, and the phone keeps its chips", () => {
+    renderProduct();
+    expect(
+      screen.queryByRole("combobox", { name: "Filter by waiting on" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("group", { name: "Filter by status" }),
+    ).toBeInTheDocument();
+  });
+
+  test("below lg it is a Waiting on field in the Filters sheet, counted on the button", async () => {
+    const user = userEvent.setup();
+    renderProduct({ waitingOnOptions: options, waitingOn: "Justin" });
+    expect(filtersButton()).toHaveAccessibleName("Filters 1 in use");
+    await user.click(filtersButton());
+    const sheet = await screen.findByRole("dialog", { name: "Filters" });
+    expect(
+      within(sheet).getByRole("combobox", { name: "Waiting on" }),
+    ).toHaveTextContent("Justin");
+  });
+
+  test("set, the counts are left out: they count every item, not the ones waiting", async () => {
+    const user = userEvent.setup();
+    renderProduct({ waitingOnOptions: options, waitingOn: "Justin" });
+    expect(
+      within(screen.getByRole("tablist", { name: "Filter by status" }))
+        .getAllByRole("tab")
+        .map((t) => t.textContent?.trim()),
+    ).toEqual(["All", "Open", "In progress", "Done", "Canceled"]);
+    await user.click(filtersButton());
+    const sheet = await screen.findByRole("dialog", { name: "Filters" });
+    expect(
+      within(sheet).getByRole("button", { name: /^Show / }),
+    ).toHaveAccessibleName("Show issues and todos");
+  });
+
+  test("set, there is no Notes section: notes never wait", () => {
+    renderProduct({
+      waitingOnOptions: options,
+      waitingOn: "Justin",
+      notes: { status: "ready", data: notesRead([noteRow()]) },
+      noteCounts: { current: 1, archived: 0 },
+    });
+    expect(screen.queryByRole("region", { name: /^Notes/ })).toBeNull();
+  });
+
+  test("no rows under the name says so, and Show all clears the name", async () => {
+    const user = userEvent.setup();
+    const p = renderProduct({
+      items: { status: "ready", data: { ...itemList(rows), items: [] } },
+      waitingOnOptions: options,
+      waitingOn: "Justin",
+    });
+    expect(
+      screen.getByRole("heading", { name: "No items are waiting on Justin" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show all" }));
+    expect(p.onWaitingOnChange).toHaveBeenCalledWith(null);
+    expect(p.onFiltersChange).not.toHaveBeenCalled();
+  });
 });

@@ -103,6 +103,7 @@ import type { Tx } from "./tx.js";
 import {
   completedAtOf,
   ITEM_NOTES_MAX,
+  isClosed,
   type Link,
   type LinkInput,
   labelKey,
@@ -111,6 +112,7 @@ import {
   optionalRef,
   SLUG_MAX,
   slugOfName,
+  validAsk,
   validBotTitle,
   validEstimate,
   validHealth,
@@ -122,6 +124,7 @@ import {
   validSlug,
   validStatus,
   validTargetDate,
+  validWaitingOn,
   withinIssueCap,
 } from "./validate.js";
 import {
@@ -428,6 +431,10 @@ export type IssuePatch = {
   addAbout?: string[];
   /** removed from the items a note is about; refused beside `about` */
   removeAbout?: string[];
+  /** the person the item waits on, as free text; set with `ask`, and null stops the wait */
+  waitingOn?: string | null;
+  /** what the person has to do; alone, it replaces the ask of an item already waiting */
+  ask?: string;
 };
 export type CommentInput = {
   issueId: string;
@@ -484,6 +491,8 @@ export type ItemQuery = PageQuery & {
   assignee?: string;
   /** an item's key: the notes about it */
   about?: string;
+  /** a name: the items waiting on it, matched trimmed and ignoring the case of A-Z */
+  waitingOn?: string;
 };
 /**
  * `cursor` pages newest first; `after` resumes oldest first from a cursor ("" is
@@ -613,6 +622,104 @@ function changesOf<T extends object>(
   }
   return changes;
 }
+
+/** Who an item waits on, with the ask, since when and set by whom: all four, or all null. */
+type Wait = Pick<
+  IssueRow,
+  "waitingOn" | "ask" | "waitingSince" | "waitingSetBy"
+>;
+type WaitSent = Pick<IssuePatch, "waitingOn" | "ask">;
+
+const NOT_WAITING: Wait = {
+  waitingOn: null,
+  ask: null,
+  waitingSince: null,
+  waitingSetBy: null,
+};
+
+/** update_item's waiting_on and ask, checked before the item is read: a name needs an ask, and a null goes alone. */
+function waitRequested(patch: IssuePatch): WaitSent {
+  if (patch.waitingOn === null && patch.ask !== undefined) {
+    throw new ValidationError(
+      "waiting_on null stops the wait and clears the ask with it, so send it alone: leave ask out to clear, or send waiting_on with a name to ask someone new",
+    );
+  }
+  if (typeof patch.waitingOn === "string" && patch.ask === undefined) {
+    throw new ValidationError(
+      "waiting_on needs an ask: send ask with it, one sentence on what the person has to do, like Choose the bucket's region",
+    );
+  }
+  return {
+    waitingOn:
+      typeof patch.waitingOn === "string"
+        ? validWaitingOn(patch.waitingOn)
+        : patch.waitingOn,
+    ask: patch.ask === undefined ? undefined : validAsk(patch.ask),
+  };
+}
+
+/**
+ * The wait an update leaves on `row`, undefined when it stays as it is. A name
+ * or an ask sets it, stamped `now` by `setBy`; null, becoming a note, and
+ * moving to done or canceled clear it.
+ */
+function waitAfter(
+  row: IssueRow,
+  sent: WaitSent,
+  next: {
+    key: string;
+    /** the refusal's opening, as updateItem words it */
+    becomes: string;
+    type: IssueType;
+    status: IssueStatus;
+    setBy: string;
+    now: Date;
+  },
+): Wait | undefined {
+  if (sent.ask !== undefined) {
+    if (next.type === "note") {
+      throw new ValidationError(
+        `${next.becomes}, and a note never waits on anyone: set waiting_on and ask on the issue or todo the person's answer moves along`,
+      );
+    }
+    if (isClosed(next.status)) {
+      throw new ValidationError(
+        `${next.key} ${row.status === next.status ? "is" : "becomes"} ${next.status}, and a done or canceled item waits on nobody: send status open with waiting_on and ask to reopen it waiting`,
+      );
+    }
+    const waitingOn = sent.waitingOn ?? row.waitingOn;
+    if (waitingOn == null) {
+      throw new ValidationError(
+        `${next.key} waits on nobody, so an ask alone has no one to ask: send waiting_on, the person's name, with it`,
+      );
+    }
+    // case-sensitive: a name resent in new casing is kept in that casing
+    if (waitingOn === row.waitingOn && sent.ask === row.ask) return undefined;
+    return {
+      waitingOn,
+      ask: sent.ask,
+      waitingSince: next.now,
+      waitingSetBy: next.setBy,
+    };
+  }
+  const ends =
+    sent.waitingOn === null || next.type === "note" || isClosed(next.status);
+  return ends && row.waitingOn !== null ? NOT_WAITING : undefined;
+}
+
+/** Items waiting on `name`, ignoring the case of A-Z: the form issue_waiting_on_idx serves, where lower() would scan. */
+export const waitingOnIs = (name: string) =>
+  sql`${issue.waitingOn} = ${name} collate nocase`;
+
+/** A wait's change entries: name, ask and since, all three, so an event reads whom it asked or stopped asking and what. */
+const waitChanges = (row: Wait, wait: Wait): Record<string, Change> => ({
+  waitingOn: { from: row.waitingOn, to: wait.waitingOn },
+  ask: { from: row.ask, to: wait.ask },
+  waitingSince: {
+    from: row.waitingSince?.toISOString() ?? null,
+    to: wait.waitingSince?.toISOString() ?? null,
+  },
+});
 
 /** The fields of `next` whose value differs from `current`, Dates compared by instant. */
 function changedFields<T extends object>(
@@ -2586,8 +2693,12 @@ export function createService({
       tally.unchanged.issues++;
       return current.id;
     }
+    const endsWait =
+      changed.status !== undefined &&
+      isClosed(changed.status) &&
+      current.waitingOn !== null;
     tx.update(issue)
-      .set({ ...changed, updatedAt: now })
+      .set({ ...changed, ...(endsWait && NOT_WAITING), updatedAt: now })
       .where(eq(issue.id, current.id))
       .run();
     if (nextLabels && labelsChanged) setLabels(tx, current, nextLabels);
@@ -3903,6 +4014,7 @@ export function createService({
         patch.labels === undefined ? undefined : validLabelNames(patch.labels);
       const replacementLinks =
         patch.links === undefined ? undefined : validLinks(patch.links);
+      const waitSent = waitRequested(patch);
       const updated = commit((tx) => {
         const row = findRow(tx);
         requireItemWrite(tx, actor, row, "update an item");
@@ -4056,6 +4168,15 @@ export function createService({
               `${current.key} was filed on ${key}, which ${owner} owns, and was canceled: only ${owner} reopens it. Comment on it with add_comment to ask ${owner}`,
           );
         }
+        const now = new Date();
+        const wait = waitAfter(row, waitSent, {
+          key: current.key,
+          becomes,
+          type,
+          status: nextStatus,
+          setBy: actor.id,
+          now,
+        });
         const fields = {
           ...next,
           ...(type === "note" && { priority: 0, estimate: null }),
@@ -4063,7 +4184,10 @@ export function createService({
           status: nextStatus,
           assigneeId,
         };
-        const changes = changesOf<IssueRow>(row, fields);
+        const changes = {
+          ...changesOf<IssueRow>(row, fields),
+          ...(wait && waitChanges(row, wait)),
+        };
         // the add and remove forms edit the set read here, under the write lock this transaction holds
         const wantedLabels =
           labelNames ??
@@ -4121,11 +4245,11 @@ export function createService({
         if (isEmpty(changes) && aboutBefore === undefined) {
           return { result: withSkipped(current, skipped), event: null };
         }
-        const now = new Date();
         const updatedRow = tx
           .update(issue)
           .set({
             ...fields,
+            ...wait,
             completedAt: completedAtOf(nextStatus, row.completedAt, now),
             updatedAt: now,
           })
@@ -5036,6 +5160,12 @@ export function createService({
         query.about === undefined
           ? undefined
           : aboutTarget(query.about, actor).id;
+      const waitingOn = query.waitingOn?.trim();
+      if (waitingOn === "") {
+        throw new ValidationError(
+          "waiting_on is blank: send the name of a person items wait on, like Justin",
+        );
+      }
       const filters = [
         itemsReached(db, reachFor(actor), issue.id, issue.productId),
         query.product === undefined
@@ -5078,6 +5208,7 @@ export function createService({
               issue.assigneeId,
               resolveAssignee(db, query.assignee, "to filter by"),
             ),
+        waitingOn === undefined ? undefined : waitingOnIs(waitingOn),
       ];
       const rows = page(
         issue,

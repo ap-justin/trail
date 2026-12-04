@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, test, vi } from "vitest";
 import { FeedView, type FeedViewProps, LiveIndicator } from "@/components/feed";
+import type { EntryView } from "@/lib/api-types";
 import {
   alpha,
   alphaWithPhoto,
@@ -18,7 +19,9 @@ import {
   projectStatusUpdateEntry,
   statusEntry,
   teamAccess,
+  trail,
   typeChangedEntry,
+  waitEntry,
 } from "@/test/fixtures";
 
 const now = new Date(2026, 10, 11, 12, 0);
@@ -444,7 +447,14 @@ describe("item events", () => {
       entries: [
         commentEntry("e1", minutesAgo(1)),
         itemCreatedEntry("e2", minutesAgo(2), {
-          item: { key: "TRL-15", title: "Back up the volume", type: "todo" },
+          item: {
+            key: "TRL-15",
+            title: "Back up the volume",
+            type: "todo",
+            waitingOn: null,
+            ask: null,
+            waitingSince: null,
+          },
         }),
       ],
     });
@@ -468,7 +478,14 @@ describe("item events", () => {
       entries: [
         itemCreatedEntry("bot-issue", minutesAgo(1)),
         itemCreatedEntry("bot-todo", minutesAgo(2), {
-          item: { key: "TRL-15", title: "Back up the volume", type: "todo" },
+          item: {
+            key: "TRL-15",
+            title: "Back up the volume",
+            type: "todo",
+            waitingOn: null,
+            ask: null,
+            waitingSince: null,
+          },
         }),
         itemCreatedEntry("person", minutesAgo(3), { actor: maya }),
       ],
@@ -482,7 +499,14 @@ describe("item events", () => {
     renderFeed({
       entries: [
         itemCreatedEntry("note", minutesAgo(1), {
-          item: { key: "TRL-31", title: "Why newest first", type: "note" },
+          item: {
+            key: "TRL-31",
+            title: "Why newest first",
+            type: "note",
+            waitingOn: null,
+            ask: null,
+            waitingSince: null,
+          },
         }),
       ],
     });
@@ -495,7 +519,14 @@ describe("item events", () => {
     renderFeed({
       entries: [
         itemCreatedEntry("accepted", minutesAgo(1), {
-          item: { key: "TRL-15", title: "Back up the volume", type: "todo" },
+          item: {
+            key: "TRL-15",
+            title: "Back up the volume",
+            type: "todo",
+            waitingOn: null,
+            ask: null,
+            waitingSince: null,
+          },
           createdAs: "issue",
         }),
       ],
@@ -888,7 +919,11 @@ describe("Working now", () => {
         entries: [
           {
             bot: beta,
-            item: { key: "TRL-15", title: "Back up the volume" },
+            item: {
+              key: "TRL-15",
+              title: "Back up the volume",
+              waitingOn: null,
+            },
             productKey: "TRL",
           },
         ],
@@ -933,6 +968,9 @@ test("an assignment row shows the assignee's avatar before their name", () => {
           key: "TRL-12",
           title: "Stream the feed over SSE",
           type: "issue",
+          waitingOn: null,
+          ask: null,
+          waitingSince: null,
         },
         from: null,
         to: alpha,
@@ -945,4 +983,128 @@ test("an assignment row shows the assignee's avatar before their name", () => {
   expect(
     avatar.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
+});
+
+describe("waiting on a person", () => {
+  const waitingItem = {
+    key: "TRL-12",
+    title: "Stream the feed over SSE",
+    type: "issue" as const,
+    waitingOn: "Justin",
+    ask: "Pick the product that owns search results.",
+    waitingSince: minutesAgo(5),
+  };
+
+  const onWaitingItem = (entry: EntryView): EntryView => {
+    if (entry.kind !== "status_changed") throw new Error("a status entry");
+    return { ...entry, item: waitingItem };
+  };
+
+  test("an asked row says whom it asked on which item, and quotes the ask on two lines with no marker", () => {
+    renderFeed({ entries: [waitEntry("ask", minutesAgo(5))] });
+    const row = rowFor("ask");
+    expect(within(row).getByText("asked Justin on")).toBeInTheDocument();
+    expect(
+      within(row).getByRole("link", {
+        name: "TRL-12 Stream the feed over SSE",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(row)
+        .getByText("Pick the product that owns search results.")
+        .closest("p"),
+    ).toHaveClass("line-clamp-2");
+    expect(row.querySelector("[data-waiting-mark]")).toBeNull();
+  });
+
+  test("a cleared ask names whom it no longer waits on, with no quote", () => {
+    renderFeed({
+      entries: [
+        waitEntry("cleared", minutesAgo(5), {
+          kind: "ask_cleared",
+          item: {
+            ...waitingItem,
+            waitingOn: null,
+            ask: null,
+            waitingSince: null,
+          },
+        }),
+      ],
+    });
+    const row = rowFor("cleared");
+    expect(
+      within(row).getByText("cleared the ask to Justin on"),
+    ).toBeInTheDocument();
+    expect(
+      within(row).queryByText("Pick the product that owns search results."),
+    ).toBeNull();
+  });
+
+  test("any other row on an item still waiting carries the marker after its sentence", () => {
+    renderFeed({
+      entries: [
+        onWaitingItem(statusEntry("status", minutesAgo(5))),
+        statusEntry("plain", minutesAgo(6)),
+      ],
+    });
+    const mark = rowFor("status").querySelector("[data-waiting-mark]");
+    expect(mark).toHaveTextContent("Waiting on Justin");
+    expect(
+      within(rowFor("status"))
+        .getByText("Done")
+        .compareDocumentPosition(mark as Element) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(rowFor("plain").querySelector("[data-waiting-mark]")).toBeNull();
+  });
+
+  test("a note's row never carries the marker", () => {
+    renderFeed({
+      entries: [
+        itemCreatedEntry("note", minutesAgo(1), {
+          item: { ...waitingItem, key: "TRL-31", type: "note" },
+        }),
+      ],
+    });
+    expect(rowFor("note").querySelector("[data-waiting-mark]")).toBeNull();
+  });
+
+  test("Waiting on you sits above Working now", () => {
+    renderFeed({
+      waitingOnYou: {
+        total: 1,
+        groups: [
+          {
+            product: trail,
+            items: [
+              {
+                ...waitingItem,
+                product: trail,
+                waitingOn: "Justin",
+                ask: "Pick one.",
+                waitingSince: minutesAgo(5),
+                waitingSetBy: alpha,
+              },
+            ],
+          },
+        ],
+      },
+      workingNow: {
+        total: 1,
+        entries: [
+          {
+            bot: beta,
+            item: { key: "TRL-15", title: "Back up", waitingOn: null },
+            productKey: "TRL",
+          },
+        ],
+      },
+    });
+    const waiting = screen.getByRole("region", { name: /^Waiting on you/ });
+    expect(
+      waiting.compareDocumentPosition(
+        screen.getByRole("region", { name: "Working now" }),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
 });

@@ -29,7 +29,7 @@ test("a member sees only their products' bot work, and a hidden product adds not
     total: 1,
     entries: [
       {
-        item: { key: shown, title: "alpha work" },
+        item: { key: shown, title: "alpha work", waitingOn: null },
         productKey: alpha.key,
         bot: {
           id: expect.any(String),

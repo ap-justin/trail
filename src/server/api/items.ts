@@ -54,6 +54,10 @@ export const NOTE_EDITS =
 export const ENDING_EMAIL =
   "Done or canceled on an item with a filedFor person emails them if trail has their address (let in by email, or the verified GitHub primary address trail first read at sign-in) and they can see its product, again on each later ending after a reopen, unless they have unsubscribed from these emails. The email quotes your latest comment on the item, else the product's own bot's: comment the result or the reason first.";
 
+/** What waiting_on and ask are: the MCP instructions, update_item, list_items and PATCH /items/{key} all say it. */
+export const WAITING_ON =
+  "waiting_on and ask make an item wait on a person: waiting_on is their name as free text, like Justin (at most 60 characters, matched ignoring the case of A-Z, never checked against anyone), and ask is one sentence on what they have to do (at most 280). Set both with update_item; ask alone replaces the ask of an item already waiting, and waiting_on null, sent alone, clears both. The wait clears itself when the item moves to done or canceled, and a note never waits. list_items with waiting_on lists every item waiting on that person, across every product this key reaches. An item waiting on Justin is how a bot asks him for anything: log the ask here, not in chat.";
+
 export const COMMENT_HOLDS =
   "A comment holds what changed for the work and why, a decision or scope change, a blocker and who clears it, or that it is done. It leaves out commit SHAs, CI runs and logs, review findings and agent run ids: those stay on the pull request, and the pull request goes in the item's links.";
 
@@ -83,7 +87,7 @@ const listItems = createRoute({
   method: "get",
   path: "/items",
   summary:
-    "List items newest first, filtered by product, project, type, status, assignee or about",
+    "List items newest first, filtered by product, project, type, status, assignee, about or waiting_on",
   description:
     "Without type, issues and todos only: notes are listed with type note or about, and status current or archived goes with them. about, an item's key like TRL-12, lists every note about that item this key reaches, archived ones too, paged like any list; it implies type note, so type todo or issue beside it is a 422, and so is a key this key doesn't reach.",
   tags,
@@ -115,8 +119,8 @@ const updateItem = createRoute({
   method: "patch",
   path: "/items/{key}",
   summary:
-    "Change an item's type, status, assignee, title, description, estimate, priority, labels or links, or the items a note is about",
-  description: `Needs the issues action. ${TODO_OR_ISSUE} ${NOTE_EDITS} Accept an issue from triage with status open and assignee, the bot that will work on it (status open alone leaves it unassigned), or drop it with canceled. On a product with an owner, only the owner or the item's filer cancels it, at any status, and only the owner reopens a canceled issue another bot filed. type todo on an item in triage opens it and assigns the product's owner when it has no assignee; a todo never goes back to triage and never loses its assignee. Fields left out stay as they are; addLabels, removeLabels, addLinks and removeLinks change part of a set in the same transaction. On a product another bot owns, labels and addLabels attach only the product's existing labels and create none; the answer lists the names left off in skippedLabels. Moving to done or canceled stamps completedAt; reopening clears it. ${ENDING_EMAIL}`,
+    "Change an item's type, status, assignee, title, description, estimate, priority, labels, links or wait, or the items a note is about",
+  description: `Needs the issues action. ${TODO_OR_ISSUE} ${NOTE_EDITS} Accept an issue from triage with status open and assignee, the bot that will work on it (status open alone leaves it unassigned), or drop it with canceled. On a product with an owner, only the owner or the item's filer cancels it, at any status, and only the owner reopens a canceled issue another bot filed. type todo on an item in triage opens it and assigns the product's owner when it has no assignee; a todo never goes back to triage and never loses its assignee. Fields left out stay as they are; addLabels, removeLabels, addLinks and removeLinks change part of a set in the same transaction. On a product another bot owns, labels and addLabels attach only the product's existing labels and create none; the answer lists the names left off in skippedLabels. Moving to done or canceled stamps completedAt; reopening clears it. ${ENDING_EMAIL} ${WAITING_ON}`,
   tags,
   request: { params: itemParam, body: jsonBody(itemUpdateSchema) },
   responses: {
@@ -185,12 +189,16 @@ export function itemRoutes(service: Service) {
             : service.fileIssue(c.var.actor, input, options);
       return c.json(withSkippedLabels(toIssue(created), created), 201);
     })
-    .openapi(listItems, (c) =>
-      c.json(
-        toPage(service.listItems(c.var.actor, c.req.valid("query")), toIssue),
+    .openapi(listItems, (c) => {
+      const { waiting_on, ...query } = c.req.valid("query");
+      return c.json(
+        toPage(
+          service.listItems(c.var.actor, { ...query, waitingOn: waiting_on }),
+          toIssue,
+        ),
         200,
-      ),
-    )
+      );
+    })
     .openapi(getItem, (c) =>
       c.json(
         toIssue(service.getItem(c.var.actor, c.req.valid("param").key)),
@@ -198,11 +206,11 @@ export function itemRoutes(service: Service) {
       ),
     )
     .openapi(updateItem, (c) => {
-      const { assignee, ...patch } = c.req.valid("json");
+      const { assignee, waiting_on, ...patch } = c.req.valid("json");
       const updated = service.updateItem(
         c.var.actor,
         c.req.valid("param").key,
-        { ...patch, assigneeId: assignee },
+        { ...patch, assigneeId: assignee, waitingOn: waiting_on },
       );
       return c.json(withSkippedLabels(toIssue(updated), updated), 200);
     })
