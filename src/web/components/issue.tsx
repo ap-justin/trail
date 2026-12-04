@@ -128,7 +128,7 @@ function Actor({
 }
 
 const strong = (text: string) => (
-  <span className="font-medium text-foreground">{text}</span>
+  <span className="break-words font-medium text-foreground">{text}</span>
 );
 
 /** The type the item was created as, which its current type loses once retyped. */
@@ -298,7 +298,7 @@ function Properties({ issue }: { issue: WebItemView }) {
         </Property>
         {waitingOn !== null && (
           <Property label="Waiting on" className="max-lg:hidden">
-            {waitingOn}
+            <span className="min-w-0 break-words">{waitingOn}</span>
           </Property>
         )}
         {issue.type !== "note" && (
@@ -308,7 +308,7 @@ function Properties({ issue }: { issue: WebItemView }) {
             </Property>
             {waitingOn !== null && (
               <Property label="Waiting on" className="lg:hidden">
-                {waitingOn}
+                <span className="min-w-0 break-words">{waitingOn}</span>
               </Property>
             )}
             <Property label="Estimate">
