@@ -62,6 +62,10 @@ test("POST /items adds a todo, open and assigned to the product's owner", async 
     createdAt: expect.any(String),
     updatedAt: expect.any(String),
     completedAt: null,
+    waitingOn: null,
+    ask: null,
+    waitingSince: null,
+    waitingSetBy: null,
   });
 });
 

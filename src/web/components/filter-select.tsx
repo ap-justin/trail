@@ -1,5 +1,6 @@
 import { Select as SelectPrimitive } from "@base-ui/react/select";
 import {
+  HourglassIcon,
   type LucideIcon,
   PackageIcon,
   ShapesIcon,
@@ -23,7 +24,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import type { WebItemType, WebProductRefView } from "@/lib/api-types";
+import type {
+  WebItemType,
+  WebProductRefView,
+  WebWaitingOnOptionView,
+} from "@/lib/api-types";
 
 /**
  * A single-choice filter menu, "All …" first with a check on the chosen row. As a chip
@@ -37,6 +42,7 @@ export function FilterSelect<T extends string>({
   fieldLabel,
   allLabel,
   icon: Icon,
+  chipLabel = (chosen) => chosen,
   options,
   value,
   onChange,
@@ -45,6 +51,8 @@ export function FilterSelect<T extends string>({
   fieldLabel?: string;
   allLabel: string;
   icon: LucideIcon;
+  /** What a chip's trigger reads for a chosen option's label: `Waiting on Justin`. */
+  chipLabel?: (label: string) => string;
   /** `before` and `after` flank the label in the menu; a chip's trigger shows the label alone. */
   options: { value: T; label: string; before?: ReactNode; after?: ReactNode }[];
   value: T | null;
@@ -86,7 +94,12 @@ export function FilterSelect<T extends string>({
         <SelectTrigger aria-label={label} className="shrink-0 font-medium">
           <Icon aria-hidden="true" className="size-3.5" />
           <SelectValue>
-            {(chosen: T | null) => chosenItem(chosen)?.label ?? allLabel}
+            {(chosen: T | null) => {
+              const item = chosenItem(chosen);
+              return item && item.value !== null
+                ? chipLabel(item.label)
+                : allLabel;
+            }}
           </SelectValue>
         </SelectTrigger>
       )}
@@ -235,6 +248,60 @@ export function TypeSelect({
       options={TYPE_OPTIONS}
       value={value}
       onChange={onChange}
+    />
+  );
+}
+
+// the server matches a name ignoring the case of A-Z alone
+const foldAZ = (name: string) =>
+  name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+
+/**
+ * Whom the listed items wait on: "Waiting on" for anyone, or one name with its count.
+ * `value` is the name as the URL has it, shown in the casing of the option it matches; a
+ * name no listed item waits on any more stays listed, so it still reads as set.
+ */
+export function WaitingOnSelect({
+  options,
+  value,
+  onChange,
+  fieldLabel,
+}: {
+  options: WebWaitingOnOptionView[];
+  value: string | null;
+  onChange: (name: string | null) => void;
+  /** Set inside the Filters sheet: the word above the trigger. */
+  fieldLabel?: string;
+}) {
+  const matched =
+    value === null
+      ? undefined
+      : options.find((o) => foldAZ(o.name) === foldAZ(value));
+  const listed =
+    value === null || matched
+      ? options
+      : [...options, { name: value, count: 0 }];
+  return (
+    <FilterSelect
+      label="Filter by waiting on"
+      fieldLabel={fieldLabel}
+      allLabel="Waiting on"
+      icon={HourglassIcon}
+      chipLabel={(name) => `Waiting on ${name}`}
+      options={listed.map((o) => ({
+        value: o.name,
+        label: o.name,
+        after: o.count > 0 && (
+          <>
+            {" "}
+            <span className="ml-auto text-2xs text-muted-foreground">
+              {o.count}
+            </span>
+          </>
+        ),
+      }))}
+      value={matched?.name ?? value}
+      onChange={(name) => onChange(name)}
     />
   );
 }

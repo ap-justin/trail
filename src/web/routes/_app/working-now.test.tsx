@@ -37,7 +37,7 @@ import { reading, watchFor } from "@/test/watch-for";
 type WorkingNowEntry = WebWorkingNowView["entries"][number];
 
 const working = (key: string, bot: WebActorView): WorkingNowEntry => ({
-  item: { key, title: "Read the queue" },
+  item: { key, title: "Read the queue", waitingOn: null },
   productKey: key.split("-")[0] ?? key,
   bot,
 });

@@ -352,3 +352,37 @@ test("get_project and GET /projects/{ref} say what progress counts and what its 
     spec.components.schemas.ProgressTarget?.properties.daysAway?.description,
   ).toMatch(/negative when overdue/);
 });
+
+/** The waiting paragraph: what the two fields are, setting, clearing, the self-clear, notes, and asking Justin here. */
+function expectWaitingGuidance(text: string | undefined, where: string) {
+  expect(text, where).toMatch(
+    /waiting_on and ask make an item wait on a person/,
+  );
+  expect(text, where).toMatch(/Set both with update_item/);
+  expect(text, where).toMatch(/waiting_on null, sent alone, clears both/);
+  expect(text, where).toMatch(
+    /clears itself when the item moves to done or canceled/,
+  );
+  expect(text, where).toMatch(/a note never waits/);
+  expect(text, where).toMatch(
+    /An item waiting on Justin is how a bot asks him for anything: log the ask here, not in chat/,
+  );
+}
+
+test("the instructions, update_item, list_items and PATCH /items/{key} say what waiting_on and ask are and how they set and clear", async () => {
+  const client = await connect(bot.key);
+  expectWaitingGuidance(client.getInstructions(), "instructions");
+  const tool = await toolDescriptions();
+  for (const name of ["update_item", "list_items"]) {
+    expectWaitingGuidance(tool(name).description, name);
+  }
+  const spec = (await (
+    await request("GET", "/api/v1/openapi.json", { key: null })
+  ).json()) as {
+    paths: Record<string, { patch?: { description?: string } }>;
+  };
+  expectWaitingGuidance(
+    spec.paths["/items/{key}"]?.patch?.description,
+    "PATCH /items/{key}",
+  );
+});

@@ -6,6 +6,7 @@ import {
   GitPullRequestClosedIcon,
   GitPullRequestDraftIcon,
   GitPullRequestIcon,
+  HourglassIcon,
 } from "lucide-react";
 import {
   type FormEvent,
@@ -29,6 +30,7 @@ import {
   StatusLabel,
   TypeIcon,
   typeLabel,
+  waitingOnOf,
 } from "@/components/status";
 import { KeyPill, KeyText, LabelChip } from "@/components/text";
 import { Button } from "@/components/ui/button";
@@ -41,7 +43,8 @@ import type {
 } from "@/lib/api-types";
 import type { Loadable } from "@/lib/loadable";
 import { paths } from "@/lib/paths";
-import { formatAbsolute, formatDay } from "@/lib/time";
+import { formatAbsolute, formatDay, formatWaitedLong } from "@/lib/time";
+import { useMinuteClock } from "@/lib/use-minute-clock";
 import { cn } from "@/lib/utils";
 
 export type IssueViewProps = {
@@ -195,6 +198,38 @@ function Header({ issue }: { issue: WebItemView }) {
 }
 
 /**
+ * Whom the item waits on, under the title: the full ask, then the bot that asked, when,
+ * and how long ago. Nothing while it waits on nobody, as a note always does.
+ */
+function WaitingCallout({ issue }: { issue: WebItemView }) {
+  const now = useMinuteClock(undefined);
+  const name = waitingOnOf(issue);
+  const { ask, waitingSince, waitingSetBy } = issue;
+  if (name === null || !ask || !waitingSince || !waitingSetBy) return null;
+  return (
+    <section
+      aria-label={`Waiting on ${name}`}
+      className="mx-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 rounded-xl bg-warning-muted px-3 py-2.5 lg:mx-0 lg:mt-4"
+    >
+      <HourglassIcon
+        aria-hidden="true"
+        className="row-span-3 mt-0.5 size-4 text-warning"
+      />
+      <p className="font-medium">Waiting on {name}</p>
+      <p>{ask}</p>
+      <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+        <ActorAvatar actor={waitingSetBy} size="xs" />
+        <span>
+          Asked by {waitingSetBy.name} ·{" "}
+          <time dateTime={waitingSince}>{formatAbsolute(waitingSince)}</time> ·
+          waiting {formatWaitedLong(waitingSince, now)}
+        </span>
+      </p>
+    </section>
+  );
+}
+
+/**
  * One label and its value; on the 1440 rail a row, in the 375 grid a cell pair.
  * `itemClassName` lands on both cells, `valueClassName` on the value alone: grid
  * placement, which the `contents` wrapper can't carry.
@@ -241,10 +276,12 @@ const noAssignee: Record<Exclude<WebItemType, "note">, ReactNode> = {
  * estimate, so nothing here is a control, has a hover state or carries a chevron. A note
  * is never assigned, prioritised or estimated, so it has no Assignee, Priority or Estimate row.
  * Below lg every property is a full 44px row; Type and Status sit in the header there
- * and Created drops, so Priority leads (Labels on a note).
+ * and Created drops, so Priority leads (Labels on a note). Waiting on follows Status at
+ * lg and Priority below, while the item waits on someone.
  */
 function Properties({ issue }: { issue: WebItemView }) {
   const headingId = useId();
+  const waitingOn = waitingOnOf(issue);
   return (
     <section aria-labelledby={headingId} className="max-lg:px-4 max-lg:py-3.5">
       <h2 id={headingId} className="mb-1 font-medium lg:mb-3">
@@ -257,11 +294,21 @@ function Properties({ issue }: { issue: WebItemView }) {
         <Property label="Status" className="max-lg:hidden">
           <StatusLabel status={issue.status} className="text-sm" />
         </Property>
+        {waitingOn !== null && (
+          <Property label="Waiting on" className="max-lg:hidden">
+            {waitingOn}
+          </Property>
+        )}
         {issue.type !== "note" && (
           <>
             <Property label="Priority">
               <PriorityLabel priority={issue.priority} className="text-sm" />
             </Property>
+            {waitingOn !== null && (
+              <Property label="Waiting on" className="lg:hidden">
+                {waitingOn}
+              </Property>
+            )}
             <Property label="Estimate">
               {issue.estimate === null ? none : `${issue.estimate} h`}
             </Property>
@@ -692,6 +739,10 @@ function changePhrase(entry: EntryView): ReactNode {
       ) : (
         <>set the estimate to {strong(`${entry.to} h`)}</>
       );
+    case "asked":
+      return <>asked {strong(entry.waitingOn)}</>;
+    case "ask_cleared":
+      return <>cleared the ask to {strong(entry.waitingOn)}</>;
     // product- and project-level kinds and comments never render as a change line
     case "comment":
     case "product_status_update":
@@ -875,7 +926,14 @@ function CommentWell({
   );
 }
 
-function ChangeLine({ entry }: { entry: EntryView }) {
+function ChangeLine({
+  entry,
+  quote,
+}: {
+  entry: EntryView;
+  /** Under the line, indented past the avatar: an ask no longer in force. */
+  quote?: string;
+}) {
   const phrase = changePhrase(entry);
   if (phrase === null) return null;
   return (
@@ -889,19 +947,51 @@ function ChangeLine({ entry }: { entry: EntryView }) {
         {phrase}
       </span>
       <EntryTime iso={entry.createdAt} className="ml-auto" />
+      {quote && (
+        <p className="basis-full pl-6 text-foreground max-lg:order-3 lg:pl-7">
+          {quote}
+        </p>
+      )}
     </li>
   );
 }
 
-/** Oldest first: comments in a flat well, every other change as one line. */
-function Timeline({ entries }: { entries: EntryView[] }) {
+/**
+ * The entry that set the item's ask in force, whose words the callout already shows: the
+ * last wait entry, when it asked what the item asks now.
+ */
+function currentAskEntry(item: WebItemView): EntryView | undefined {
+  const last = item.timeline.findLast(
+    (e) => e.kind === "asked" || e.kind === "ask_cleared",
+  );
+  return last?.kind === "asked" &&
+    waitingOnOf(item) === last.waitingOn &&
+    item.ask === last.ask
+    ? last
+    : undefined;
+}
+
+/**
+ * Oldest first: comments in a flat well, every other change as one line. An asked line
+ * quotes its ask once another has replaced it or the wait has ended.
+ */
+function Timeline({ item }: { item: WebItemView }) {
+  const current = currentAskEntry(item);
   return (
     <ol>
-      {entries.map((entry) =>
+      {item.timeline.map((entry) =>
         entry.kind === "comment" ? (
           <CommentWell key={entry.id} entry={entry} />
         ) : (
-          <ChangeLine key={entry.id} entry={entry} />
+          <ChangeLine
+            key={entry.id}
+            entry={entry}
+            quote={
+              entry.kind === "asked" && entry !== current
+                ? entry.ask
+                : undefined
+            }
+          />
         ),
       )}
     </ol>
@@ -981,8 +1071,8 @@ function CommentBox({
 /**
  * An item (issue, todo or note) as people see it: everything read-only except the comment box
  * at the end of the timeline. At 1440 a main column beside a 280px rail of Properties, Links, About
- * and Notes; below, one column in the order title, description, properties, links, about, notes,
- * activity, comment box.
+ * and Notes; below, one column in the order title, waiting callout, description, properties,
+ * links, about, notes, activity, comment box.
  */
 export function IssueView(props: IssueViewProps) {
   const { issue } = props;
@@ -995,14 +1085,15 @@ export function IssueView(props: IssueViewProps) {
   }
   const data = issue.data;
   return (
-    <div className="flex flex-col lg:grid lg:grid-cols-[minmax(0,--spacing(190))_--spacing(70)] lg:grid-rows-[auto_auto_auto_1fr] lg:gap-x-12 lg:px-8 lg:py-6">
+    <div className="flex flex-col lg:grid lg:grid-cols-[minmax(0,--spacing(190))_--spacing(70)] lg:grid-rows-[auto_auto_auto_auto_1fr] lg:gap-x-12 lg:px-8 lg:py-6">
       <Header issue={data} />
+      <WaitingCallout issue={data} />
       {data.description.trim() !== "" && (
         <Markdown className="px-4 py-3.5 lg:mt-4 lg:p-0">
           {data.description}
         </Markdown>
       )}
-      <aside className="lg:col-start-2 lg:row-span-4 lg:row-start-1">
+      <aside className="lg:col-start-2 lg:row-span-5 lg:row-start-1">
         <Properties issue={data} />
         <Links links={data.links} />
         <ItemRefs heading="About" items={data.about} />
@@ -1015,7 +1106,7 @@ export function IssueView(props: IssueViewProps) {
         <h2 id={activityId} className="mb-2 font-medium lg:mb-2.5">
           Activity
         </h2>
-        <Timeline entries={data.timeline} />
+        <Timeline item={data} />
         <CommentBox
           viewer={props.viewer}
           onComment={props.onComment}

@@ -233,6 +233,9 @@ describe("GET /products/:key/items", () => {
       },
       filedFor: null,
       updatedAt: expect.any(String),
+      waitingOn: null,
+      ask: null,
+      waitingSince: null,
     });
     expect(body.items[4]).toMatchObject({ assignee: null });
     expect(body.nextCursor).toBeNull();

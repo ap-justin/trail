@@ -23,7 +23,11 @@ const view = (
   total,
   entries: Array.from({ length: count }, (_, i) => ({
     bot: bot(i + 1, names[i]),
-    item: { key: keys[i] ?? `TRL-${i + 1}`, title: `Item ${i + 1}` },
+    item: {
+      key: keys[i] ?? `TRL-${i + 1}`,
+      title: `Item ${i + 1}`,
+      waitingOn: null,
+    },
     productKey: "TRL",
   })),
 });
@@ -194,5 +198,35 @@ describe("WorkingNow", () => {
     expect(chain).toEqual([]);
     expect(clipping).toEqual([]);
     expect(getComputedStyle(strip()).maxWidth).toBe("100%");
+  });
+});
+
+describe("an item waiting on someone", () => {
+  test("adds an hourglass after the key, and the link names whom it waits on", () => {
+    const working = view(2);
+    const [first, second] = working.entries as [
+      WebWorkingNowView["entries"][number],
+      WebWorkingNowView["entries"][number],
+    ];
+    render(
+      <WorkingNow
+        workingNow={{
+          ...working,
+          entries: [
+            { ...first, item: { ...first.item, waitingOn: "Justin" } },
+            second,
+          ],
+        }}
+      />,
+    );
+    const [waiting, other] = entryLinks() as [HTMLElement, HTMLElement];
+    expect(waiting).toHaveAccessibleName(
+      "bot-1 TRL-1, Item 1, bot, waiting on Justin",
+    );
+    const glyph = waiting.querySelector("svg.text-warning");
+    expect(glyph).toHaveAttribute("aria-hidden", "true");
+    expect(glyph?.previousElementSibling).toHaveTextContent("TRL-1");
+    expect(other).toHaveAccessibleName("bot-2 TRL-2, Item 2, bot");
+    expect(other.querySelector("svg.text-warning")).toBeNull();
   });
 });

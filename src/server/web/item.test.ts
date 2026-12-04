@@ -84,6 +84,10 @@ test("an issue reads with its type, product and fields, its people as actors, an
     createdAt: expect.any(String),
     updatedAt: expect.any(String),
     completedAt: null,
+    waitingOn: null,
+    ask: null,
+    waitingSince: null,
+    waitingSetBy: null,
     about: [],
     notes: [],
     notesCount: { current: 0, archived: 0 },
@@ -95,7 +99,14 @@ test("an issue reads with its type, product and fields, its people as actors, an
     photoUrl: null,
     title: null,
   };
-  const item = { key: `${p.key}-1`, title: "Fix it now", type: "issue" };
+  const item = {
+    key: `${p.key}-1`,
+    title: "Fix it now",
+    type: "issue",
+    waitingOn: null,
+    ask: null,
+    waitingSince: null,
+  };
   const product = { key: p.key, name: "Detail" };
   const project = null;
   expect(

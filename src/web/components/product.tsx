@@ -2,6 +2,7 @@ import { ExternalLinkIcon } from "lucide-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { ActorAvatar } from "@/components/actor";
 import { AppLink, RowLink, textLinkFocus } from "@/components/app-link";
+import { WaitingOnSelect } from "@/components/filter-select";
 import {
   FilterEmpty,
   ItemFilterBar,
@@ -36,6 +37,7 @@ import type {
   WebProductView,
   WebProjectView,
   WebStatusUpdatePageView,
+  WebWaitingOnOptionView,
 } from "@/lib/api-types";
 import { statusFilterOf } from "@/lib/item-status";
 import type { Loadable } from "@/lib/loadable";
@@ -61,6 +63,11 @@ export type ProductViewProps = {
   statusUpdates: Loadable<WebStatusUpdatePageView>;
   filters: ItemFilters;
   onFiltersChange: (filters: ItemFilters) => void;
+  /** The waiting-on filter: a person's name as the URL has it, or null for anyone. */
+  waitingOn: string | null;
+  /** Whom the product's items wait on, for the filter's menu; null while the list loads. */
+  waitingOnOptions: WebWaitingOnOptionView[] | null;
+  onWaitingOnChange: (name: string | null) => void;
   onNewIssue: () => void;
   onRetryItems: () => void;
   onRetryNotes: () => void;
@@ -152,6 +159,8 @@ function ItemsBody({
   items,
   filters,
   onFiltersChange,
+  waitingOn,
+  onWaitingOnChange,
   onNewIssue,
   onRetryItems,
   focusList,
@@ -162,6 +171,8 @@ function ItemsBody({
   | "items"
   | "filters"
   | "onFiltersChange"
+  | "waitingOn"
+  | "onWaitingOnChange"
   | "onNewIssue"
   | "onRetryItems"
 > & {
@@ -196,9 +207,12 @@ function ItemsBody({
     return (
       <FilterEmpty
         filters={filters}
+        waitingOn={waitingOn}
         onShowAll={() => {
           focusList();
-          onFiltersChange(showAllFilters(filters, NO_FILTERS));
+          // the name first: under it alone, the tabs' counts say what else is there
+          if (waitingOn !== null) onWaitingOnChange(null);
+          else onFiltersChange(showAllFilters(filters, NO_FILTERS));
         }}
       />
     );
@@ -256,6 +270,17 @@ export function ProductView(props: ProductViewProps) {
   const projects = detail?.projects ?? [];
   const counts =
     props.items.status === "ready" ? props.items.data.counts : props.counts;
+  // with nobody waited on there is nothing to pick, and the phone keeps its status chips
+  const waitingOptions = props.waitingOnOptions ?? [];
+  const waitingFilter = props.waitingOn !== null || waitingOptions.length > 0;
+  const waitingSelect = (fieldLabel?: string) => (
+    <WaitingOnSelect
+      options={waitingOptions}
+      value={props.waitingOn}
+      onChange={props.onWaitingOnChange}
+      fieldLabel={fieldLabel}
+    />
+  );
   const panes: [PaneName, string][] = [
     ["items", "Items"],
     ...(projects.length > 0
@@ -296,6 +321,15 @@ export function ProductView(props: ProductViewProps) {
             filters={filters}
             counts={counts}
             onFiltersChange={onFiltersChange}
+            select={waitingFilter ? waitingSelect() : undefined}
+            sheet={
+              waitingFilter
+                ? {
+                    select: waitingSelect("Waiting on"),
+                    activeCount: props.waitingOn === null ? 0 : 1,
+                  }
+                : undefined
+            }
           />
           {/* one panel, keyed to whichever tab is current, so the list is that tab's panel */}
           <TabsContent

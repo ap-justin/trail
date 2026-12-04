@@ -213,7 +213,14 @@ describe("commenting", () => {
           actor: maya,
           product: trail,
           project: null,
-          item: { key: "TRL-14", title: issue().title, type: "issue" },
+          item: {
+            key: "TRL-14",
+            title: issue().title,
+            type: "issue",
+            waitingOn: null,
+            ask: null,
+            waitingSince: null,
+          },
           comment: { id: "c9", body: "Ship it.", sourceAuthor: null },
         };
         return HttpResponse.json(entry, { status: 201 });
@@ -258,7 +265,14 @@ describe("commenting", () => {
           actor: maya,
           product: trail,
           project: null,
-          item: { key: "TRL-14", title: issue().title, type: "issue" },
+          item: {
+            key: "TRL-14",
+            title: issue().title,
+            type: "issue",
+            waitingOn: null,
+            ask: null,
+            waitingSince: null,
+          },
           comment: { id: "c9", body: "Ship it.", sourceAuthor: null },
         };
         return HttpResponse.json(entry, { status: 201 });

@@ -1219,3 +1219,37 @@ test("a PUT or DELETE that fails publishes no access notice, and one that succee
   unsubscribe();
   expect(notices).toHaveLength(1);
 });
+
+test("a waiting event, with no id, follows a wait set, changed or cleared in a visible product, after the asked entry", async () => {
+  const alpha = addProject("alpha");
+  const hidden = addProject("hidden");
+  const stream = await openStream(await addMember("waits", [alpha.id]));
+  const waitingMessage = {
+    event: "waiting",
+    data: JSON.stringify({ productKey: alpha.key }),
+  };
+  await patchItem(await todo(hidden.key, "out of sight"), {
+    waiting_on: "Justin",
+    ask: "Not for you",
+  });
+  const key = await todo(alpha.key, "in sight");
+  // the hidden product's wait sent nothing: the first message is this entry
+  const first = await nextMessage(stream);
+  expect(first?.event).toBeUndefined();
+  expect(JSON.parse(first?.data ?? "null")).toMatchObject({
+    kind: "item_created",
+    item: { key },
+  });
+  await patchItem(key, { waiting_on: "Justin", ask: "Pick a region" });
+  expect(await stream.nextEntry()).toMatchObject({
+    kind: "asked",
+    waitingOn: "Justin",
+    item: { key, waitingOn: "Justin" },
+  });
+  expect(await nextMessage(stream)).toStrictEqual(waitingMessage);
+  await patchItem(key, { status: "done" });
+  expect(await stream.nextEntry()).toMatchObject({ kind: "status_changed" });
+  expect(await stream.nextEntry()).toMatchObject({ kind: "ask_cleared" });
+  expect(await nextMessage(stream)).toStrictEqual(waitingMessage);
+  await stream.cancel();
+});

@@ -74,6 +74,11 @@ export class FakeEventSource extends EventTarget {
     this.deliver(new MessageEvent("work", { data }));
   }
 
+  /** The server's `waiting` event: a wait was set, changed or cleared in a product. It carries no id; `data` is sent as given. */
+  waiting(data: string) {
+    this.deliver(new MessageEvent("waiting", { data }));
+  }
+
   reset() {
     this.deliver(new MessageEvent("reset", { data: "{}" }));
   }

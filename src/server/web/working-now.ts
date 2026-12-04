@@ -28,6 +28,7 @@ export function workingNowRoutes(db: Db) {
       .select({
         key: sql<string>`${product.key} || '-' || ${issue.number}`,
         title: issue.title,
+        waitingOn: issue.waitingOn,
         productKey: product.key,
         bot: webActorColumns,
         // over the whole match, before the limit
@@ -52,8 +53,8 @@ export function workingNowRoutes(db: Db) {
     return c.json(
       {
         total: rows[0]?.total ?? 0,
-        entries: rows.map(({ key, title, productKey, bot }) => ({
-          item: { key, title },
+        entries: rows.map(({ key, title, waitingOn, productKey, bot }) => ({
+          item: { key, title, waitingOn },
           productKey,
           bot: toWebActor(bot),
         })),

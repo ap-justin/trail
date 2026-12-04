@@ -229,6 +229,9 @@ function SearchingShell({ onSearch }: { onSearch: (q: string) => void }) {
                     type: "issue",
                     status: "open",
                     product: { key: "TRL", name: "trail" },
+                    waitingOn: null,
+                    ask: null,
+                    waitingSince: null,
                   },
                 ],
               }}

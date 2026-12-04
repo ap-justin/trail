@@ -56,7 +56,14 @@ export function commentEntry(
     actor: alpha,
     product: trail,
     project: null,
-    item: { key: "TRL-14", title: "Team access: invite people", type: "issue" },
+    item: {
+      key: "TRL-14",
+      title: "Team access: invite people",
+      type: "issue",
+      waitingOn: null,
+      ask: null,
+      waitingSince: null,
+    },
     comment: {
       id: `c-${id}`,
       body: "Owner-only invite is right.",
@@ -81,9 +88,45 @@ export function statusEntry(
     actor: alpha,
     product: trail,
     project: null,
-    item: { key: "TRL-12", title: "Stream the feed over SSE", type: "issue" },
+    item: {
+      key: "TRL-12",
+      title: "Stream the feed over SSE",
+      type: "issue",
+      waitingOn: null,
+      ask: null,
+      waitingSince: null,
+    },
     ...change,
   };
+}
+
+/** A bot asking someone on TRL-12 (`asked`), or the wait ending (`ask_cleared`). */
+export function waitEntry(
+  id: string,
+  createdAt: string,
+  overrides: Partial<
+    Extract<EntryView, { kind: "asked" | "ask_cleared" }>
+  > = {},
+): EntryView {
+  return {
+    kind: "asked",
+    id,
+    createdAt,
+    actor: alpha,
+    product: trail,
+    project: null,
+    item: {
+      key: "TRL-12",
+      title: "Stream the feed over SSE",
+      type: "issue",
+      waitingOn: "Justin",
+      ask: "Pick the product that owns search results.",
+      waitingSince: createdAt,
+    },
+    waitingOn: "Justin",
+    ask: "Pick the product that owns search results.",
+    ...overrides,
+  } as EntryView;
 }
 
 export function projectImportedEntry(
@@ -157,6 +200,9 @@ export function issueRow(
     assignee: beta,
     filedFor: null,
     updatedAt: "2026-11-11T11:00:00.000Z",
+    waitingOn: null,
+    ask: null,
+    waitingSince: null,
     ...overrides,
   };
 }
@@ -183,6 +229,7 @@ export function issueList(
       todo: none,
       notes: { current: 0, archived: 0 },
     },
+    waitingOn: [],
   };
 }
 
@@ -190,7 +237,14 @@ export function issue(overrides: Partial<WebItemView> = {}): WebItemView {
   const on = {
     product: trail,
     project: null,
-    item: { key: "TRL-14", title: "Team access", type: "issue" as const },
+    item: {
+      key: "TRL-14",
+      title: "Team access",
+      type: "issue" as const,
+      waitingOn: null,
+      ask: null,
+      waitingSince: null,
+    },
   };
   return {
     key: "TRL-14",
@@ -217,6 +271,10 @@ export function issue(overrides: Partial<WebItemView> = {}): WebItemView {
     createdAt: "2026-11-09T14:02:00.000Z",
     updatedAt: "2026-11-11T09:44:00.000Z",
     completedAt: null,
+    waitingOn: null,
+    ask: null,
+    waitingSince: null,
+    waitingSetBy: null,
     about: [],
     notes: [],
     notesCount: { current: 0, archived: 0 },
@@ -312,7 +370,14 @@ export function todo(overrides: Partial<WebItemView> = {}): WebItemView {
   const on = {
     product: trail,
     project: null,
-    item: { key: "TRL-15", title: "Back up the volume", type: "todo" as const },
+    item: {
+      key: "TRL-15",
+      title: "Back up the volume",
+      type: "todo" as const,
+      waitingOn: null,
+      ask: null,
+      waitingSince: null,
+    },
   };
   return issue({
     key: "TRL-15",
@@ -356,6 +421,9 @@ export function note(overrides: Partial<WebItemView> = {}): WebItemView {
       key: "TRL-31",
       title: "Why the feed reads newest first",
       type: "note" as const,
+      waitingOn: null,
+      ask: null,
+      waitingSince: null,
     },
   };
   return issue({
@@ -404,6 +472,9 @@ const teamAccessIssue: Item = {
   key: "TRL-14",
   title: "Team access: invite people",
   type: "issue",
+  waitingOn: null,
+  ask: null,
+  waitingSince: null,
 };
 
 export function itemCreatedEntry(
@@ -596,7 +667,7 @@ export function countsOf(items: WebItemRowView[]) {
 
 /** A product's item list whose counts are these rows' own. */
 export function itemList(items: WebItemRowView[]): WebItemListView {
-  return { items, nextCursor: null, counts: countsOf(items) };
+  return { items, nextCursor: null, counts: countsOf(items), waitingOn: [] };
 }
 
 /** A read of these current notes that got every one: its count is theirs. */
@@ -730,6 +801,7 @@ export function projectItems(
     groups: groups.map((g) => ({ ...g, count: g.items.length })),
     nextCursor: null,
     counts: countsOf(groups.flatMap((g) => g.items)),
+    waitingOn: [],
   };
 }
 

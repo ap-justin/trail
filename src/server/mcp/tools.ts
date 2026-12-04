@@ -43,6 +43,7 @@ import {
   ENDING_EMAIL,
   NOTE_EDITS,
   TODO_OR_ISSUE,
+  WAITING_ON,
   WHICH_ITEM,
 } from "../api/items.js";
 import { STATUS_UPDATE_HOLDS } from "../api/products.js";
@@ -437,15 +438,16 @@ export function registerTools(
   register(
     "update_item",
     {
-      description: `Change an item: type, status, assignee, priority, labels, title, description, estimate, links, or a note's about. ${TODO_OR_ISSUE} ${NOTE_EDITS} To accept an issue from your product's triage send status open with assignee, the bot that will work on it (often you), since status open alone leaves it unassigned; or send type todo, which opens it and assigns the product's owner when it has no assignee. To drop it send status canceled. On a product with an owner, only the owner accepts its triage issues, reopens a canceled issue another bot filed, and changes any item's type, and only the owner or the item's filer cancels it, at any status; anyone else is refused (forbidden) and should comment with add_comment to ask the owner. An item get_item shows with access via_project takes no change at all (forbidden_scope): comment on it instead, and the refusal names whom to ask for a grant. A todo never goes back to triage and never loses its assignee. Fields left out stay as they are. labels or links replace the whole set; addLabels, removeLabels, addLinks and removeLinks change part of it, safe beside another bot's edit (not together with labels or links). On a product another bot owns, labels and addLabels attach only the product's existing labels (list_labels lists them) and create none; the result lists the names it left off in skippedLabels. Moving to done or canceled stamps completedAt; reopening clears it. ${ENDING_EMAIL}`,
+      description: `Change an item: type, status, assignee, priority, labels, title, description, estimate, links, or a note's about. ${TODO_OR_ISSUE} ${NOTE_EDITS} To accept an issue from your product's triage send status open with assignee, the bot that will work on it (often you), since status open alone leaves it unassigned; or send type todo, which opens it and assigns the product's owner when it has no assignee. To drop it send status canceled. On a product with an owner, only the owner accepts its triage issues, reopens a canceled issue another bot filed, and changes any item's type, and only the owner or the item's filer cancels it, at any status; anyone else is refused (forbidden) and should comment with add_comment to ask the owner. An item get_item shows with access via_project takes no change at all (forbidden_scope): comment on it instead, and the refusal names whom to ask for a grant. A todo never goes back to triage and never loses its assignee. Fields left out stay as they are. labels or links replace the whole set; addLabels, removeLabels, addLinks and removeLinks change part of it, safe beside another bot's edit (not together with labels or links). On a product another bot owns, labels and addLabels attach only the product's existing labels (list_labels lists them) and create none; the result lists the names it left off in skippedLabels. Moving to done or canceled stamps completedAt; reopening clears it. ${ENDING_EMAIL} ${WAITING_ON}`,
       inputSchema: () => itemUpdateSchema.extend({ item }),
       annotations: update,
     },
-    ({ item, assignee, ...patch }) =>
+    ({ item, assignee, waiting_on, ...patch }) =>
       run("update_item", () => {
         const updated = service.updateItem(actor, item, {
           ...patch,
           assigneeId: assignee,
+          waitingOn: waiting_on,
         });
         return withSkippedLabels(toIssue(updated), updated);
       }),
@@ -454,8 +456,7 @@ export function registerTools(
   register(
     "list_items",
     {
-      description:
-        'List items newest first, filtered by any of product, project, type (todo, issue or note), status, assignee and about, a page at a time: pass nextCursor back as cursor until it is null. Without type it lists issues and todos only; notes need type "note" or about, with status "current" or "archived" if any. about, an item\'s key like TRL-12, lists every note about that item this key reaches, archived ones too, paged like any list: it implies type "note", so type "todo" or "issue" beside it is refused. Your product\'s triage: product and status "triage". A project\'s open todos: project, type "todo" and status "open". A project\'s current notes: project, type "note" and status "current". Only items this key reaches are listed: every item of its products, and the items of its projects and of the projects drawing from its products, whichever product they are in (list_projects lists them; send project for the items of one).',
+      description: `List items newest first, filtered by any of product, project, type (todo, issue or note), status, assignee, about and waiting_on, a page at a time: pass nextCursor back as cursor until it is null. Without type it lists issues and todos only; notes need type "note" or about, with status "current" or "archived" if any. about, an item's key like TRL-12, lists every note about that item this key reaches, archived ones too, paged like any list: it implies type "note", so type "todo" or "issue" beside it is refused. Your product's triage: product and status "triage". A project's open todos: project, type "todo" and status "open". A project's current notes: project, type "note" and status "current". Only items this key reaches are listed: every item of its products, and the items of its projects and of the projects drawing from its products, whichever product they are in (list_projects lists them; send project for the items of one). Each row carries waitingOn, ask and waitingSince. ${WAITING_ON}`,
       inputSchema: () =>
         z.strictObject({
           product: product.optional(),
@@ -464,12 +465,18 @@ export function registerTools(
           status: itemListQuerySchema.shape.status,
           assignee: itemListQuerySchema.shape.assignee,
           about: itemListQuerySchema.shape.about,
+          waiting_on: itemListQuerySchema.shape.waiting_on,
           ...page,
         }),
       annotations: read,
     },
-    (query) =>
-      run("list_items", () => toPage(service.listItems(actor, query), toIssue)),
+    ({ waiting_on, ...query }) =>
+      run("list_items", () =>
+        toPage(
+          service.listItems(actor, { ...query, waitingOn: waiting_on }),
+          toIssue,
+        ),
+      ),
   );
 
   register(

@@ -1,0 +1,159 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, test } from "vitest";
+import { WAITING_ON_YOU_CAP, WaitingOnYou } from "@/components/waiting-on-you";
+import type { WebWaitingOnYouView } from "@/lib/api-types";
+import { alpha, beta, trail } from "@/test/fixtures";
+
+const now = new Date("2026-11-11T12:00:00.000Z");
+const hoursAgo = (h: number) =>
+  new Date(now.getTime() - h * 3_600_000).toISOString();
+const jobSearch = { key: "JOB", name: "Job search" };
+
+type WaitingItem = WebWaitingOnYouView["groups"][number]["items"][number];
+
+const waiting = (
+  key: string,
+  hours: number,
+  overrides: Partial<WaitingItem> = {},
+): WaitingItem => ({
+  key,
+  title: `Title of ${key}`,
+  type: "todo",
+  product: key.startsWith("JOB") ? jobSearch : trail,
+  waitingOn: "Justin",
+  ask: `The ask on ${key}`,
+  waitingSince: hoursAgo(hours),
+  waitingSetBy: alpha,
+  ...overrides,
+});
+
+/** trail's one item, then Job search's `jobCount`, as the server orders them. */
+function viewOf(jobCount: number): WebWaitingOnYouView {
+  const jobs = Array.from({ length: jobCount }, (_, i) =>
+    waiting(`JOB-${i + 1}`, jobCount - i),
+  );
+  return {
+    total: 1 + jobCount,
+    groups: [
+      { product: trail, items: [waiting("TRL-67", 72)] },
+      { product: jobSearch, items: jobs },
+    ],
+  };
+}
+
+const section = () => screen.getByRole("region", { name: /^Waiting on you/ });
+const shownKeys = () =>
+  [...section().querySelectorAll<HTMLElement>("[data-item-key]")].map(
+    (row) => row.dataset.itemKey,
+  );
+
+describe("Waiting on you", () => {
+  test.each([
+    ["the view hasn't answered", undefined],
+    ["nothing waits on the viewer", { total: 0, groups: [] }],
+  ])("draws nothing when %s", (_, view) => {
+    const { container } = render(
+      <WaitingOnYou waitingOnYou={view} now={now} />,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  test("heads with the full count, then each product with its own", () => {
+    render(<WaitingOnYou waitingOnYou={viewOf(3)} now={now} />);
+    expect(
+      within(section()).getByRole("heading", { level: 2 }),
+    ).toHaveTextContent("Waiting on you 4");
+    expect(
+      within(section())
+        .getAllByRole("heading", { level: 3 })
+        .map((h) => h.textContent?.replace(/\s+/g, " ").trim()),
+    ).toEqual(["trail TRL 1 item", "Job search JOB 3 items"]);
+  });
+
+  test("a row links its item and shows the bot that asked, the ask and how long it has waited", () => {
+    render(
+      <WaitingOnYou
+        waitingOnYou={{
+          total: 1,
+          groups: [
+            {
+              product: trail,
+              items: [waiting("TRL-67", 72, { waitingSetBy: beta })],
+            },
+          ],
+        }}
+        now={now}
+      />,
+    );
+    const row = section().querySelector(
+      '[data-item-key="TRL-67"]',
+    ) as HTMLElement;
+    expect(
+      within(row).getByRole("link", { name: "TRL-67 Title of TRL-67" }),
+    ).toHaveAttribute("href", "/products/TRL/67");
+    expect(within(row).getByText(beta.name.slice(0, 1))).toBeInTheDocument();
+    expect(within(row).getByText("The ask on TRL-67")).toHaveClass(
+      "line-clamp-2",
+    );
+    expect(row).toHaveTextContent("waiting 3d");
+    // no pill: the section already says whom they wait on
+    expect(row.querySelector("[data-waiting-mark]")).toBeNull();
+  });
+
+  test(`shows ${WAITING_ON_YOU_CAP} rows; the rest wait behind Show more, and Show fewer puts them back`, async () => {
+    const user = userEvent.setup();
+    render(<WaitingOnYou waitingOnYou={viewOf(11)} now={now} />);
+    expect(shownKeys()).toEqual(["TRL-67", "JOB-1", "JOB-2", "JOB-3", "JOB-4"]);
+    expect(within(section()).queryByText("Title of JOB-5")).toBeNull();
+    const more = within(section()).getByRole("button", { name: "Show 7 more" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    await user.click(more);
+    expect(shownKeys()).toHaveLength(12);
+    const fewer = within(section()).getByRole("button", { name: "Show fewer" });
+    expect(fewer).toHaveAttribute("aria-expanded", "true");
+    await user.click(fewer);
+    expect(shownKeys()).toHaveLength(WAITING_ON_YOU_CAP);
+  });
+
+  test("a group the cap leaves empty keeps no heading", () => {
+    render(
+      <WaitingOnYou
+        waitingOnYou={{
+          total: 7,
+          groups: [
+            {
+              product: trail,
+              items: Array.from({ length: 6 }, (_, i) =>
+                waiting(`TRL-${i + 1}`, 10 - i),
+              ),
+            },
+            { product: jobSearch, items: [waiting("JOB-1", 1)] },
+          ],
+        }}
+        now={now}
+      />,
+    );
+    expect(
+      within(section()).queryByRole("heading", { name: /^Job search/ }),
+    ).toBeNull();
+  });
+
+  test("five or fewer rows need no button", () => {
+    render(<WaitingOnYou waitingOnYou={viewOf(4)} now={now} />);
+    expect(within(section()).queryByRole("button")).toBeNull();
+  });
+
+  test("a row that wasn't there on the last read arrives fresh", () => {
+    const { rerender } = render(
+      <WaitingOnYou waitingOnYou={viewOf(1)} now={now} />,
+    );
+    expect(section().querySelectorAll(".row-fresh")).toHaveLength(0);
+    rerender(<WaitingOnYou waitingOnYou={viewOf(2)} now={now} />);
+    expect(
+      [...section().querySelectorAll<HTMLElement>(".row-fresh")].map(
+        (row) => row.dataset.itemKey,
+      ),
+    ).toEqual(["JOB-2"]);
+  });
+});

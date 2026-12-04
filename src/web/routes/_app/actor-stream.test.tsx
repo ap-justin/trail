@@ -4,7 +4,13 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import type { WebProductRefView, WebWorkingNowView } from "@/lib/api-types";
 import { keys } from "@/lib/queries";
 import { RECONNECT_MS } from "@/lib/use-live-feed";
-import { meView, renderApp, serveFeed, serveInProgress } from "@/test/app";
+import {
+  meView,
+  renderApp,
+  serveFeed,
+  serveInProgress,
+  serveWaitingOnYou,
+} from "@/test/app";
 import { FakeEventSource } from "@/test/event-source";
 import { alpha, beta, issue, statusEntry } from "@/test/fixtures";
 import { server } from "@/test/server";
@@ -20,6 +26,7 @@ const liveStreams = () =>
 function serveCounted() {
   const reads = { me: 0, issue: 0 };
   serveInProgress();
+  serveWaitingOnYou();
   server.use(
     http.get("/api/web/me", () => {
       reads.me += 1;
@@ -154,7 +161,7 @@ type Access = { products: WebProductRefView[]; entries: WorkingNowEntry[] };
 const alphaProduct = { key: "ALP", name: "alpha" };
 const betaProduct = { key: "BET", name: "beta" };
 const betaAtWork: WorkingNowEntry = {
-  item: { key: "BET-1", title: "Read the queue" },
+  item: { key: "BET-1", title: "Read the queue", waitingOn: null },
   productKey: "BET",
   bot: beta,
 };
@@ -183,6 +190,7 @@ async function openIssueWithAccess(at: Access) {
     }),
     http.get("/api/web/items/TRL-14", () => HttpResponse.json(issue())),
   );
+  serveWaitingOnYou();
   serveFeed([statusEntry("e3", new Date().toISOString())]);
   const { router, queryClient } = renderApp("/");
   await waitFor(() =>

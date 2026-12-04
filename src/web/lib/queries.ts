@@ -37,15 +37,17 @@ export const keys = {
   me: ["me"] as const,
   products: ["products"] as const,
   product: (key: string) => ["product", key] as const,
-  productItems: (key: string, { type, status }: ItemQuery) =>
-    ["product", key, "items", type, status] as const,
+  productItems: (key: string, { type, status, waitingOn }: ItemQuery) =>
+    ["product", key, "items", type, status, waitingOn] as const,
   productNoteCounts: (key: string) => ["product", key, "note-counts"] as const,
   productStatusUpdates: (key: string) =>
     ["product", key, "status-updates"] as const,
   projects: ["projects"] as const,
   project: (slug: string) => ["project", slug] as const,
-  projectItems: (slug: string, { product, type, status }: ProjectItemQuery) =>
-    ["project", slug, "items", product, type, status] as const,
+  projectItems: (
+    slug: string,
+    { product, type, status, waitingOn }: ProjectItemQuery,
+  ) => ["project", slug, "items", product, type, status, waitingOn] as const,
   projectNoteCounts: (slug: string, product: string | null) =>
     ["project", slug, "note-counts", product] as const,
   projectStatusUpdates: (slug: string) =>
@@ -53,6 +55,7 @@ export const keys = {
   issue: (key: string) => ["issue", key] as const,
   feed: (filter: FeedFilter) => ["feed", filter] as const,
   workingNow: ["working-now"] as const,
+  waitingOnYou: ["waiting-on-you"] as const,
   search: (q: string) => ["search", q] as const,
   people: ["people"] as const,
   conversations: ["conversations"] as const,
@@ -99,7 +102,11 @@ export const ITEM_PAGES_MAX = 10;
 type ItemCounts = WebItemListView["counts"];
 type NoteCounts = ItemCounts["notes"];
 
-const CURRENT_NOTES = { type: "note", status: "current" } as const;
+const CURRENT_NOTES = {
+  type: "note",
+  status: "current",
+  waitingOn: null,
+} as const;
 
 /**
  * Writes a list's counts and, when its current or archived notes or its issues and todos
@@ -133,8 +140,10 @@ function writeNoteCounts(
   }
 }
 
-const isCurrentNotes = ({ type, status }: ItemQuery) =>
-  type === CURRENT_NOTES.type && status === CURRENT_NOTES.status;
+const isCurrentNotes = ({ type, status, waitingOn }: ItemQuery) =>
+  type === CURRENT_NOTES.type &&
+  status === CURRENT_NOTES.status &&
+  waitingOn === CURRENT_NOTES.waitingOn;
 
 /**
  * Whether `previous`, the list an observer last showed, is another filter's. One under this
@@ -173,8 +182,8 @@ export const productItemsQuery = (key: string, filters: ItemQuery) =>
         items: [...read.items, ...page.items],
       })),
     // the same product's last list while the next filter's loads, so tabs and counts stay
-    // put: the view filters rows by the active filters, and a product's counts don't follow
-    // type or status
+    // put: the view filters rows by the active filters, and a product's counts and waitingOn
+    // options don't follow type, status or waitingOn
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === key &&
       isAnotherList(keys.productItems(key, filters), previousQuery)
@@ -227,9 +236,9 @@ export const projectItemsQuery = (slug: string, filters: ProjectItemQuery) =>
         ...page,
         groups: joinGroups(read.groups, page.groups),
       })),
-    // the same project and product's last list while the next type or status loads, for its
-    // counts, which follow only the product filter; a group's count follows every filter, so
-    // the caller shows none of its groups
+    // the same project and product's last list while the next type, status or waitingOn loads,
+    // for its counts and waitingOn options, which follow only the product filter; a group's
+    // count follows every filter, so the caller shows none of its groups
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === slug &&
       previousQuery.queryKey[3] === filters.product &&
@@ -265,6 +274,14 @@ export const workingNowQuery = queryOptions({
   queryFn: api.workingNow,
   // the feed's stream re-reads it as bot work moves; a mount still reads, since no stream
   // ran while the viewer was off the feed
+  refetchOnWindowFocus: false,
+});
+
+/** The open items in the viewer's products waiting on them, for the feed. */
+export const waitingOnYouQuery = queryOptions({
+  queryKey: keys.waitingOnYou,
+  queryFn: api.waitingOnYou,
+  // the feed's stream re-reads it on each `waiting` event, as it does Working now
   refetchOnWindowFocus: false,
 });
 
@@ -330,10 +347,11 @@ export function createQueryClient(config: QueryClientConfig = {}) {
   const askedAt = new WeakMap<object, number>();
   const askedAfter = (query: object, earlier: object) =>
     (askedAt.get(query) ?? 0) > (askedAt.get(earlier) ?? 0);
-  // the feed and Working now never refetch on focus, so when `/me` grants or takes away a
-  // project, this re-reads both: the feed's rows and filter options come from `/feed`, and
-  // no `work` event follows a membership change. A read asked after this `/me` one already
-  // follows the access it reports, as the feed's `access` handler asks for them after it
+  // the feed, Working now and waiting-on-you never refetch on focus, so when `/me` grants or
+  // takes away a project, this re-reads them: the feed's rows and filter options come from
+  // `/feed`, and no `work` or `waiting` event follows a membership change. A read asked after
+  // this `/me` one already follows the access it reports, as the feed's `access` handler asks
+  // for them after it
   let projectsSeen: string | undefined;
   const followProjects = (meRead: object) => {
     const me = client.getQueryData(meQuery.queryKey);
@@ -350,6 +368,10 @@ export function createQueryClient(config: QueryClientConfig = {}) {
       });
       void client.invalidateQueries({
         queryKey: keys.workingNow,
+        predicate: askedBeforeMe,
+      });
+      void client.invalidateQueries({
+        queryKey: keys.waitingOnYou,
         predicate: askedBeforeMe,
       });
     }

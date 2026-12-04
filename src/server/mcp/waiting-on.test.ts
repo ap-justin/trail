@@ -1,0 +1,370 @@
+import { expect, test } from "vitest";
+import { createBot } from "../service/keys.js";
+import { projectKey, setupTestApp } from "../test-app.js";
+import { type Body, mcpClients } from "./test-client.js";
+
+const { app, db } = setupTestApp();
+const { connect, call, callError } = mcpClients(app);
+
+const iso = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
+
+/** A bot that owns one product of its own, with an MCP client and a todo in it. */
+async function productBot(name: string) {
+  const made = createBot(db, name);
+  const client = await connect(made.key);
+  const product = await call(client, "create_product", {
+    key: projectKey(),
+    name,
+  });
+  const todo = await call(client, "add_todo", { title: "pick a region" });
+  return { ...made, client, product, todo };
+}
+
+test("update_item with waiting_on and ask makes the item wait on that person, stamped with when and by whom", async () => {
+  const alpha = await productBot("Wade");
+  const before = Date.now();
+  const waiting = await call(alpha.client, "update_item", {
+    item: alpha.todo.key,
+    waiting_on: "Justin",
+    ask: "Which region should the bucket live in?",
+  });
+  expect(waiting).toMatchObject({
+    key: alpha.todo.key,
+    waitingOn: "Justin",
+    ask: "Which region should the bucket live in?",
+    waitingSince: expect.stringMatching(iso),
+    waitingSetBy: alpha.actor.id,
+  });
+  expect(Date.parse(waiting.waitingSince)).toBeGreaterThanOrEqual(before);
+});
+
+/** The item's issue.updated events this key reads, oldest first. */
+async function updatesOf(
+  client: Awaited<ReturnType<typeof connect>>,
+  id: string,
+) {
+  const page = await call(client, "list_activity", { limit: 200 });
+  return page.items
+    .filter((e: Body) => e.subjectId === id && e.action === "issue.updated")
+    .reverse();
+}
+
+const waitOf = (item: Body) => ({
+  waitingOn: item.waitingOn,
+  ask: item.ask,
+  waitingSince: item.waitingSince,
+  waitingSetBy: item.waitingSetBy,
+});
+
+test("ask alone on a waiting item replaces the ask, stamps it again and records the change", async () => {
+  const alpha = await productBot("Rhea");
+  const first = await call(alpha.client, "update_item", {
+    item: alpha.todo.key,
+    waiting_on: "Justin",
+    ask: "Pick a region",
+  });
+  const replaced = await call(alpha.client, "update_item", {
+    item: alpha.todo.key,
+    ask: "Pick a region in the EU",
+  });
+  expect(replaced.waitingOn).toBe("Justin");
+  expect(replaced.ask).toBe("Pick a region in the EU");
+  expect(Date.parse(replaced.waitingSince)).toBeGreaterThanOrEqual(
+    Date.parse(first.waitingSince),
+  );
+  const events = await updatesOf(alpha.client, alpha.todo.id);
+  expect(events.map((e: Body) => e.payload)).toEqual([
+    {
+      waitingOn: { from: null, to: "Justin" },
+      ask: { from: null, to: "Pick a region" },
+      waitingSince: { from: null, to: first.waitingSince },
+    },
+    {
+      waitingOn: { from: "Justin", to: "Justin" },
+      ask: { from: "Pick a region", to: "Pick a region in the EU" },
+      waitingSince: { from: first.waitingSince, to: replaced.waitingSince },
+    },
+  ]);
+});
+
+test("the same name and ask sent again change nothing and record nothing", async () => {
+  const alpha = await productBot("Sol");
+  const ask = { waiting_on: "Justin", ask: "Pick a region" };
+  const first = await call(alpha.client, "update_item", {
+    item: alpha.todo.key,
+    ...ask,
+  });
+  const again = await call(alpha.client, "update_item", {
+    item: alpha.todo.key,
+    ...ask,
+  });
+  expect(waitOf(again)).toEqual(waitOf(first));
+  expect(again.updatedAt).toBe(first.updatedAt);
+  expect(await updatesOf(alpha.client, alpha.todo.id)).toHaveLength(1);
+});
+
+test("waiting_on null stops the wait and clears all four fields", async () => {
+  const alpha = await productBot("Tove");
+  const set = await call(alpha.client, "update_item", {
+    item: alpha.todo.key,
+    waiting_on: "Justin",
+    ask: "Pick a region",
+  });
+  const cleared = await call(alpha.client, "update_item", {
+    item: alpha.todo.key,
+    waiting_on: null,
+  });
+  expect(waitOf(cleared)).toEqual({
+    waitingOn: null,
+    ask: null,
+    waitingSince: null,
+    waitingSetBy: null,
+  });
+  const [, clear] = await updatesOf(alpha.client, alpha.todo.id);
+  expect(clear.payload).toEqual({
+    waitingOn: { from: "Justin", to: null },
+    ask: { from: "Pick a region", to: null },
+    waitingSince: { from: set.waitingSince, to: null },
+  });
+});
+
+test.each([
+  [
+    "waiting_on without ask",
+    { waiting_on: "Justin" },
+    "validation_failed: waiting_on needs an ask: send ask with it, one sentence on what the person has to do, like Choose the bucket's region",
+  ],
+  [
+    "an ask over 280 characters",
+    { waiting_on: "Justin", ask: "x".repeat(281) },
+    "validation_failed: ask is 281 characters, and an ask holds at most 280: send one sentence on what the person has to do, and put the detail in a comment (add_comment)",
+  ],
+  [
+    "waiting_on null beside an ask",
+    { waiting_on: null, ask: "Pick a region" },
+    "validation_failed: waiting_on null stops the wait and clears the ask with it, so send it alone: leave ask out to clear, or send waiting_on with a name to ask someone new",
+  ],
+  [
+    "a name over 60 characters",
+    { waiting_on: "J".repeat(61), ask: "Pick a region" },
+    "validation_failed: waiting_on is 61 characters, and a name holds at most 60: send the person's name alone, like Justin, and put what you need from them in ask",
+  ],
+])("%s is refused", async (_, args, message) => {
+  const alpha = await productBot(`Refused ${message.length}`);
+  expect(
+    await callError(alpha.client, "update_item", {
+      item: alpha.todo.key,
+      ...args,
+    }),
+  ).toBe(message);
+  expect(
+    waitOf(await call(alpha.client, "get_item", { item: alpha.todo.key }))
+      .waitingOn,
+  ).toBeNull();
+});
+
+test("ask alone on an item that waits on nobody is refused, naming waiting_on", async () => {
+  const alpha = await productBot("Ulla");
+  expect(
+    await callError(alpha.client, "update_item", {
+      item: alpha.todo.key,
+      ask: "Pick a region",
+    }),
+  ).toBe(
+    `validation_failed: ${alpha.todo.key} waits on nobody, so an ask alone has no one to ask: send waiting_on, the person's name, with it`,
+  );
+});
+
+test("the name is trimmed and keeps its casing; a new casing of the same name is a change", async () => {
+  const alpha = await productBot("Vera");
+  const set = await call(alpha.client, "update_item", {
+    item: alpha.todo.key,
+    waiting_on: "  jUSTin \n",
+    ask: "  Pick a region ",
+  });
+  expect([set.waitingOn, set.ask]).toEqual(["jUSTin", "Pick a region"]);
+  const recased = await call(alpha.client, "update_item", {
+    item: alpha.todo.key,
+    waiting_on: "Justin",
+    ask: "Pick a region",
+  });
+  expect(recased.waitingOn).toBe("Justin");
+  expect(await updatesOf(alpha.client, alpha.todo.id)).toHaveLength(2);
+});
+
+test("a note never waits: waiting_on on a note is refused", async () => {
+  const alpha = await productBot("Wren");
+  const note = await call(alpha.client, "add_note", {
+    product: alpha.product.key,
+    title: "regions we use",
+  });
+  expect(
+    await callError(alpha.client, "update_item", {
+      item: note.key,
+      waiting_on: "Justin",
+      ask: "Pick a region",
+    }),
+  ).toBe(
+    `validation_failed: ${note.key} is a note, and a note never waits on anyone: set waiting_on and ask on the issue or todo the person's answer moves along`,
+  );
+});
+
+test("turning a waiting item into a note clears the wait in the same write", async () => {
+  const alpha = await productBot("Xeno");
+  await call(alpha.client, "update_item", {
+    item: alpha.todo.key,
+    waiting_on: "Justin",
+    ask: "Pick a region",
+  });
+  const note = await call(alpha.client, "update_item", {
+    item: alpha.todo.key,
+    type: "note",
+  });
+  expect(note.type).toBe("note");
+  expect(waitOf(note).waitingOn).toBeNull();
+  expect(waitOf(note).ask).toBeNull();
+});
+
+test.each(["done", "canceled"])(
+  "moving to %s clears the wait in the same write, credited to the bot that moved it",
+  async (status) => {
+    const owner = await productBot(`Closer ${status}`);
+    const filer = createBot(db, `Filer ${status}`);
+    const filerClient = await connect(filer.key);
+    const filed = await call(filerClient, "file_issue", {
+      product: owner.product.key,
+      title: "the bucket",
+    });
+    await call(owner.client, "update_item", {
+      item: filed.key,
+      status: "open",
+      assignee: owner.actor.displayName,
+    });
+    const set = await call(owner.client, "update_item", {
+      item: filed.key,
+      waiting_on: "Justin",
+      ask: "Pick a region",
+    });
+    // the filer cancels its own issue; the owner finishes it
+    const closer = status === "canceled" ? filer.actor : owner.actor;
+    const closed = await call(
+      status === "canceled" ? filerClient : owner.client,
+      "update_item",
+      { item: filed.key, status },
+    );
+    expect(waitOf(closed)).toEqual({
+      waitingOn: null,
+      ask: null,
+      waitingSince: null,
+      waitingSetBy: null,
+    });
+    const events = await updatesOf(owner.client, filed.id);
+    expect(events.at(-1)).toMatchObject({
+      actorId: closer.id,
+      payload: {
+        status: { from: "open", to: status },
+        waitingOn: { from: "Justin", to: null },
+        ask: { from: "Pick a region", to: null },
+        waitingSince: { from: set.waitingSince, to: null },
+      },
+    });
+  },
+);
+
+test("a key that may not edit the item is refused a wait, as any other change, and the item stays as it was", async () => {
+  const owner = await productBot("Yara");
+  const readOnly = await connect(
+    createBot(db, "Zed", { scope: { actions: ["read"] } }).key,
+  );
+  const refusal = await callError(readOnly, "update_item", {
+    item: owner.todo.key,
+    waiting_on: "Justin",
+    ask: "Pick a region",
+  });
+  expect(refusal).toMatch(/^forbidden/);
+  expect(refusal).toBe(
+    await callError(readOnly, "update_item", {
+      item: owner.todo.key,
+      title: "renamed",
+    }),
+  );
+  expect(
+    (await call(owner.client, "get_item", { item: owner.todo.key })).waitingOn,
+  ).toBeNull();
+});
+
+test("list_items with waiting_on and no product lists every item waiting on that name across products, matched ignoring case", async () => {
+  const lister = await connect(createBot(db, "Lister").key);
+  const one = await productBot("Ona");
+  const two = await productBot("Tuo");
+  const other = await call(two.client, "add_todo", { title: "other" });
+  await call(one.client, "update_item", {
+    item: one.todo.key,
+    waiting_on: "Kestrel",
+    ask: "Pick a region",
+  });
+  await call(two.client, "update_item", {
+    item: two.todo.key,
+    waiting_on: "kESTREL",
+    ask: "Sign the contract",
+  });
+  await call(two.client, "update_item", {
+    item: other.key,
+    waiting_on: "Kestrels",
+    ask: "Not this one",
+  });
+  const page = await call(lister, "list_items", { waiting_on: " KESTREL " });
+  expect(
+    page.items.map((i: Body) => [i.key, i.waitingOn, i.ask, i.product]),
+  ).toEqual([
+    [two.todo.key, "kESTREL", "Sign the contract", two.product.key],
+    [one.todo.key, "Kestrel", "Pick a region", one.product.key],
+  ]);
+  expect(page.items[0].waitingSince).toMatch(iso);
+});
+
+test("a client that knows only tools/list sets a wait, finds it by name and clears it, each on the first try", async () => {
+  const alpha = await productBot("Novice");
+  const { tools } = await alpha.client.listTools();
+  const toolNamed = (name: string) => {
+    const found = tools.find((t) => t.name === name);
+    if (!found) throw new Error(`no tool ${name}`);
+    return {
+      description: found.description ?? "",
+      args: Object.keys(found.inputSchema.properties ?? {}),
+    };
+  };
+  const update = toolNamed("update_item");
+  const list = toolNamed("list_items");
+  // the arguments the schemas advertise, named in the descriptions with how to use them
+  expect(update.args).toEqual(
+    expect.arrayContaining(["item", "waiting_on", "ask"]),
+  );
+  expect(list.args).toContain("waiting_on");
+  for (const { description } of [update, list]) {
+    expect(description).toContain("Set both with update_item");
+    expect(description).toContain("waiting_on null, sent alone, clears both");
+    expect(description).toContain(
+      "list_items with waiting_on lists every item",
+    );
+  }
+  // only the names asserted above
+  const set = await call(alpha.client, "update_item", {
+    item: alpha.todo.key,
+    waiting_on: "Justin",
+    ask: "Approve the launch post",
+  });
+  expect([set.waitingOn, set.ask]).toEqual([
+    "Justin",
+    "Approve the launch post",
+  ]);
+  const found = await call(alpha.client, "list_items", {
+    waiting_on: "justin",
+  });
+  expect(found.items.map((i: Body) => i.key)).toContain(alpha.todo.key);
+  const cleared = await call(alpha.client, "update_item", {
+    item: alpha.todo.key,
+    waiting_on: null,
+  });
+  expect([cleared.waitingOn, cleared.ask]).toEqual([null, null]);
+});

@@ -21,6 +21,7 @@ import {
   MESSAGE_TEXT_MAX_BYTES,
 } from "../server/service/messages.js";
 import {
+  ASK_MAX,
   BOT_TITLE_MAX,
   botTitleCharacterProblem,
   ISSUE_LABELS_MAX,
@@ -28,6 +29,7 @@ import {
   ITEM_NOTES_MAX,
   NOTE_ABOUT_MAX,
   SLUG_MAX,
+  WAITING_ON_MAX,
 } from "../server/service/validate.js";
 import {
   WEBHOOK_PRODUCTS_MAX,
@@ -251,6 +253,24 @@ export const issueSchema = z
     completedAt: timestamp.nullable().meta({
       description:
         "When the item moved to done or canceled; null while it is in triage, open or in progress, and always on a note.",
+    }),
+    waitingOn: z.string().nullable().meta({
+      description:
+        "The person the item waits on, by name as the bot that asked wrote it, like Justin; null when it waits on nobody, as a note always does. Set with update_item waiting_on and ask; it clears when the item moves to done or canceled.",
+      example: "Justin",
+    }),
+    ask: z.string().nullable().meta({
+      description:
+        "What waitingOn has to do; null when the item waits on nobody.",
+      example: "Choose the bucket's region",
+    }),
+    waitingSince: timestamp.nullable().meta({
+      description:
+        "When the ask was set, stamped again each time it changes; null when the item waits on nobody.",
+    }),
+    waitingSetBy: id.nullable().meta({
+      description:
+        "The id of the bot that set the ask; null when the item waits on nobody.",
     }),
     about: z.array(itemRefSchema).optional().meta({
       description:
@@ -568,6 +588,10 @@ export const NOTE_EVENT_ABOUT =
   "A note's events name the items it is about by key. On its create event, about is an array of keys, like [\"TRL-3\"], of the items in the note's own product that the reading key reaches (on a webhook, the key its deliveries are checked against), in key order, and aboutOthers counts the rest: items in other products and items the key doesn't reach. An update that changes which of its own product's items it is about, or how many others, a turn into an issue or a todo included (which empties it), carries about {from, to} and aboutOthers {from, to} in the same form; an update that changes neither, or changes only items the reading key doesn't reach (a swap among other products' items, say), carries neither, and is no event at all when it changed nothing else. So about on an event is not the note's full list, and holds keys, not the {key, title, type, status} of an item's about: get_item (GET /items/{key}) on the note lists every item it is about that the key reaches, and that list can change with no event when the change is outside the key's reach.";
 
 const eventAboutKeys = z.array(z.string());
+const eventWaitChange = z.object({
+  from: z.string().nullable(),
+  to: z.string().nullable(),
+});
 const activityPayload = z
   .looseObject({
     about: z
@@ -590,6 +614,17 @@ const activityPayload = z
         description:
           "Beside about: how many items it leaves out, as a number or {from, to}.",
       }),
+    waitingOn: eventWaitChange.optional().meta({
+      description:
+        "On an issue.updated that set, changed or cleared a wait: whom the item waits on, {from, to}, both given even when only the ask changed. to null is a clear: by waiting_on null, by the move to done or canceled in the same update (payload status), or by a turn into a note.",
+    }),
+    ask: eventWaitChange.optional().meta({
+      description: "Beside waitingOn: the ask, {from, to}.",
+    }),
+    waitingSince: eventWaitChange.optional().meta({
+      description:
+        "Beside waitingOn: when the ask was set, {from, to}, as ISO timestamps.",
+    }),
   })
   .meta({
     description: `What the event changed or created; its fields depend on action. ${NOTE_EVENT_ABOUT}`,
@@ -1292,6 +1327,8 @@ const nowNamed = (field: string) =>
   `it is ${field} now, so send ${field} instead`;
 const onLegacyRoute = (field: string, current: string) =>
   `on this deprecated route it is ${current}, so send ${current}, or use PATCH /items/{key} (update_item), which takes ${field}`;
+const WAITING_ON_ARGUMENT =
+  "the argument is waiting_on, so send waiting_on instead; waitingOn is the field items answer with";
 const FILED_FOR_ARGUMENT =
   "the argument is filed_for, so send filed_for instead; filedFor is the field items answer with";
 const itemCreateRenames = renamedFields({
@@ -1518,8 +1555,28 @@ export const itemUpdateSchema = z
         description:
           "A note's: keys of items to drop from those it is about; a key it isn't about is ignored. Not with about.",
       }),
+      waiting_on: z
+        .string()
+        .nullable()
+        .optional()
+        .meta({
+          description: `The person the item waits on, by name, like Justin: free text, trimmed, at most ${WAITING_ON_MAX} characters, its casing kept, never checked against anyone. Send it with ask; null stops the wait and clears ask, sent alone. Never on a note.`,
+          maxLength: WAITING_ON_MAX,
+          example: "Justin",
+        }),
+      ask: z
+        .string()
+        .optional()
+        .meta({
+          description: `What that person has to do, one sentence of at most ${ASK_MAX} characters. Required with waiting_on; alone, it replaces the ask of an item already waiting.`,
+          maxLength: ASK_MAX,
+          example: "Choose the bucket's region",
+        }),
     },
-    renamedFields({ assigneeId: nowNamed("assignee") }),
+    renamedFields({
+      assigneeId: nowNamed("assignee"),
+      waitingOn: WAITING_ON_ARGUMENT,
+    }),
   )
   .openapi("ItemUpdate");
 
@@ -1789,6 +1846,11 @@ export const itemListQuerySchema = pageQuerySchema.extend({
       "An item's key, like TRL-12: every note about it that this key reaches, archived ones too unless status says which. It lists notes, so type is note or left out.",
     example: "TRL-12",
   }),
+  waiting_on: z.string().min(1).max(200).optional().meta({
+    description:
+      "A person's name, like Justin: the items waiting on them, the name matched trimmed and ignoring case. With no product or project, across every product this key reaches.",
+    example: "Justin",
+  }),
 });
 
 export const activityListQuerySchema = pageQuerySchema.extend({
@@ -1866,14 +1928,42 @@ const webProductRefSchema = z.object({
   }),
 });
 const webProjectRefSchema = z.object({ slug: z.string(), name: z.string() });
-const webItemRefSchema = z.object({
+const webItemNameSchema = z.object({
   key: z.string(),
   title: z.string(),
   type: webItemTypeSchema,
 });
-const webItemLinkSchema = webItemRefSchema.extend({
+/** Whom an item waits on now, as list rows, refs and the item page carry it; all null on a note and on an item waiting on nobody. */
+const webWaitFields = {
+  waitingOn: z.string().nullable().meta({
+    description:
+      "The person the item waits on now, by name as the bot wrote it; null when it waits on nobody, as a note always does.",
+  }),
+  ask: z.string().nullable().meta({
+    description: "What waitingOn has to do; null when it waits on nobody.",
+  }),
+  waitingSince: timestamp.nullable().meta({
+    description: "When the ask was set; null when it waits on nobody.",
+  }),
+};
+const webItemRefSchema = webItemNameSchema.extend(webWaitFields);
+const webItemLinkSchema = webItemNameSchema.extend({
   status: webItemStatusSchema,
 });
+const webWaitingOnOptionsSchema = z
+  .array(
+    z.object({
+      name: z.string().meta({
+        description:
+          "The casing most recently set among the items grouped under it.",
+      }),
+      count: z.int(),
+    }),
+  )
+  .meta({
+    description:
+      "Whom the listed items wait on, the names grouped ignoring the case of A-Z, most items first, then A to Z; each name is a waitingOn filter value. Over the whole list, whatever its filters.",
+  });
 
 export const viewerStates = [
   "anonymous",
@@ -2054,10 +2144,12 @@ export const webItemRowSchema = z.object({
     .meta({ description: "Null: unassigned, which a todo never is." }),
   filedFor: webFiledForSchema,
   updatedAt: timestamp,
+  ...webWaitFields,
 });
 
 export const webItemListSchema = pageSchema(webItemRowSchema).extend({
   counts: webItemCountsSchema,
+  waitingOn: webWaitingOnOptionsSchema,
 });
 
 export const webProjectItemsSchema = z.object({
@@ -2081,6 +2173,7 @@ export const webProjectItemsSchema = z.object({
     description:
       "Per type and status tab over the project's items the viewer sees, under the product filter alone.",
   }),
+  waitingOn: webWaitingOnOptionsSchema,
 });
 
 export const webStatusUpdatePageSchema = pageSchema(webStatusUpdateSchema);
@@ -2194,6 +2287,28 @@ export const entrySchema = z
       from: estimate.nullable(),
       to: estimate.nullable(),
     }),
+    z
+      .object({
+        ...onItem,
+        kind: z.literal("asked"),
+        waitingOn: z.string(),
+        ask: z.string(),
+      })
+      .meta({
+        description:
+          "A bot asked waitingOn for something on the item: set the wait, or changed whom or what it asks. ask is the ask as it was then; item.waitingOn and item.ask are the item's now.",
+      }),
+    z
+      .object({
+        ...onItem,
+        kind: z.literal("ask_cleared"),
+        waitingOn: z.string(),
+        ask: z.string(),
+      })
+      .meta({
+        description:
+          "The item stopped waiting on waitingOn, who was asked ask: cleared, or ended with the item's move to done or canceled (a status_changed of the same event says which). A turn into a note says it with its type_changed alone.",
+      }),
     z.object({
       ...onItem,
       kind: z.literal("comment"),
@@ -2263,6 +2378,10 @@ export const webItemSchema = z.object({
   createdAt: timestamp,
   updatedAt: timestamp,
   completedAt: timestamp.nullable(),
+  ...webWaitFields,
+  waitingSetBy: webActorSchema.nullable().meta({
+    description: "The bot that set the ask; null when it waits on nobody.",
+  }),
   about: z.array(webItemLinkSchema).meta({
     description:
       "On a note: the items it is about that the viewer sees, by key; empty on an issue or a todo.",
@@ -2303,10 +2422,42 @@ export const searchSchema = z.object({
       type: webItemTypeSchema,
       status: webItemStatusSchema,
       product: webProductRefSchema,
+      ...webWaitFields,
     }),
   ),
   products: z.array(webProductRefSchema),
   projects: z.array(webProjectRefSchema),
+});
+
+export const WEB_WAITING_ON_YOU_MAX = 100;
+
+export const webWaitingOnYouSchema = z.object({
+  total: z.int().meta({
+    description:
+      "Every open item in a visible product waiting on the viewer, however many the groups hold.",
+  }),
+  groups: z
+    .array(
+      z.object({
+        product: webProductRefSchema,
+        items: z
+          .array(
+            webItemRefSchema.extend({
+              product: webProductRefSchema,
+              waitingOn: z.string(),
+              ask: z.string(),
+              waitingSince: timestamp,
+              waitingSetBy: webActorSchema.meta({
+                description: "The bot that asked.",
+              }),
+            }),
+          )
+          .meta({ description: "Longest waiting first." }),
+      }),
+    )
+    .meta({
+      description: `Per product, the group whose oldest item has waited longest first; at most ${WEB_WAITING_ON_YOU_MAX} items across them. An item waits on the viewer when its waitingOn is, ignoring the case of A-Z, their display name, their GitHub login, or the first word of their display name. Notes never wait, and a done or canceled item waits on nobody.`,
+    }),
 });
 
 export const workingNowSchema = z.object({
@@ -2316,7 +2467,7 @@ export const workingNowSchema = z.object({
   }),
   entries: z.array(
     z.object({
-      item: webItemRefSchema.pick({ key: true, title: true }),
+      item: webItemRefSchema.pick({ key: true, title: true, waitingOn: true }),
       productKey: z.string(),
       bot: webActorSchema.meta({ description: "The item's assignee." }),
     }),
@@ -2439,6 +2590,11 @@ export const webCommentCreateSchema = z.strictObject({
   body: text.refine((body) => body.trim() !== "", "must not be blank"),
 });
 
+const waitingOnFilter = z.string().trim().min(1).max(200).optional().meta({
+  description:
+    "A name: only the items waiting on it, matched trimmed and ignoring the case of A-Z.",
+});
+
 const itemFilters = {
   type: webItemTypeSchema.optional().meta({
     description: "Left out, issues and todos: notes are listed with type note.",
@@ -2446,6 +2602,7 @@ const itemFilters = {
   status: webItemStatusSchema.optional().meta({
     description: "open matches triage too, as the Open tab counts it.",
   }),
+  waitingOn: waitingOnFilter,
 };
 
 export const webItemListQuerySchema = pageQuerySchema.extend(itemFilters);
@@ -2498,6 +2655,10 @@ export const eventsQuerySchema = z
   );
 export const searchQuerySchema = z.object({
   q: z.string().trim().min(1).max(200),
+  waitingOn: waitingOnFilter.meta({
+    description:
+      "A name: only items waiting on it, matched trimmed and ignoring the case of A-Z; products and projects are searched as without it.",
+  }),
 });
 
 export type ViewerState = (typeof viewerStates)[number];
@@ -2519,6 +2680,10 @@ export type WebProjectDetailView = z.infer<typeof webProjectDetailSchema>;
 export type WebProjectItemsView = z.infer<typeof webProjectItemsSchema>;
 export type WebItemRowView = z.infer<typeof webItemRowSchema>;
 export type WebWorkingNowView = z.infer<typeof workingNowSchema>;
+export type WebWaitingOnYouView = z.infer<typeof webWaitingOnYouSchema>;
+export type WebWaitingOnOptionView = z.infer<
+  typeof webWaitingOnOptionsSchema
+>[number];
 export type WebItemListView = z.infer<typeof webItemListSchema>;
 export type WebStatusUpdateView = z.infer<typeof webStatusUpdateSchema>;
 export type WebStatusUpdatePageView = z.infer<typeof webStatusUpdatePageSchema>;

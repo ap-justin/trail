@@ -4,6 +4,8 @@ import {
   formatDate,
   formatDayHeader,
   formatRelative,
+  formatWaited,
+  formatWaitedLong,
 } from "@/lib/time";
 
 // local-time constructors keep these independent of the machine's time zone
@@ -63,5 +65,22 @@ describe("formatDate", () => {
   test("a calendar date reads as that day wherever the viewer is, the year only outside this one", () => {
     expect(formatDate("2026-12-04", now)).toBe("Dec 4");
     expect(formatDate("2027-01-31", now)).toBe("Jan 31, 2027");
+  });
+});
+
+describe("formatWaited", () => {
+  const hour = 60 * 60_000;
+  test.each([
+    [0, "1m", "1 minute"],
+    [59_999, "1m", "1 minute"],
+    [2 * 60_000, "2m", "2 minutes"],
+    [59 * 60_000 + 59_999, "59m", "59 minutes"],
+    [hour, "1h", "1 hour"],
+    [23 * hour + 59 * 60_000, "23h", "23 hours"],
+    [24 * hour, "1d", "1 day"],
+    [3 * 24 * hour + 5 * hour, "3d", "3 days"],
+  ])("%i ms reads %s, or %s in words", (ms, short, long) => {
+    expect(formatWaited(ago(ms), now)).toBe(short);
+    expect(formatWaitedLong(ago(ms), now)).toBe(long);
   });
 });

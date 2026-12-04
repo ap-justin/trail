@@ -24,6 +24,7 @@ import {
   teamAccess,
   todo,
   trail,
+  waitEntry,
 } from "@/test/fixtures";
 
 function renderIssue(overrides: Partial<IssueViewProps> = {}) {
@@ -1037,7 +1038,14 @@ describe("item type", () => {
     const on = {
       product: trail,
       project: null,
-      item: { key: "TRL-31", title: base.title, type: "note" as const },
+      item: {
+        key: "TRL-31",
+        title: base.title,
+        type: "note" as const,
+        waitingOn: null,
+        ask: null,
+        waitingSince: null,
+      },
     };
     renderIssue({
       issueKey: "TRL-31",
@@ -1195,7 +1203,14 @@ describe("project and type events", () => {
     const base = issue();
     const on = {
       product: base.product,
-      item: { key: "TRL-14", title: "Team access", type: "issue" as const },
+      item: {
+        key: "TRL-14",
+        title: "Team access",
+        type: "issue" as const,
+        waitingOn: null,
+        ask: null,
+        waitingSince: null,
+      },
     };
     renderIssue({
       issue: {
@@ -1301,7 +1316,14 @@ test("an assignment line shows the assignee's avatar before their name", () => {
         timeline: [
           {
             product: base.product,
-            item: { key: "TRL-14", title: "Team access", type: "issue" },
+            item: {
+              key: "TRL-14",
+              title: "Team access",
+              type: "issue",
+              waitingOn: null,
+              ask: null,
+              waitingSince: null,
+            },
             project: null,
             kind: "assignee_changed",
             id: "assign",
@@ -1539,6 +1561,9 @@ describe("about edits on a note's timeline", () => {
       key: "TRL-31",
       title: "Why the feed reads newest first",
       type: "note" as const,
+      waitingOn: null,
+      ask: null,
+      waitingSince: null,
     },
     kind: "about_changed" as const,
     id,
@@ -1613,5 +1638,114 @@ describe("about edits on a note's timeline", () => {
     expect(line("moved")).toHaveTextContent(
       "changed what this note is about: removed TRL-1; went from 2 to 3 items in other products",
     );
+  });
+});
+
+describe("waiting on a person", () => {
+  const since = new Date(Date.now() - 2 * 86_400_000 - 60_000).toISOString();
+  const ask =
+    "Approve the tailored resume and cover letter in the shared folder before Alpha submits.";
+  const waitingIssue = (overrides: Parameters<typeof issue>[0] = {}) =>
+    issue({
+      waitingOn: "Justin",
+      ask,
+      waitingSince: since,
+      waitingSetBy: alpha,
+      ...overrides,
+    });
+  const ready = (data: ReturnType<typeof issue>) =>
+    ({ status: "ready", data }) as const;
+
+  test("a callout under the title says whom, the full ask, who asked, when, and for how long", () => {
+    renderIssue({ issue: ready(waitingIssue()) });
+    const callout = screen.getByRole("region", { name: "Waiting on Justin" });
+    expect(within(callout).getByText(ask)).not.toHaveClass("line-clamp-2");
+    expect(callout).toHaveTextContent(
+      /Asked by Alpha · [A-Z][a-z]{2} \d{1,2}, \d{2}:\d{2} · waiting 2 days$/,
+    );
+    expect(
+      screen
+        .getByRole("heading", { level: 1 })
+        .compareDocumentPosition(callout) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  test("the rail names whom after Status at lg, and after Priority below", () => {
+    renderIssue({ issue: ready(waitingIssue()) });
+    const props = screen.getByRole("region", { name: "Properties" });
+    const terms = [...props.querySelectorAll("dt")];
+    const labels = terms.map((dt) => dt.textContent);
+    expect(labels.slice(0, 5)).toEqual([
+      "Type",
+      "Status",
+      "Waiting on",
+      "Priority",
+      "Waiting on",
+    ]);
+    const [lg, phone] = terms.filter((dt) => dt.textContent === "Waiting on");
+    expect(lg?.parentElement).toHaveClass("max-lg:hidden");
+    expect(phone?.parentElement).toHaveClass("lg:hidden");
+    expect(lg?.nextElementSibling).toHaveTextContent("Justin");
+  });
+
+  test("an item waiting on nobody has neither callout nor rail row", () => {
+    renderIssue();
+    expect(screen.queryByRole("region", { name: /^Waiting on/ })).toBeNull();
+    expect(screen.queryByText("Waiting on")).toBeNull();
+  });
+
+  test("a note never shows a callout or rail row, whatever it carries", () => {
+    renderIssue({
+      issueKey: "TRL-31",
+      issue: ready(note({ waitingOn: "Justin", ask, waitingSince: since })),
+    });
+    expect(screen.queryByRole("region", { name: /^Waiting on/ })).toBeNull();
+    expect(screen.queryByText("Waiting on")).toBeNull();
+  });
+
+  test("the timeline says asked and cleared, and quotes an ask only once it is no longer current", () => {
+    const old = "Pick the product that owns search results.";
+    renderIssue({
+      issue: ready(
+        waitingIssue({
+          waitingOn: "Maya Chen",
+          timeline: [
+            waitEntry("a1", "2026-11-10T09:00:00.000Z", { ask: old }),
+            waitEntry("c1", "2026-11-10T10:00:00.000Z", {
+              kind: "ask_cleared",
+              ask: old,
+            }),
+            waitEntry("a2", since, { waitingOn: "Maya Chen", ask }),
+          ],
+        }),
+      ),
+    });
+    const line = (id: string) =>
+      document.querySelector(`[data-entry-id="${id}"]`) as HTMLElement;
+    expect(line("a1")).toHaveTextContent("asked Justin");
+    expect(within(line("a1")).getByText(old)).toBeInTheDocument();
+    expect(line("c1")).toHaveTextContent("cleared the ask to Justin");
+    expect(within(line("c1")).queryByText(old)).toBeNull();
+    expect(line("a2")).toHaveTextContent("asked Maya Chen");
+    // the ask in force is the callout's, so its own entry doesn't repeat it
+    expect(within(line("a2")).queryByText(ask)).toBeNull();
+  });
+
+  test("an ask that was replaced is quoted on its entry, even to the same person", () => {
+    const first = "Choose the bucket's region.";
+    renderIssue({
+      issue: ready(
+        waitingIssue({
+          timeline: [
+            waitEntry("a1", "2026-11-10T09:00:00.000Z", { ask: first }),
+            waitEntry("a2", since, { ask }),
+          ],
+        }),
+      ),
+    });
+    const line = (id: string) =>
+      document.querySelector(`[data-entry-id="${id}"]`) as HTMLElement;
+    expect(within(line("a1")).getByText(first)).toBeInTheDocument();
+    expect(within(line("a2")).queryByText(ask)).toBeNull();
   });
 });

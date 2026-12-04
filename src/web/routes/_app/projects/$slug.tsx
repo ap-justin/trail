@@ -74,11 +74,12 @@ function ProjectPage() {
     type: search.type ?? null,
     status: search.status ?? null,
   };
+  const waitingOn = search.waitingOn ?? null;
   // with ?product=, only the project's own products say whether it applies
   const itemsWaitOnProject = search.product !== undefined;
   const productSettled = !itemsWaitOnProject || project.data !== undefined;
   const items = useQuery({
-    ...projectItemsQuery(slug, filters),
+    ...projectItemsQuery(slug, { ...filters, waitingOn }),
     enabled: productSettled,
   });
   // the placeholder lends only its counts: its groups' counts follow the last tab's filters
@@ -103,7 +104,12 @@ function ProjectPage() {
   // there are current notes; a list of notes has no section, and the last filter's counts
   // don't say this one has any
   const notes = useQuery({
-    ...projectItemsQuery(slug, { product, type: "note", status: "current" }),
+    ...projectItemsQuery(slug, {
+      product,
+      type: "note",
+      status: "current",
+      waitingOn: null,
+    }),
     enabled:
       productSettled &&
       filters.type !== "note" &&
@@ -156,7 +162,15 @@ function ProjectPage() {
             search: {
               ...itemSearchOf(next),
               ...(next.product && { product: next.product }),
+              waitingOn: waitingOn ?? undefined,
             },
+          })
+        }
+        waitingOn={waitingOn}
+        waitingOnOptions={items.data?.waitingOn ?? null}
+        onWaitingOnChange={(name) =>
+          void navigate({
+            search: (prev) => ({ ...prev, waitingOn: name ?? undefined }),
           })
         }
         onRetryProject={() => void project.refetch()}

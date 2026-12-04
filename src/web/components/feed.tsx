@@ -29,10 +29,12 @@ import {
   StatusLabel,
   TypeIcon,
   typeLabel,
+  WaitingMark,
 } from "@/components/status";
 import { KeyPill, KeyText, LabelChip } from "@/components/text";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { WaitingOnYou } from "@/components/waiting-on-you";
 import { WorkingNow } from "@/components/working-now";
 import type {
   EntryView,
@@ -41,6 +43,7 @@ import type {
   WebItemType,
   WebProductRefView,
   WebProjectRefView,
+  WebWaitingOnYouView,
   WebWorkingNowView,
 } from "@/lib/api-types";
 import { paths } from "@/lib/paths";
@@ -85,6 +88,8 @@ export type FeedViewProps = {
   onRetry: () => void;
   /** `GET /api/web/working-now`, for the Working now strip; it hides while undefined or `total` is 0. */
   workingNow?: WebWorkingNowView;
+  /** `GET /api/web/waiting-on-you`, above Working now; it hides while undefined or `total` is 0. */
+  waitingOnYou?: WebWaitingOnYouView;
   /** The viewer is a member with no product, so an empty feed is about access, not quiet. */
   noProducts?: boolean;
   /** The clock relative times are read against; ticks each minute when omitted. */
@@ -153,6 +158,11 @@ export function FeedView(props: FeedViewProps) {
     <div className="isolate w-full lg:px-6 lg:py-4">
       <div className="mx-auto flex max-w-220 flex-col">
         <div ref={topRef} />
+        <WaitingOnYou
+          waitingOnYou={props.waitingOnYou}
+          now={now}
+          className="pt-3 pb-3 lg:pt-0 lg:pb-5"
+        />
         <WorkingNow
           workingNow={props.workingNow}
           className="px-4 pt-2 lg:px-3 lg:pt-0 lg:pb-2"
@@ -403,6 +413,8 @@ type Sentence = {
   tail?: ReactNode;
   quote?: string;
   sourceAuthor?: string | null;
+  /** The ask row says whom it asks itself, so it draws no marker. */
+  noMark?: boolean;
 };
 
 /** The item's type glyph, then its key as the row's link. */
@@ -652,6 +664,20 @@ function sentenceFor(entry: EntryView): Sentence | null {
     // an item's timeline only: the feed never lists it
     case "about_changed":
       return null;
+    case "asked":
+      return {
+        verb: muted(`asked ${entry.waitingOn} on`),
+        subject: itemSubject(entry.item),
+        title: entry.item.title,
+        quote: entry.ask,
+        noMark: true,
+      };
+    case "ask_cleared":
+      return {
+        verb: muted(`cleared the ask to ${entry.waitingOn} on`),
+        subject: itemSubject(entry.item),
+        title: entry.item.title,
+      };
     default:
       // typechecks only while every known kind has a case; at runtime, a kind the server added later lands here
       entry satisfies never;
@@ -723,6 +749,10 @@ function FeedRow({
           <div aria-hidden="true" className="truncate lg:hidden">
             {sentence.title}
           </div>
+        )}
+        {/* after the tail at lg; below, on a line of its own under the title */}
+        {"item" in entry && entry.item && !sentence.noMark && (
+          <WaitingMark item={entry.item} className="self-start lg:self-auto" />
         )}
         {sentence.quote && (
           <p className="mt-0.5 line-clamp-2 text-muted-foreground lg:basis-full">

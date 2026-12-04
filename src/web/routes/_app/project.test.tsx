@@ -156,6 +156,36 @@ describe("project page", () => {
     );
   });
 
+  test("?waitingOn= goes to the items request trimmed, and a tab keeps it", async () => {
+    signedInAs("member");
+    serveProject();
+    const asked: (string | null)[] = [];
+    server.use(
+      http.get("/api/web/projects/human-ui/items", ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        if (params.get("type") !== "note") {
+          asked.push(`${params.get("waitingOn")} ${params.get("status")}`);
+        }
+        return HttpResponse.json(
+          projectItems([{ product: trail, items: [todoRow()] }]),
+        );
+      }),
+    );
+    const { router } = renderApp(
+      "/projects/human-ui?product=TRL&waitingOn=%20Justin",
+    );
+    await screen.findAllByText(todoRow().title);
+    await userEvent.click(screen.getByRole("tab", { name: /^Done/ }));
+    await waitFor(() =>
+      expect(router.state.location.search).toEqual({
+        product: "TRL",
+        status: "done",
+        waitingOn: "Justin",
+      }),
+    );
+    await waitFor(() => expect(asked).toEqual(["Justin null", "Justin done"]));
+  });
+
   test("a project with products the viewer can't see says so", async () => {
     signedInAs("member");
     serveProject(projectDetail({ hiddenProducts: true }));

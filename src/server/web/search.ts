@@ -13,6 +13,7 @@ import { searchQuerySchema, searchSchema } from "../../shared/schemas.js";
 import { jsonContent } from "../api/routes.js";
 import type { Db } from "../db/client.js";
 import { issue, product, project } from "../db/schema.js";
+import { waitingOnIs } from "../service/index.js";
 import { amongProducts } from "../service/visible.js";
 import { createWebRouter } from "./env.js";
 import { projectIdsAmong, visibleIds } from "./visible.js";
@@ -37,7 +38,7 @@ const contains = (column: SQLWrapper, text: string) =>
 
 export function searchRoutes(db: Db) {
   return createWebRouter().openapi(search, (c) => {
-    const { q } = c.req.valid("query");
+    const { q, waitingOn } = c.req.valid("query");
     const ids = visibleIds(c.var.member);
     const itemKey = sql`${product.key} || '-' || ${issue.number}`;
     const exact = q.trim().toUpperCase();
@@ -50,12 +51,16 @@ export function searchRoutes(db: Db) {
         status: issue.status,
         productKey: product.key,
         productName: product.name,
+        waitingOn: issue.waitingOn,
+        ask: issue.ask,
+        waitingSince: issue.waitingSince,
       })
       .from(issue)
       .innerJoin(product, eq(product.id, issue.productId))
       .where(
         and(
           amongProducts(issue.productId, ids),
+          waitingOn === undefined ? undefined : waitingOnIs(waitingOn),
           or(
             contains(issue.title, q),
             contains(itemKey, q),
@@ -97,10 +102,13 @@ export function searchRoutes(db: Db) {
       .all();
     return c.json(
       {
-        items: items.map(({ productKey, productName, ...rest }) => ({
-          ...rest,
-          product: { key: productKey, name: productName },
-        })),
+        items: items.map(
+          ({ productKey, productName, waitingSince, ...rest }) => ({
+            ...rest,
+            product: { key: productKey, name: productName },
+            waitingSince: waitingSince?.toISOString() ?? null,
+          }),
+        ),
         products,
         projects,
       },

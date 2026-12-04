@@ -107,6 +107,46 @@ export function nonBlank(value: string, field: string): string {
   return trimmed;
 }
 
+/** In characters, as the issue_waiting_on_check and issue_ask_check CHECKs count them (SQLite's length()). */
+export const WAITING_ON_MAX = 60;
+export const ASK_MAX = 280;
+
+const characters = (text: string) => [...text].length;
+
+/** A waiting_on as stored: trimmed, the casing kept, free text never matched to an actor. */
+export function validWaitingOn(raw: string): string {
+  const name = raw.trim();
+  if (name === "") {
+    throw new ValidationError(
+      "waiting_on is blank: send the name of the person the item waits on, like Justin, or null to stop waiting",
+    );
+  }
+  const length = characters(name);
+  if (length > WAITING_ON_MAX) {
+    throw new ValidationError(
+      `waiting_on is ${length} characters, and a name holds at most ${WAITING_ON_MAX}: send the person's name alone, like Justin, and put what you need from them in ask`,
+    );
+  }
+  return name;
+}
+
+/** An ask as stored: trimmed, 1 to `ASK_MAX` characters. */
+export function validAsk(raw: string): string {
+  const ask = raw.trim();
+  if (ask === "") {
+    throw new ValidationError(
+      "ask is blank: send one sentence on what the person has to do, like Choose the bucket's region",
+    );
+  }
+  const length = characters(ask);
+  if (length > ASK_MAX) {
+    throw new ValidationError(
+      `ask is ${length} characters, and an ask holds at most ${ASK_MAX}: send one sentence on what the person has to do, and put the detail in a comment (add_comment)`,
+    );
+  }
+  return ask;
+}
+
 /** In UTF-16 code units, as zod's `.max` counts, so the API schema and the service agree. */
 export const BOT_TITLE_MAX = 40;
 

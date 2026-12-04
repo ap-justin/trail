@@ -3,7 +3,7 @@ import { type ReactNode, useId, useRef } from "react";
 import { ActorAvatar, BotTitle } from "@/components/actor";
 import { AppLink, textLinkFocus, textLinkTap } from "@/components/app-link";
 import { BurnUp } from "@/components/burn-up";
-import { ProductSelect } from "@/components/filter-select";
+import { ProductSelect, WaitingOnSelect } from "@/components/filter-select";
 import {
   FilterEmpty,
   ItemFilterBar,
@@ -37,6 +37,7 @@ import type {
   WebProjectItemsView,
   WebProjectView,
   WebStatusUpdatePageView,
+  WebWaitingOnOptionView,
 } from "@/lib/api-types";
 import { statusFilterOf } from "@/lib/item-status";
 import type { Loadable } from "@/lib/loadable";
@@ -70,6 +71,11 @@ export type ProjectViewProps = {
   statusUpdates: Loadable<WebStatusUpdatePageView>;
   filters: ProjectItemFilters;
   onFiltersChange: (filters: ProjectItemFilters) => void;
+  /** The waiting-on filter: a person's name as the URL has it, or null for anyone. */
+  waitingOn: string | null;
+  /** Whom the project's items wait on, for the filter's menu; null while the list loads. */
+  waitingOnOptions: WebWaitingOnOptionView[] | null;
+  onWaitingOnChange: (name: string | null) => void;
   onRetryProject: () => void;
   onRetryItems: () => void;
   onRetryNotes: () => void;
@@ -212,6 +218,8 @@ function ItemsBody({
   items,
   filters,
   onFiltersChange,
+  waitingOn,
+  onWaitingOnChange,
   onRetryItems,
   focusList,
   now,
@@ -219,6 +227,8 @@ function ItemsBody({
   items: Loadable<WebProjectItemsView>;
   filters: ProjectItemFilters;
   onFiltersChange: (filters: ProjectItemFilters) => void;
+  waitingOn: string | null;
+  onWaitingOnChange: (name: string | null) => void;
   onRetryItems: () => void;
   /** The Show all and Try again buttons unmount as the list reloads; focus waits on the list. */
   focusList: () => void;
@@ -237,15 +247,19 @@ function ItemsBody({
     );
   const groups = visibleGroups(items.data, filters);
   // no filter to clear: the project's only items are its notes, under the list
-  const unfiltered = !filters.type && !filters.status && !filters.product;
+  const unfiltered =
+    !filters.type && !filters.status && !filters.product && waitingOn === null;
   if (groups.length === 0 && unfiltered) return <NoWork />;
   if (groups.length === 0) {
     return (
       <FilterEmpty
         filters={filters}
+        waitingOn={waitingOn}
         onShowAll={() => {
           focusList();
-          onFiltersChange(showAllFilters(filters, NO_PROJECT_FILTERS));
+          // the name first: under it alone, the tabs' counts say what else is there
+          if (waitingOn !== null) onWaitingOnChange(null);
+          else onFiltersChange(showAllFilters(filters, NO_PROJECT_FILTERS));
         }}
       />
     );
@@ -323,6 +337,17 @@ function ProjectBody(
       onChange={(product) => onFiltersChange({ ...filters, product })}
     />
   );
+  // with nobody waited on there is nothing to pick
+  const waitingFilter =
+    props.waitingOn !== null || (props.waitingOnOptions?.length ?? 0) > 0;
+  const waitingSelect = (fieldLabel?: string) => (
+    <WaitingOnSelect
+      options={props.waitingOnOptions ?? []}
+      value={props.waitingOn}
+      onChange={props.onWaitingOnChange}
+      fieldLabel={fieldLabel}
+    />
+  );
 
   return (
     <div className="flex flex-col lg:flex-row lg:gap-8 lg:px-6 lg:py-4">
@@ -376,10 +401,22 @@ function ProjectBody(
               onFiltersChange={(next) =>
                 onFiltersChange({ ...filters, ...next })
               }
-              select={productSelect()}
+              select={
+                <>
+                  {productSelect()}
+                  {waitingFilter && waitingSelect()}
+                </>
+              }
               sheet={{
-                select: productSelect("Product"),
-                active: filters.product !== null,
+                select: (
+                  <>
+                    {productSelect("Product")}
+                    {waitingFilter && waitingSelect("Waiting on")}
+                  </>
+                ),
+                activeCount: [filters.product, props.waitingOn].filter(
+                  (filter) => filter !== null,
+                ).length,
               }}
             />
             {/* one panel, keyed to whichever tab is current, so the list is that tab's panel */}
@@ -393,6 +430,8 @@ function ProjectBody(
                 items={items}
                 filters={filters}
                 onFiltersChange={onFiltersChange}
+                waitingOn={props.waitingOn}
+                onWaitingOnChange={props.onWaitingOnChange}
                 onRetryItems={props.onRetryItems}
                 focusList={() => listRef.current?.focus()}
                 now={now}
