@@ -2434,7 +2434,7 @@ export const WEB_WAITING_ON_YOU_MAX = 100;
 export const webWaitingOnYouSchema = z.object({
   total: z.int().meta({
     description:
-      "Every open item in a visible product waiting on the viewer, however many the groups hold.",
+      "Every item not done or canceled in a visible product waiting on the viewer, however many the groups hold.",
   }),
   groups: z
     .array(
