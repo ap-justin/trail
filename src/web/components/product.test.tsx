@@ -1121,6 +1121,31 @@ describe("waiting-on filter", () => {
     ).toHaveTextContent("Justin");
   });
 
+  test("set, the counts are left out: they count every item, not the ones waiting", async () => {
+    const user = userEvent.setup();
+    renderProduct({ waitingOnOptions: options, waitingOn: "Justin" });
+    expect(
+      within(screen.getByRole("tablist", { name: "Filter by status" }))
+        .getAllByRole("tab")
+        .map((t) => t.textContent?.trim()),
+    ).toEqual(["All", "Open", "In progress", "Done", "Canceled"]);
+    await user.click(filtersButton());
+    const sheet = await screen.findByRole("dialog", { name: "Filters" });
+    expect(
+      within(sheet).getByRole("button", { name: /^Show / }),
+    ).toHaveAccessibleName("Show issues and todos");
+  });
+
+  test("set, there is no Notes section: notes never wait", () => {
+    renderProduct({
+      waitingOnOptions: options,
+      waitingOn: "Justin",
+      notes: { status: "ready", data: notesRead([noteRow()]) },
+      noteCounts: { current: 1, archived: 0 },
+    });
+    expect(screen.queryByRole("region", { name: /^Notes/ })).toBeNull();
+  });
+
   test("no rows under the name says so, and Show all clears the name", async () => {
     const user = userEvent.setup();
     const p = renderProduct({

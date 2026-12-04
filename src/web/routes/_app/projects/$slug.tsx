@@ -113,6 +113,7 @@ function ProjectPage() {
     enabled:
       productSettled &&
       filters.type !== "note" &&
+      waitingOn === null &&
       !noteCountsQuery.isPlaceholderData &&
       (noteCounts?.current ?? 0) > 0,
     select: notesOfGroups,

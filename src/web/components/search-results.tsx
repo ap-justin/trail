@@ -175,7 +175,7 @@ function SearchResultsBody({ results }: { results: Results }) {
             <TypeIcon type={issue.type} decorative />
             <KeyText>{issue.key}</KeyText>
             <span className="min-w-0 flex-1 truncate">{issue.title}</span>
-            <WaitingMark item={issue} className="shrink-0" />
+            <WaitingMark item={issue} className="max-w-1/2 shrink-0" />
             {issue.sourceKey && (
               <KeyText className="font-normal">{issue.sourceKey}</KeyText>
             )}

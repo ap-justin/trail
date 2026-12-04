@@ -82,7 +82,8 @@ function ProductPage() {
       status: "current",
       waitingOn: null,
     }),
-    enabled: type !== "note" && (noteCounts?.current ?? 0) > 0,
+    enabled:
+      type !== "note" && waitingOn === null && (noteCounts?.current ?? 0) > 0,
     select: notesOfList,
   });
   const updates = useQuery({

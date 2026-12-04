@@ -160,6 +160,26 @@ describe("waiting items in the lists", () => {
     expect(document.querySelector("[data-waiting-mark]")).toBeNull();
   });
 
+  test("at 1440 a long name can take at most half the title cell, so the title keeps the rest", async () => {
+    const { container } = renderLists([
+      {
+        ...waiting,
+        waitingOn:
+          "Maximiliana Featherstonehaugh-Smythe of the Northern Release Desk",
+      },
+    ]);
+    onTestFinished(await applyCompiledCss(container));
+    const mark = tableRow("TRL-67").querySelector(
+      "[data-waiting-mark]",
+    ) as HTMLElement;
+    expect(getComputedStyle(mark).maxWidth).toBe("50%");
+    const title = getComputedStyle(
+      within(tableRow("TRL-67")).getByRole("link"),
+    );
+    expect(title.minWidth).toBe("0px");
+    expect(title.textOverflow).toBe("ellipsis");
+  });
+
   test("at 375 a long name truncates inside the marker and the meta line wraps, so nothing runs past the screen", async () => {
     const { container } = renderLists([
       { ...waiting, waitingOn: "Maximiliana Featherstonehaugh-Smythe" },

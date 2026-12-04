@@ -594,7 +594,8 @@ export function ItemTable({
                   >
                     {item.title}
                   </RowLink>
-                  <WaitingMark item={item} className="shrink-0" />
+                  {/* half the cell at most: a long name truncates and the title keeps the rest */}
+                  <WaitingMark item={item} className="max-w-1/2 shrink-0" />
                 </span>
                 <WaitingAsk item={item} className="mt-0.5 whitespace-normal" />
               </TableCell>

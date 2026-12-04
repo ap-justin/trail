@@ -397,7 +397,8 @@ function ProjectBody(
           >
             <ItemFilterBar
               filters={filters}
-              counts={counts}
+              // they count every item, not those waiting on the name
+              counts={props.waitingOn === null ? counts : null}
               onFiltersChange={(next) =>
                 onFiltersChange({ ...filters, ...next })
               }
@@ -440,7 +441,8 @@ function ProjectBody(
           </Tabs>
         )}
         {props.footer}
-        {filters.type !== "note" && (
+        {/* notes never wait, so a waiting-on filter has none to show */}
+        {filters.type !== "note" && props.waitingOn === null && (
           <NotesSection
             notes={props.notes}
             counts={props.noteCounts}

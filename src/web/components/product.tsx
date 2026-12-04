@@ -319,7 +319,8 @@ export function ProductView(props: ProductViewProps) {
         >
           <ItemFilterBar
             filters={filters}
-            counts={counts}
+            // they count every item, not those waiting on the name
+            counts={props.waitingOn === null ? counts : null}
             onFiltersChange={onFiltersChange}
             select={waitingFilter ? waitingSelect() : undefined}
             sheet={
@@ -346,7 +347,8 @@ export function ProductView(props: ProductViewProps) {
           </TabsContent>
         </Tabs>
         {props.footer}
-        {filters.type !== "note" && (
+        {/* notes never wait, so a waiting-on filter has none to show */}
+        {filters.type !== "note" && props.waitingOn === null && (
           <NotesSection
             notes={props.notes}
             counts={props.noteCounts}

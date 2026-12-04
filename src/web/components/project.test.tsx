@@ -1157,6 +1157,23 @@ describe("notes", () => {
 });
 
 describe("waiting-on filter", () => {
+  test("set, the tabs drop their counts and there is no Notes section", () => {
+    renderProject({
+      waitingOn: "Justin",
+      waitingOnOptions: [{ name: "Justin", count: 2 }],
+      notes: { status: "ready", data: notesRead([noteRow()]) },
+      noteCounts: { current: 1, archived: 0 },
+    });
+    expect(statusTabs().map((t) => t?.trim())).toEqual([
+      "All",
+      "Open",
+      "In progress",
+      "Done",
+      "Canceled",
+    ]);
+    expect(screen.queryByRole("region", { name: /^Notes/ })).toBeNull();
+  });
+
   test("sits beside the product select at lg, and the sheet counts it with the product", () => {
     renderProject({
       filters: { ...NO_PROJECT_FILTERS, product: "TRL" },
