@@ -92,8 +92,13 @@ describe("ActorAvatar", () => {
     },
   );
 
+  // no border of any kind: the shape and tinted ground alone mark a bot
+  function expectNoBorder(avatar: Element | null | undefined) {
+    expect(avatar?.className).not.toMatch(/(^|\s)border(-|\s|$)/);
+  }
+
   test.each(sizes)(
-    "%s: a bot's photo wears the teal border and rounded-md classes; a person's has the round class and no border",
+    "%s: a bot's photo sits in a rounded square and a person's in a circle, neither with a border",
     (size, sizeClass) => {
       const { container } = render(
         <>
@@ -109,14 +114,14 @@ describe("ActorAvatar", () => {
       );
       const [bot, human] = container.children;
       for (const img of container.querySelectorAll("img")) fireEvent.load(img);
-      expect(bot).toHaveClass(sizeClass, "rounded-md", "border", "border-bot");
+      expect(bot).toHaveClass(sizeClass, "rounded-md");
+      expectNoBorder(bot);
       expect(human).toHaveClass(sizeClass, "rounded-full");
-      expect(human).not.toHaveClass("border");
-      expect(human?.className).not.toMatch(/\bborder-/);
+      expectNoBorder(human);
     },
   );
 
-  test("a bot without a photo has no frame; one whose loaded photo then fails drops the img and the frame", () => {
+  test("a bot without a photo has no border; one whose loaded photo then fails drops the img and keeps none", () => {
     const { container } = render(
       <>
         <ActorAvatar actor={{ name: "Alpha", kind: "bot", photoUrl: null }} />
@@ -124,35 +129,33 @@ describe("ActorAvatar", () => {
       </>,
     );
     const [bare, failing] = container.children;
-    expect(bare).not.toHaveClass("border");
-    expect(bare).not.toHaveClass("border-bot");
+    expectNoBorder(bare);
     const img = failing?.querySelector("img");
     if (!img) throw new Error("no img");
-    // framed first, so only the error handler can take the frame away
+    // shown first, so only the error handler can take the photo away
     fireEvent.load(img);
-    expect(failing).toHaveClass("border", "border-bot");
+    expect(img).not.toHaveClass("opacity-0");
+    expectNoBorder(failing);
     fireEvent.error(img);
     expect(failing?.querySelector("img")).toBeNull();
-    expect(failing).not.toHaveClass("border");
-    expect(failing).not.toHaveClass("border-bot");
+    expectNoBorder(failing);
     expect(failing).toHaveClass("bg-bot-muted", "text-bot");
     expect(failing).toHaveTextContent("A");
   });
 
-  test("a bot's frame shows only while its photo is shown: not while loading, not after a failure", () => {
+  test("a bot's avatar never has a border: loading, shown, after a new URL, after a failure", () => {
     const { container, rerender } = render(
       <ActorAvatar actor={{ name: "Alpha", kind: "bot", photoUrl: photo }} />,
     );
     const avatar = container.firstElementChild;
     const img = container.querySelector("img");
     if (!img) throw new Error("no img");
-    expect(avatar).not.toHaveClass("border");
-    expect(avatar).not.toHaveClass("border-bot");
+    expectNoBorder(avatar);
     expect(avatar).toHaveClass("bg-bot-muted", "text-bot");
     expect(avatar).toHaveTextContent("A");
 
     fireEvent.load(img);
-    expect(avatar).toHaveClass("border", "border-bot");
+    expectNoBorder(avatar);
 
     rerender(
       <ActorAvatar
@@ -163,19 +166,17 @@ describe("ActorAvatar", () => {
         }}
       />,
     );
-    expect(avatar).not.toHaveClass("border");
-    expect(avatar).not.toHaveClass("border-bot");
+    expectNoBorder(avatar);
     const next = container.querySelector("img");
     if (!next) throw new Error("no img");
     fireEvent.load(next);
-    expect(avatar).toHaveClass("border", "border-bot");
+    expectNoBorder(avatar);
 
     fireEvent.error(next);
-    expect(avatar).not.toHaveClass("border");
-    expect(avatar).not.toHaveClass("border-bot");
+    expectNoBorder(avatar);
   });
 
-  test("a new photo URL gets a fresh img, so the old photo never paints unframed under the initials", () => {
+  test("a new photo URL gets a fresh img, so the old photo never paints over the initials", () => {
     const { container, rerender } = render(
       <ActorAvatar actor={{ name: "Alpha", kind: "bot", photoUrl: photo }} />,
     );
@@ -183,7 +184,7 @@ describe("ActorAvatar", () => {
     const old = container.querySelector("img");
     if (!old) throw new Error("no img");
     fireEvent.load(old);
-    expect(avatar).toHaveClass("border", "border-bot");
+    expect(avatar).not.toHaveTextContent("A");
 
     rerender(
       <ActorAvatar
@@ -199,7 +200,7 @@ describe("ActorAvatar", () => {
     expect(next).not.toBe(old);
     expect(next).toHaveAttribute("src", "/api/photos/a-new/9c0d");
     expect(avatar).toHaveTextContent("A");
-    expect(avatar).not.toHaveClass("border");
+    expectNoBorder(avatar);
   });
 
   test("the photo is decorative inside the named avatar, and loads lazily", () => {
@@ -260,7 +261,7 @@ describe("ActorAvatar", () => {
       fireEvent.load(img);
       expect(avatar).not.toHaveTextContent(letters);
       expect(img).toBeInTheDocument();
-      if (kind === "bot") expect(avatar).toHaveClass("border", "border-bot");
+      expectNoBorder(avatar);
 
       rerender(
         <ActorAvatar
@@ -275,7 +276,7 @@ describe("ActorAvatar", () => {
     ["bot", "Alpha", "A"],
     ["human", "Maya Chen", "MC"],
   ] as const)(
-    "%s: the img loads hidden behind the initials, unframed, and shows only once loaded",
+    "%s: the img loads hidden behind the initials and shows only once loaded",
     (kind, name, letters) => {
       const { container } = render(
         <>
@@ -289,19 +290,19 @@ describe("ActorAvatar", () => {
       // a partly decoded photo would otherwise paint over the initials
       expect(img).toHaveClass("opacity-0");
       expect(loading).toHaveTextContent(letters);
-      expect(loading).not.toHaveClass("border");
+      expectNoBorder(loading);
 
       fireEvent.load(img);
       expect(img).not.toHaveClass("opacity-0");
       expect(loading).not.toHaveTextContent(letters);
-      if (kind === "bot") expect(loading).toHaveClass("border", "border-bot");
+      expectNoBorder(loading);
 
       const broken = failing?.querySelector("img");
       if (!broken) throw new Error("no img");
       fireEvent.error(broken);
       expect(failing?.querySelector("img")).toBeNull();
       expect(failing).toHaveTextContent(letters);
-      expect(failing).not.toHaveClass("border");
+      expectNoBorder(failing);
     },
   );
 
@@ -332,8 +333,7 @@ describe("ActorAvatar", () => {
         const avatar = container.firstElementChild;
         expect(avatar).not.toHaveTextContent(letters);
         expect(container.querySelector("img")).toHaveAttribute("src", photo);
-        if (kind === "bot") expect(avatar).toHaveClass("border", "border-bot");
-        else expect(avatar).not.toHaveClass("border");
+        expectNoBorder(avatar);
       },
     );
 
@@ -378,7 +378,7 @@ describe("ActorAvatar", () => {
       if (!img) throw new Error("no img");
       expect(img).not.toBe(old);
       expect(avatar).toHaveTextContent("A");
-      expect(avatar).not.toHaveClass("border");
+      expectNoBorder(avatar);
       fireEvent.load(img);
       expect(avatar).not.toHaveTextContent("A");
     });

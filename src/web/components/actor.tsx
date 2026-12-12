@@ -110,10 +110,10 @@ function initials(actor: Pick<WebActorView, "name" | "kind">): string {
 
 /**
  * The actor's initials on a tinted ground, with their photo stacked on top when there
- * is one: a rounded square for a bot, a circle for a person. A bot's photo, once shown,
- * gets a thin teal frame, so it still reads as a bot at 18px. The initials show while
- * the photo loads and stay if it fails; once it loads they go, so a transparent photo
- * never shows them through.
+ * is one: a rounded square for a bot, a circle for a person, so the shape alone tells a
+ * bot's photo from a person's, at 18px too. The initials show while the photo loads and
+ * stay if it fails; once it loads they go, so a transparent photo never shows them
+ * through.
  * The one mark of an actor's kind, so it is an image named for it: "Alpha, bot".
  * `loading="eager"` for an avatar at the top of its screen (the account panel); lists
  * keep the lazy default.
@@ -158,8 +158,6 @@ export function ActorAvatar({
         bot
           ? "rounded-md bg-bot-muted text-bot"
           : "rounded-full bg-muted text-muted-foreground",
-        // a border, not a ring: an outer ring grows past the box, an inset one paints under the img
-        bot && photoShown && "border border-bot",
         className,
       )}
     >
@@ -167,8 +165,8 @@ export function ActorAvatar({
         <span className="col-start-1 row-start-1">{initials(actor)}</span>
       )}
       {photoUrl && (
-        // keyed: a reused img keeps painting the old photo while the new one loads,
-        // unframed and over the initials
+        // keyed: a reused img keeps painting the old photo over the initials while the
+        // new one loads
         <img
           key={photoUrl}
           ref={takeIfComplete}
@@ -178,7 +176,7 @@ export function ActorAvatar({
           onLoad={() => setLoadedUrl(photoUrl)}
           onError={() => setFailedUrl(photoUrl)}
           // hidden, not unmounted, until shown: it still has to load, and a photo the
-          // browser draws as its bytes arrive would cover the initials half-drawn, unframed
+          // browser draws as its bytes arrive would cover the initials half-drawn
           className={cn(
             "col-start-1 row-start-1 size-full object-cover",
             !photoShown && "opacity-0",
