@@ -111,9 +111,9 @@ function initials(actor: Pick<WebActorView, "name" | "kind">): string {
 /**
  * The actor's initials on a tinted ground, with their photo stacked on top when there
  * is one: a rounded square for a bot, a circle for a person, so the shape alone tells a
- * bot's photo from a person's, at 18px too. The initials show while
- * the photo loads and stay if it fails; once it loads they go, so a transparent photo
- * never shows them through.
+ * bot's photo from a person's, at 18px too. The initials show while the photo loads and
+ * stay if it fails; once it loads they go, so a transparent photo never shows them
+ * through.
  * The one mark of an actor's kind, so it is an image named for it: "Alpha, bot".
  * `loading="eager"` for an avatar at the top of its screen (the account panel); lists
  * keep the lazy default.
