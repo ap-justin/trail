@@ -96,6 +96,7 @@ export function toProject(row: Project): ProjectView {
     products: row.products.map((p) => ({ key: p.key, name: p.name })),
     hiddenProducts: row.hiddenProducts,
     counts: row.counts,
+    workflowCounts: row.workflowCounts,
     notes: row.notes,
     latestStatusUpdate:
       row.latestStatusUpdate === null
@@ -108,6 +109,7 @@ export function toProject(row: Project): ProjectView {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     ...(row.progress && { progress: row.progress }),
+    ...(row.workflow && { workflow: row.workflow }),
   };
 }
 
@@ -157,6 +159,11 @@ export function toIssue(row: Issue): IssueView {
     ask: row.ask,
     waitingSince: row.waitingSince?.toISOString() ?? null,
     waitingSetBy: row.waitingSetBy,
+    workflowState: row.workflowState,
+    dependsOn: row.dependsOn,
+    blockedBy: row.blockedBy,
+    blocks: row.blocks,
+    hiddenBlockers: row.hiddenBlockers,
     ...(row.access && { access: row.access }),
     ...(row.about && { about: row.about }),
     ...(row.notes && { notes: row.notes }),

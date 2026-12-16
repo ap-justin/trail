@@ -190,10 +190,16 @@ export function itemRoutes(service: Service) {
       return c.json(withSkippedLabels(toIssue(created), created), 201);
     })
     .openapi(listItems, (c) => {
-      const { waiting_on, ...query } = c.req.valid("query");
+      const { waiting_on, ready, workflow_state, ...query } =
+        c.req.valid("query");
       return c.json(
         toPage(
-          service.listItems(c.var.actor, { ...query, waitingOn: waiting_on }),
+          service.listItems(c.var.actor, {
+            ...query,
+            waitingOn: waiting_on,
+            ready: ready === "true" ? true : undefined,
+            workflowState: workflow_state,
+          }),
           toIssue,
         ),
         200,

@@ -889,6 +889,33 @@ export const noteAbout = sqliteTable(
   ],
 );
 
+// directed item dependencies: issue_id depends on depends_on_id. Nothing here pins either end
+// away from notes or prevents multi-hop cycles; the service enforces both inside the write tx.
+export const issueDependency = sqliteTable(
+  "issue_dependency",
+  {
+    issueId: text("issue_id")
+      .notNull()
+      .references(() => issue.id, { onDelete: "cascade" }),
+    dependsOnId: text("depends_on_id")
+      .notNull()
+      .references(() => issue.id, { onDelete: "cascade" }),
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => actor.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.issueId, t.dependsOnId] }),
+    check(
+      "issue_dependency_self_check",
+      sql`${c(t.issueId)} <> ${c(t.dependsOnId)}`,
+    ),
+    // downstream items blocked by a given prerequisite
+    index("issue_dependency_depends_on_idx").on(t.dependsOnId, t.issueId),
+  ],
+);
+
 export const githubPullRequestStates = [
   "open",
   "draft",
@@ -1041,6 +1068,8 @@ export const projectItem = sqliteTable(
     addedBy: text("added_by")
       .notNull()
       .references(() => actor.id),
+    // explicit 1-based step order within the project; tie-breaks topological workflow order
+    position: integer("position"),
     createdAt: createdAt(),
   },
   (t) => [
@@ -1053,8 +1082,19 @@ export const projectItem = sqliteTable(
       columns: [t.issueId, t.productId],
       foreignColumns: [issue.id, issue.productId],
     }),
+    check(
+      "project_item_position_check",
+      sql`${c(t.position)} is null or ${c(t.position)} > 0`,
+    ),
     // the projects an item belongs to
     index("project_item_issue_idx").on(t.issueId),
+    // a project's items in explicit step order
+    index("project_item_project_position_idx").on(
+      t.projectId,
+      t.position,
+      t.createdAt,
+      t.issueId,
+    ),
   ],
 );
 

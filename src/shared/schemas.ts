@@ -40,6 +40,12 @@ import {
   WEBHOOK_SECRET_MAX,
   WEBHOOK_SECRET_MIN,
 } from "../server/service/webhooks.js";
+import {
+  activeWorkflowStates,
+  ITEM_DEPENDENCIES_MAX,
+  itemWorkflowStates,
+  PROJECT_ORDER_MAX,
+} from "../server/service/workflow.js";
 
 // Field docs go in .meta(), which both the OpenAPI spec and the MCP tools' JSON
 // Schema read; .openapi({ description }) reaches only the spec.
@@ -194,6 +200,120 @@ const itemRefSchema = z
   })
   .openapi("ItemRef");
 
+export const activeWorkflowStateSchema = z
+  .enum(activeWorkflowStates)
+  .openapi("ActiveWorkflowState");
+
+export const itemWorkflowStateSchema = z
+  .enum(itemWorkflowStates)
+  .openapi("WorkflowState");
+
+export const dependencyRefSchema = itemRefSchema
+  .extend({
+    product: z.string().meta({
+      description: "The key of the product the referenced item belongs to.",
+      example: "TRL",
+    }),
+  })
+  .openapi("DependencyRef");
+
+export const workflowCountsSchema = z
+  .object({
+    done: z.int().meta({ description: "In-scope items in done." }),
+    inProgress: z.int().meta({
+      description:
+        "In-scope items actively in progress (not blocked or waiting on a person).",
+    }),
+    ready: z.int().meta({
+      description:
+        "Open in-scope items whose prerequisites are satisfied and that wait on nobody.",
+    }),
+    blocked: z.int().meta({
+      description:
+        "Open or in-progress items with at least one unfinished prerequisite (not waiting on a person).",
+    }),
+    waitingOn: z.int().meta({
+      description: "Open or in-progress items waiting on a person.",
+    }),
+  })
+  .meta({
+    description:
+      "Live workflow partition of the project's in-scope items (open, in_progress and done): done + inProgress + ready + blocked + waitingOn equals progress.itemsInScope.",
+  })
+  .openapi("WorkflowCounts");
+
+export const workflowBlockerRefSchema = z
+  .object({
+    key: z.string().meta({ example: "TRL-12" }),
+    title: z.string(),
+    status: issueStatusSchema,
+    product: z.string().meta({ example: "TRL" }),
+    inProject: z.boolean().meta({
+      description:
+        "True when the blocker is an in-scope step of this project; false for an external or triage blocker.",
+    }),
+  })
+  .openapi("WorkflowBlockerRef");
+
+export const projectWorkflowStepSchema = z
+  .object({
+    step: z.int().meta({
+      description:
+        "1-based execution order respecting intra-project dependencies first and explicit project position second.",
+    }),
+    stage: z.int().meta({
+      description:
+        "1-based parallel wave (DAG depth): stage 1 steps have no intra-project prerequisites.",
+    }),
+    position: z.int().nullable().meta({
+      description:
+        "Explicit 1-based position within the project, set by join order or order_project_items.",
+    }),
+    key: z.string().meta({ example: "TRL-12" }),
+    title: z.string(),
+    type: z.enum(["issue", "todo"]),
+    product: z.string().meta({ example: "TRL" }),
+    status: z.enum(["open", "in_progress", "done"]),
+    workflowState: activeWorkflowStateSchema,
+    priority,
+    estimate: estimate.nullable(),
+    assignee: actorRefSchema.nullable(),
+    waitingOn: z.string().nullable(),
+    ask: z.string().nullable(),
+    waitingSince: timestamp.nullable(),
+    dependsOn: z.array(z.string()).meta({
+      description:
+        "Keys of visible intra-project in-scope prerequisites of this step.",
+    }),
+    blockedBy: z.array(workflowBlockerRefSchema).meta({
+      description:
+        "Reachable unfinished prerequisites currently blocking this step (intra-project or external).",
+    }),
+    hiddenBlockers: z.int().meta({
+      description:
+        "Count of unfinished prerequisites in products this key cannot reach.",
+    }),
+    blocks: z.array(z.string()).meta({
+      description:
+        "Keys of visible intra-project in-scope steps that depend on this step.",
+    }),
+  })
+  .openapi("ProjectWorkflowStep");
+
+export const projectWorkflowSchema = z
+  .object({
+    counts: workflowCountsSchema,
+    steps: z.array(projectWorkflowStepSchema).meta({
+      description:
+        "Visible in-scope items in live topological execution order.",
+    }),
+  })
+  .meta({
+    description:
+      "The project's live execution workflow derived from items, dependencies, ordering and waiting_on.",
+  })
+  .openapi("ProjectWorkflow");
+
 export const issueSchema = z
   .object({
     id,
@@ -275,6 +395,26 @@ export const issueSchema = z
     waitingSetBy: id.nullable().meta({
       description:
         "The id of the bot that set the ask; null when the item waits on nobody.",
+    }),
+    workflowState: itemWorkflowStateSchema.nullable().meta({
+      description:
+        "Derived live workflow state: done, in_progress, ready (open with blockers satisfied and waiting on nobody), blocked, waiting_on, triage or canceled; null on a note.",
+    }),
+    dependsOn: z.array(dependencyRefSchema).meta({
+      description:
+        "Reachable prerequisite items this item depends on, in key order; always empty on a note.",
+    }),
+    blockedBy: z.array(dependencyRefSchema).meta({
+      description:
+        "Subset of dependsOn whose status is still unfinished (triage, open or in_progress); empty when all reachable prerequisites are done or canceled.",
+    }),
+    blocks: z.array(dependencyRefSchema).meta({
+      description:
+        "Reachable downstream items that depend on this item, in key order; always empty on a note.",
+    }),
+    hiddenBlockers: z.int().meta({
+      description:
+        "Count of unfinished prerequisites in products this key cannot reach; when above 0 the item is blocked even if blockedBy is empty.",
     }),
     about: z.array(itemRefSchema).optional().meta({
       description:
@@ -545,6 +685,7 @@ export const projectSchema = z
       description:
         "Its issues and todos per status, of the products listed only; notes are in notes.",
     }),
+    workflowCounts: workflowCountsSchema,
     notes: noteCountsSchema.meta({
       description: "Its notes per status, of the products listed only.",
     }),
@@ -557,10 +698,13 @@ export const projectSchema = z
   })
   .openapi("Project");
 
-// progress stays bare: a .meta on a registered component rewrites the component's own description
-/** A project as get_project (GET /projects/{slug}) reads it: with its progress. */
+// progress and workflow stay bare: a .meta on a registered component rewrites the component's own description
+/** A project as get_project (GET /projects/{slug}) reads it: with its progress and live workflow. */
 export const projectReadSchema = projectSchema
-  .extend({ progress: progressSchema })
+  .extend({
+    progress: progressSchema,
+    workflow: projectWorkflowSchema,
+  })
   .openapi("ProjectRead");
 
 export const projectItemsAddedSchema = z
@@ -1339,6 +1483,25 @@ export const projectItemsSchema = z
   })
   .openapi("ProjectItems");
 
+export const projectOrderSchema = z
+  .strictObject({
+    items: z
+      .array(z.string().min(1).max(100))
+      .min(1)
+      .max(PROJECT_ORDER_MAX)
+      .meta({
+        description: `Ordered item keys belonging to this project (non-notes, at most ${PROJECT_ORDER_MAX}). Listed items take positions 1..N in this order; any other project items keep their relative order after them.`,
+        example: ["TRL-12", "TRL-13", "ATL-3"],
+      }),
+  })
+  .openapi("ProjectOrder");
+
+const dependencyKeys = z
+  .array(z.string().min(1).max(200))
+  .max(ITEM_DEPENDENCIES_MAX)
+  .meta({ example: ["TRL-12", "ATL-3"] });
+const DEPENDS_ON = `Keys of prerequisite items this item depends on, like TRL-12, at most ${ITEM_DEPENDENCIES_MAX}. Unfinished prerequisites (triage, open or in_progress) block this item until done or canceled. Cycles and notes are refused.`;
+
 const itemFields = {
   title,
   description: text.optional(),
@@ -1402,6 +1565,7 @@ export const todoCreateSchema = z
           "The product's key (like TRL); left out, the one product you own. list_products lists them.",
       }),
       ...itemFields,
+      dependsOn: dependencyKeys.optional().meta({ description: DEPENDS_ON }),
       assignee: assigneeRef.optional().meta({
         description:
           "Who does it: a bot's name (any case) or id, or a person's id; left out, the product's owner, or you when it has none. A todo always has one.",
@@ -1428,6 +1592,7 @@ export const issueFileSchema = z
       }),
       ...itemFields,
       labels: labelNames.optional(),
+      dependsOn: dependencyKeys.optional().meta({ description: DEPENDS_ON }),
       assignee: assigneeRef.nullable().optional().meta({
         description:
           "Usually left out: the product's bot assigns it when it accepts the issue from triage (status open with an assignee).",
@@ -1505,6 +1670,9 @@ export const itemCreateSchema = z
           "Who works on it: a bot's name (any case) or id, or a person's id. A note takes none.",
       }),
       about: aboutKeys.optional().meta({ description: `Notes only. ${ABOUT}` }),
+      dependsOn: dependencyKeys.optional().meta({
+        description: `Todos and issues only (refused on a note). ${DEPENDS_ON}`,
+      }),
       filed_for: filedFor,
     },
     itemCreateRenames,
@@ -1601,6 +1769,17 @@ export const itemUpdateSchema = z
       removeAbout: aboutKeys.optional().meta({
         description:
           "A note's: keys of items to drop from those it is about; a key it isn't about is ignored. Not with about.",
+      }),
+      dependsOn: dependencyKeys.optional().meta({
+        description: `Replaces the item's prerequisites; [] clears them (keeping prerequisites outside this key's reach). Never on a note. ${DEPENDS_ON}`,
+      }),
+      addDependsOn: dependencyKeys.optional().meta({
+        description:
+          "Keys of prerequisite items to add, keeping existing prerequisites. Not with dependsOn. Never on a note.",
+      }),
+      removeDependsOn: dependencyKeys.optional().meta({
+        description:
+          "Keys of prerequisite items to remove; a key it does not depend on is ignored. Not with dependsOn. Never on a note.",
       }),
       waiting_on: z
         .string()
@@ -1898,6 +2077,14 @@ export const itemListQuerySchema = pageQuerySchema.extend({
       "A person's name, like Justin: the items waiting on them, the name matched trimmed and ignoring the case of A-Z. With no product or project, across every product this key reaches.",
     example: "Justin",
   }),
+  ready: z.enum(["true", "false"]).optional().meta({
+    description:
+      "When true, lists only open items whose prerequisites are satisfied and that wait on nobody (workflowState ready). Refused with type note or about.",
+  }),
+  workflow_state: activeWorkflowStateSchema.optional().meta({
+    description:
+      "Filter by derived live workflow state: done, in_progress, ready, blocked or waiting_on. Refused with type note or about.",
+  }),
 });
 
 export const activityListQuerySchema = pageQuerySchema.extend({
@@ -1923,6 +2110,8 @@ export type ProductView = z.infer<typeof productSchema>;
 export type NamedProductView = z.infer<typeof namedProductSchema>;
 export type ProjectView = z.infer<typeof projectSchema>;
 export type ProjectProgress = z.infer<typeof progressSchema>;
+export type ProjectWorkflowView = z.infer<typeof projectWorkflowSchema>;
+export type WorkflowCountsView = z.infer<typeof workflowCountsSchema>;
 export type ProgressHistoryPoint = z.infer<
   typeof progressHistorySchema
 >[number];
