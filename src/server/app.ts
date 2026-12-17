@@ -14,6 +14,7 @@ import {
 import { mcpRoutes } from "./mcp/index.js";
 import { photoRoutes } from "./photos.js";
 import { createService, type WebhookSettings } from "./service/index.js";
+import type { SlackAutoLinkHandle } from "./slack/index.js";
 import { spaHandlers } from "./spa.js";
 import type { LiveStreams } from "./web/events.js";
 import { createWeb } from "./web/index.js";
@@ -27,6 +28,7 @@ export function createApp({
   webhooks,
   pullRequests,
   unsubscribeKey,
+  slack,
 }: {
   db: Db;
   bus: EventBus;
@@ -39,6 +41,8 @@ export function createApp({
   pullRequests: PullRequests;
   /** signs the issue-ended email's unsubscribe links */
   unsubscribeKey: UnsubscribeKey;
+  /** Slack Events API auto-link handler; omitted when Slack env vars are unset */
+  slack?: SlackAutoLinkHandle;
   /** the built SPA (dist/web); without it only the API answers */
   webDir?: string;
 }) {
@@ -64,6 +68,7 @@ export function createApp({
   app.route("/mcp", mcpRoutes({ db, service }));
   app.route("/api/web", createWeb({ db, service, bus, auth, streams }));
   app.route("/api/photos", photoRoutes({ db, auth }));
+  if (slack) app.route("/api/slack", slack.routes);
   app.route("/", unsubscribeRoutes({ db, key: unsubscribeKey }));
   const spa = webDir === undefined ? undefined : spaHandlers(webDir);
   if (spa) app.get("*", ...spa);

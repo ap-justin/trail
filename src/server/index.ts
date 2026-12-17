@@ -13,6 +13,7 @@ import { createIssueEndMailWorker } from "./issue-end-mail/worker.js";
 import { seedPreview } from "./preview/seed.js";
 import { webhookSettings } from "./service/webhooks.js";
 import { onShutdownSignal } from "./shutdown.js";
+import { createSlackAutoLink } from "./slack/index.js";
 import { LiveStreams } from "./web/events.js";
 import { deriveSecretKey } from "./webhooks/secret.js";
 import { createWebhookWorker } from "./webhooks/worker.js";
@@ -31,6 +32,11 @@ if ("missing" in config.github) {
 if ("missing" in config.email) {
   console.warn(
     `Email sign-in is off until ${config.email.missing.join(" and ")} is set; GitHub sign-in is unaffected`,
+  );
+}
+if ("missing" in config.slack && config.slack.partial) {
+  console.warn(
+    `Slack auto-link is off until ${config.slack.missing.join(" and ")} is set`,
   );
 }
 if (config.preview) {
@@ -76,6 +82,18 @@ const issueEndMail = createIssueEndMailWorker({
           transport: resendTransport(config.email.resendApiKey),
         },
 });
+const slack =
+  "missing" in config.slack
+    ? undefined
+    : createSlackAutoLink({
+        db,
+        signingSecret: config.slack.signingSecret,
+        userToken: config.slack.userToken,
+        // set: config.slack lists BETTER_AUTH_URL as missing without it
+        publicUrl: config.BETTER_AUTH_URL as string,
+        products: config.slack.products,
+        signal: draining.signal,
+      });
 const server = serve(
   {
     fetch: createApp({
@@ -87,6 +105,7 @@ const server = serve(
       webhooks,
       pullRequests,
       unsubscribeKey,
+      slack,
     }).fetch,
     port: config.PORT,
   },
@@ -110,7 +129,11 @@ onShutdownSignal({
   // a stream the deadline cut can still be mid-query: the database closes after its last
   onClosed: async () => {
     await streams.end();
-    await Promise.all([webhookWorker.stop(), issueEndMail.stop()]);
+    await Promise.all([
+      webhookWorker.stop(),
+      issueEndMail.stop(),
+      slack?.stop(),
+    ]);
     await pullRequests.stop();
     db.$client.close();
   },
