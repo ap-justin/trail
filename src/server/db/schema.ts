@@ -1041,6 +1041,11 @@ export const webhookSubscription = sqliteTable(
     kind: text("kind", { enum: webhookSubscriptionKinds })
       .notNull()
       .default("activity"),
+    // whether an activity webhook also receives events authored by its own bot;
+    // false by default so a bot's own writes don't wake it. Always false on an inbox webhook
+    includeOwnEvents: integer("include_own_events", { mode: "boolean" })
+      .notNull()
+      .default(false),
     // the signing secret, AES-256-GCM under a key derived from the server's own secret (webhooks/secret.ts);
     // never the plain secret, and never read back out through the API
     secretCipher: text("secret_cipher").notNull(),
@@ -1064,6 +1069,10 @@ export const webhookSubscription = sqliteTable(
     check(
       "webhook_subscription_kind_check",
       oneOf(t.kind, webhookSubscriptionKinds),
+    ),
+    check(
+      "webhook_subscription_include_own_events_check",
+      sql`${c(t.includeOwnEvents)} = 0 or (${c(t.includeOwnEvents)} = 1 and ${c(t.kind)} = 'activity')`,
     ),
     check(
       "webhook_subscription_failures_check",

@@ -5,6 +5,7 @@ import {
   exists,
   inArray,
   isNull,
+  ne,
   not,
   notInArray,
   or,
@@ -120,6 +121,7 @@ export type Webhook = {
   products: string[];
   /** project slugs, A to Z */
   projects: string[];
+  includeOwnEvents: boolean;
   pausedAt: Date | null;
   consecutiveFailures: number;
   lastSuccessAt: Date | null;
@@ -182,6 +184,7 @@ export function webhooksOf(db: Db | Tx, rows: SubscriptionRow[]): Webhook[] {
     projects: groups
       .filter((g) => g.subscriptionId === r.id)
       .map((g) => g.slug),
+    includeOwnEvents: r.includeOwnEvents,
     pausedAt: r.pausedAt,
     consecutiveFailures: r.consecutiveFailures,
     lastSuccessAt: r.lastSuccessAt,
@@ -201,6 +204,7 @@ export function insertSubscription(
     apiKeyId: string | null;
     url: string;
     secret: string;
+    includeOwnEvents: boolean;
     productIds: string[];
     projectIds: string[];
   },
@@ -214,6 +218,7 @@ export function insertSubscription(
       actorId: input.actorId,
       apiKeyId: input.apiKeyId,
       url: input.url,
+      includeOwnEvents: input.includeOwnEvents,
       secretCipher: sealSecret(settings.key, id, input.secret),
     })
     .returning()
@@ -379,6 +384,39 @@ export function setFollows(
       inArray(
         webhookDelivery.id,
         unfollowedDeliveries(tx, subscriptionId, followed),
+      ),
+    )
+    .run();
+}
+
+/**
+ * Deletes the subscription's pending deliveries for events authored by its
+ * own bot: called when includeOwnEvents is turned off, while sent and failed
+ * deliveries stay as history.
+ */
+export function dropOwnPendingDeliveries(
+  tx: Tx,
+  subscriptionId: string,
+  actorId: string,
+) {
+  tx.delete(webhookDelivery)
+    .where(
+      inArray(
+        webhookDelivery.id,
+        tx
+          .select({ id: webhookDelivery.id })
+          .from(webhookDelivery)
+          .innerJoin(
+            activityEvent,
+            eq(activityEvent.id, webhookDelivery.eventId),
+          )
+          .where(
+            and(
+              eq(webhookDelivery.subscriptionId, subscriptionId),
+              isPending,
+              eq(activityEvent.actorId, actorId),
+            ),
+          ),
       ),
     )
     .run();
@@ -594,14 +632,19 @@ export function resume(tx: Tx, subscriptionId: string, now: number) {
  * subscription following its product (for a project's own event, which has no
  * product, any of the project's products now) and every subscription
  * following a project the event belongs to now: the outbox row exists exactly
- * when the event does. A subscription matching both ways is queued once. A
- * paused subscription is queued too; its deliveries wait.
+ * when the event does. Subscriptions owned by the event's author are skipped
+ * unless they opted in with includeOwnEvents. A subscription matching both
+ * ways is queued once. A paused subscription is queued too; its deliveries wait.
  */
 export function enqueueDeliveries(
   tx: Tx,
   event: typeof activityEvent.$inferSelect,
   now: number,
 ) {
+  const wantsEvent = or(
+    eq(webhookSubscription.includeOwnEvents, true),
+    ne(webhookSubscription.actorId, event.actorId),
+  );
   const followed =
     event.productId !== null
       ? eq(webhookSubscriptionProduct.productId, event.productId)
@@ -620,13 +663,26 @@ export function enqueueDeliveries(
       : tx
           .selectDistinct({ id: webhookSubscriptionProduct.subscriptionId })
           .from(webhookSubscriptionProduct)
-          .where(followed)
+          .innerJoin(
+            webhookSubscription,
+            eq(
+              webhookSubscription.id,
+              webhookSubscriptionProduct.subscriptionId,
+            ),
+          )
+          .where(and(followed, wantsEvent))
           .all();
   const byProject = tx
     .selectDistinct({ id: webhookSubscriptionProject.subscriptionId })
     .from(webhookSubscriptionProject)
+    .innerJoin(
+      webhookSubscription,
+      eq(webhookSubscription.id, webhookSubscriptionProject.subscriptionId),
+    )
     .innerJoin(activityEvent, eq(activityEvent.id, event.id))
-    .where(eventOfProject(tx, webhookSubscriptionProject.projectId))
+    .where(
+      and(eventOfProject(tx, webhookSubscriptionProject.projectId), wantsEvent),
+    )
     .all();
   const followers = [...new Set([...byProduct, ...byProject].map((f) => f.id))];
   if (followers.length === 0) return;

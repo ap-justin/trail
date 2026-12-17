@@ -1237,6 +1237,7 @@ test("a note's events go out as trail.item.* with type note, and under the depre
     url: "https://hooked.example.com/hook",
     secret: "whsec_notes_0123456789",
     products: [owner.product],
+    includeOwnEvents: true,
   });
   const note = await call(owner.client, "add_note", {
     product: owner.product,
@@ -1767,6 +1768,7 @@ test("an issue turned into a note sends one last trail.issue.updated carrying ty
     url: "https://retyped.example.com/hook",
     secret: "whsec_retyped_0123456789",
     products: [owner.product],
+    includeOwnEvents: true,
   });
   const issue = await call(filer.client, "file_issue", {
     product: owner.product,
@@ -1843,6 +1845,7 @@ test("a note turned back into a todo or an issue is sent under both trail.issue.
     url: "https://reverted.example.com/hook",
     secret: "whsec_reverted_0123456789",
     products: [owner.product],
+    includeOwnEvents: true,
   });
   const note = await call(owner.client, "add_note", {
     product: owner.product,
@@ -2043,6 +2046,7 @@ test("a refused turn into a note leaves the item's type, fields, events and webh
     url: "https://atomic.example.com/hook",
     secret: "whsec_atomic_0123456789",
     products: [owner.product],
+    includeOwnEvents: true,
   });
   const state = async () => ({
     item: await call(owner.client, "get_item", { item: todo.key }),

@@ -407,6 +407,7 @@ test("a project's own events reach webhooks following any of its products; an it
         url,
         secret: "whsec_projects_0123456789",
         products: [who.product.key],
+        includeOwnEvents: true,
       })
     ).id as string;
   const zetaHook = await follow(zeta, "https://zeta.example.com/hook");
@@ -501,6 +502,7 @@ test("a webhook that stops following a product drops the queued events of projec
       url: "https://zeta.example.com/unfollow",
       secret: "whsec_projects_0123456789",
       products: [zeta.product.key, beta.product.key],
+      includeOwnEvents: true,
     })
   ).id as string;
   const kept = freshSlug();

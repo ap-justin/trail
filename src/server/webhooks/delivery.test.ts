@@ -131,8 +131,13 @@ async function newProject() {
 /** An event of one delivery type, trail.label.created, whose subject title is `name`. */
 const event = (key: string, name: string) =>
   api("POST", `/products/${key}/labels`, { name });
-async function subscribe(projects: string[], url = HOOK, secret = SECRET) {
-  return api("POST", "/webhooks", { url, secret, projects });
+async function subscribe(
+  projects: string[],
+  url = HOOK,
+  secret = SECRET,
+  includeOwnEvents = true,
+) {
+  return api("POST", "/webhooks", { url, secret, projects, includeOwnEvents });
 }
 const worker = (
   options: Partial<Parameters<typeof createWebhookWorker>[0]> = {},

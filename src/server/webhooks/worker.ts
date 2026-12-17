@@ -51,6 +51,7 @@ export const LEFT_PROJECT =
   "not sent: the item left the projects this webhook follows before it went out";
 export const NOTHING_IN_REACH =
   "not sent: the note's about changed only among items this webhook's key doesn't reach";
+export const OWN_EVENT = "not sent: this webhook skips its own bot's events";
 
 export type WebhookWorkerOptions = {
   db: Db;
@@ -271,7 +272,8 @@ export function createWebhookWorker(options: WebhookWorkerOptions) {
     db.transaction(
       (tx) => {
         if (result.ok) {
-          tx.update(webhookDelivery)
+          const updated = tx
+            .update(webhookDelivery)
             .set({
               status: "delivered",
               // delivered: nothing sends it again, so its bytes go
@@ -283,6 +285,7 @@ export function createWebhookWorker(options: WebhookWorkerOptions) {
             })
             .where(eq(webhookDelivery.id, delivery.id))
             .run();
+          if (updated.changes === 0) return;
           tx.update(webhookSubscription)
             .set({
               lastSuccessAt: new Date(now),
@@ -297,7 +300,8 @@ export function createWebhookWorker(options: WebhookWorkerOptions) {
         const giveUp =
           !result.retryable ||
           now + wait > delivery.createdAt.getTime() + giveUpMs;
-        tx.update(webhookDelivery)
+        const updated = tx
+          .update(webhookDelivery)
           .set({
             status: giveUp ? "failed" : "pending",
             attempts,
@@ -307,6 +311,7 @@ export function createWebhookWorker(options: WebhookWorkerOptions) {
           })
           .where(eq(webhookDelivery.id, delivery.id))
           .run();
+        if (updated.changes === 0) return;
         // SET expressions all read the row as it was, so both see the count before this failure
         tx.update(webhookSubscription)
           .set({
@@ -325,9 +330,10 @@ export function createWebhookWorker(options: WebhookWorkerOptions) {
 
   /**
    * The key a delivery goes out on (null when its event is gone), or why it
-   * mustn't go out now: its event's item has left the project a follow alone
-   * queued it for, the key reads its event as nothing (`eventForReach`), or the
-   * webhook's key can no longer send it (`deliveryKey`).
+   * mustn't go out now: its subscription skips its own bot's events, its
+   * event's item has left the project a follow alone queued it for, the key
+   * reads its event as nothing (`eventForReach`), or the webhook's key can no
+   * longer send it (`deliveryKey`).
    * `tell` is set on the key's refusals, which only the bot can fix.
    */
   function clearance(
@@ -347,6 +353,8 @@ export function createWebhookWorker(options: WebhookWorkerOptions) {
       .where(eq(activityEvent.id, delivery.eventId))
       .get();
     if (!event) return { keyId: null };
+    if (!sub.includeOwnEvents && event.actorId === sub.actorId)
+      return { refused: { reason: OWN_EVENT, tell: false } };
     if (leftFollowedProjects(db, sub.id, event))
       return { refused: { reason: LEFT_PROJECT, tell: false } };
     const key = keyFor(event);

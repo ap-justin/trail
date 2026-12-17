@@ -321,6 +321,7 @@ export function toWebhook(row: Webhook): WebhookView {
     url: row.url,
     products: row.products,
     projects: row.projects,
+    includeOwnEvents: row.includeOwnEvents,
     paused: row.pausedAt !== null,
     pausedAt: row.pausedAt?.toISOString() ?? null,
     consecutiveFailures: row.consecutiveFailures,

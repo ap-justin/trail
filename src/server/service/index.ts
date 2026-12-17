@@ -144,6 +144,7 @@ import {
 import {
   countOwn,
   createPingLimiter,
+  dropOwnPendingDeliveries,
   enqueueDeliveries,
   insertSubscription,
   PING_LIMIT,
@@ -5537,6 +5538,7 @@ export function createService({
         url: string;
         secret: string;
         kind?: WebhookSubscriptionKind;
+        includeOwnEvents?: boolean;
       } & Follows,
     ): Promise<WebhookWritten> {
       const kind = input.kind ?? "activity";
@@ -5552,6 +5554,13 @@ export function createService({
           "an inbox webhook follows no products or projects: leave products and projects out, and create a second webhook with kind activity for their events",
         );
       }
+      if (kind === "inbox" && input.includeOwnEvents !== undefined) {
+        throw new ValidationError(
+          "an inbox webhook takes no includeOwnEvents (it only delivers messages other bots send you): leave includeOwnEvents out, or create a webhook with kind activity",
+        );
+      }
+      const includeOwnEvents =
+        kind === "activity" && (input.includeOwnEvents ?? false);
       const follows =
         kind === "inbox"
           ? { productIds: [], projectIds: [], productAlias: false }
@@ -5618,6 +5627,7 @@ export function createService({
             apiKeyId: actor.keyId ?? null,
             url: url.href,
             secret: input.secret,
+            includeOwnEvents,
             productIds,
             projectIds,
           });
@@ -5658,17 +5668,22 @@ export function createService({
       return requireWebhookAction(actor, id, "read a webhook").view;
     },
 
-    /** Changes the URL or the followed products and projects; any update, an empty one too, ends a pause. */
+    /** Changes the URL, followed products/projects, or includeOwnEvents; any update, an empty one too, ends a pause. */
     async updateWebhook(
       actor: ActingActor,
       id: string,
-      patch: { url?: string } & Follows,
+      patch: { url?: string; includeOwnEvents?: boolean } & Follows,
     ): Promise<WebhookWritten> {
       requireBot(actor, "update a webhook");
       const current = requireWebhookAction(actor, id, "update a webhook").view;
       if (current.kind === "inbox" && followsSent(patch)) {
         throw new ValidationError(
           `webhook ${id} is an inbox webhook, which follows no products or projects: leave products and projects out, or create a webhook with kind activity for their events`,
+        );
+      }
+      if (current.kind === "inbox" && patch.includeOwnEvents !== undefined) {
+        throw new ValidationError(
+          `webhook ${id} is an inbox webhook, which takes no includeOwnEvents (it only delivers messages other bots send you): leave includeOwnEvents out, or create a webhook with kind activity`,
         );
       }
       const follows = followsSent(patch)
@@ -5711,13 +5726,21 @@ export function createService({
               );
             }
           }
-          if (url !== undefined) {
+          if (url !== undefined || patch.includeOwnEvents !== undefined) {
             tx.update(webhookSubscription)
-              .set({ url })
+              .set({
+                ...(url !== undefined && { url }),
+                ...(patch.includeOwnEvents !== undefined && {
+                  includeOwnEvents: patch.includeOwnEvents,
+                }),
+              })
               .where(eq(webhookSubscription.id, id))
               .run();
           }
           if (follows !== undefined) setFollows(tx, id, follows);
+          if (patch.includeOwnEvents === false) {
+            dropOwnPendingDeliveries(tx, id, actor.id);
+          }
           resume(tx, id, webhooks.now());
           tx.update(webhookSubscription)
             .set({ updatedAt: new Date(), ...managingKey(actor) })

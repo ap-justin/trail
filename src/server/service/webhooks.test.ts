@@ -61,6 +61,7 @@ const subscribe = (projects: string[], url: string) =>
     url,
     secret: "whsec_service_0123456789abcdef",
     projects,
+    includeOwnEvents: true,
   });
 /** Queues one delivery at the current clock, a label named `name`; its retry window starts then. */
 async function addLabel(key: string, name: string) {
