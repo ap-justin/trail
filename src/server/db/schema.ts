@@ -1042,7 +1042,7 @@ export const webhookSubscription = sqliteTable(
       .notNull()
       .default("activity"),
     // whether an activity webhook also receives events authored by its own bot;
-    // false by default so a bot's own writes don't wake it. Always false on an inbox webhook.
+    // false by default so a bot's own writes don't wake it. Always false on an inbox webhook
     includeOwnEvents: integer("include_own_events", { mode: "boolean" })
       .notNull()
       .default(false),

@@ -506,7 +506,7 @@ test("MCP create_webhook, list_webhooks, update_webhook and test_webhook expose 
   );
   expect(ping).toEqual({ delivered: true, status: 204, error: null });
 
-  // toggle true via MCP
+  // toggling true via MCP queues subsequent own writes
   const enabled = JSON.parse(
     (
       await callTool("update_webhook", {

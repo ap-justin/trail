@@ -893,7 +893,7 @@ const webhookProjects = z
 
 const webhookIncludeOwnEvents = z.boolean().meta({
   description:
-    "Activity webhooks only. False by default: events authored by this bot are skipped so your own writes don't wake you. Set true to receive your own writes too. Refused on an inbox webhook.",
+    "Activity webhooks only. False by default: your own writes are skipped so they don't wake you. Set true to receive them too. Refused on an inbox webhook.",
 });
 
 export const webhookCreateSchema = z
