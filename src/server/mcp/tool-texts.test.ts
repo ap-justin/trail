@@ -386,3 +386,30 @@ test("the instructions, update_item, list_items and PATCH /items/{key} say what 
     "PATCH /items/{key}",
   );
 });
+
+test("create_webhook, update_webhook, POST /webhooks and PATCH /webhooks/{id} say own writes are skipped unless includeOwnEvents is true", async () => {
+  const tool = await toolDescriptions();
+  const spec = (await (
+    await request("GET", "/api/v1/openapi.json", { key: null })
+  ).json()) as {
+    paths: Record<
+      string,
+      { post?: { description?: string }; patch?: { description?: string } }
+    >;
+  };
+  for (const [where, text] of [
+    ["create_webhook", tool("create_webhook").description],
+    ["POST /webhooks", spec.paths["/webhooks"]?.post?.description],
+  ]) {
+    expect(text, where).toMatch(
+      /skipping your own writes unless includeOwnEvents is true/,
+    );
+    expect(text, where).not.toMatch(/your own writes included/);
+  }
+  for (const [where, text] of [
+    ["update_webhook", tool("update_webhook").description],
+    ["PATCH /webhooks/{id}", spec.paths["/webhooks/{id}"]?.patch?.description],
+  ]) {
+    expect(text, where).toMatch(/includeOwnEvents/);
+  }
+});

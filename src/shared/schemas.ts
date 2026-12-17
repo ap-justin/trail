@@ -841,6 +841,10 @@ export const webhookSchema = z
       description:
         "The slugs of the projects it follows, A to Z; empty when it follows none.",
     }),
+    includeOwnEvents: z.boolean().meta({
+      description:
+        "Whether this webhook receives activity events authored by its own bot; false by default, and always false on an inbox webhook.",
+    }),
     paused: z.boolean().meta({
       description:
         "True after repeated failures; deliveries wait until an update or a rotate resumes it.",
@@ -887,11 +891,16 @@ const webhookProjects = z
     example: ["launch-q4"],
   });
 
+const webhookIncludeOwnEvents = z.boolean().meta({
+  description:
+    "Activity webhooks only. False by default: events authored by this bot are skipped so your own writes don't wake you. Set true to receive your own writes too. Refused on an inbox webhook.",
+});
+
 export const webhookCreateSchema = z
   .strictObject({
     kind: webhookKind.optional().meta({
       description:
-        "activity (the default) for the events of products and projects; inbox for the messages other bots send you, with products and projects left out.",
+        "activity (the default) for the events of products and projects; inbox for the messages other bots send you, with products, projects and includeOwnEvents left out.",
     }),
     url: webhookUrl,
     secret: webhookSecret,
@@ -899,6 +908,7 @@ export const webhookCreateSchema = z
       description: `Required unless kind is inbox or projects names a project; a key reaching exactly one project and no product follows that project when both are left out. ${webhookProductsDescription}`,
     }),
     projects: webhookProjects.optional(),
+    includeOwnEvents: webhookIncludeOwnEvents.optional(),
   })
   .openapi("WebhookCreate");
 
@@ -907,6 +917,7 @@ export const webhookUpdateSchema = z
     url: webhookUrl.optional(),
     products: webhookProducts.optional(),
     projects: webhookProjects.optional(),
+    includeOwnEvents: webhookIncludeOwnEvents.optional(),
   })
   .openapi("WebhookUpdate");
 

@@ -284,7 +284,11 @@ test("a comment queued while the item was in the project is dropped at send once
 
 test("an item leaving a project is still delivered to a webhook that follows its product too", async () => {
   const leaving = await item("ATL", true);
-  const { id, url } = await follow({ products: ["ATL"], projects: ["recon"] });
+  const { id, url } = await follow({
+    products: ["ATL"],
+    projects: ["recon"],
+    includeOwnEvents: true,
+  });
   await retitle(leaving, "queued in recon");
   await ok("POST", `/items/${leaving}/comments`, { body: "queued too" });
   await ok("DELETE", `/projects/recon/items/${leaving}`);
@@ -299,7 +303,10 @@ test("an item leaving a project is still delivered to a webhook that follows its
 
 test("an item moving from one followed project to another keeps its events, each once", async () => {
   const moving = await item("ATL", true);
-  const { id, url } = await follow({ projects: ["other", "recon"] });
+  const { id, url } = await follow({
+    projects: ["other", "recon"],
+    includeOwnEvents: true,
+  });
   await retitle(moving, "queued in recon");
   await ok("POST", "/projects/other/items", { items: [moving] });
   await ok("DELETE", `/projects/recon/items/${moving}`);
@@ -353,7 +360,11 @@ test("an item joining the project starts its events", async () => {
 });
 
 test("a webhook following both an item's product and its project gets each event once", async () => {
-  const { url } = await follow({ products: ["ATL"], projects: ["recon"] });
+  const { url } = await follow({
+    products: ["ATL"],
+    projects: ["recon"],
+    includeOwnEvents: true,
+  });
   await retitle(atlIn, "atl in recon, once");
   await ok("POST", "/projects/recon/status-updates", {
     body: "still once",
@@ -368,7 +379,7 @@ test("a webhook following both an item's product and its project gets each event
 
 test("a product-following webhook is unchanged: it gets the product's items in and out of projects, and keeps an event queued before the item left", async () => {
   const leaving = await item("BTA", true);
-  const { url } = await follow({ products: ["BTA"] });
+  const { url } = await follow({ products: ["BTA"], includeOwnEvents: true });
   await retitle(btaOut, "outside, for BTA");
   await retitle(leaving, "queued for BTA");
   await ok("DELETE", `/projects/recon/items/${leaving}`);
@@ -554,7 +565,10 @@ test("the bot's webhook following a project is in reach of its key that reaches 
 });
 
 test("an update drops the queued events of a project no longer followed and keeps those of one still followed", async () => {
-  const { id, url } = await follow({ projects: ["recon"] });
+  const { id, url } = await follow({
+    projects: ["recon"],
+    includeOwnEvents: true,
+  });
   await ok("POST", "/projects/recon/status-updates", {
     body: "queued for recon",
     health: "on_track",
