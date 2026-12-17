@@ -9,6 +9,7 @@
     "includes": [
       "**",
       "!pnpm-lock.yaml",
+      "!.agents",
       "!.claude",
       "!src/server/db/migrations",
       "!src/web/routeTree.gen.ts",

@@ -5,6 +5,7 @@ dist/
 .env.*
 !.env.example
 proof/
+.agents/plugins.json
 .claude/agent-memory-local/
 .claude/settings.local.json
 data/
