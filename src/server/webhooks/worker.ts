@@ -272,7 +272,8 @@ export function createWebhookWorker(options: WebhookWorkerOptions) {
     db.transaction(
       (tx) => {
         if (result.ok) {
-          tx.update(webhookDelivery)
+          const updated = tx
+            .update(webhookDelivery)
             .set({
               status: "delivered",
               // delivered: nothing sends it again, so its bytes go
@@ -284,6 +285,7 @@ export function createWebhookWorker(options: WebhookWorkerOptions) {
             })
             .where(eq(webhookDelivery.id, delivery.id))
             .run();
+          if (updated.changes === 0) return;
           tx.update(webhookSubscription)
             .set({
               lastSuccessAt: new Date(now),
@@ -298,7 +300,8 @@ export function createWebhookWorker(options: WebhookWorkerOptions) {
         const giveUp =
           !result.retryable ||
           now + wait > delivery.createdAt.getTime() + giveUpMs;
-        tx.update(webhookDelivery)
+        const updated = tx
+          .update(webhookDelivery)
           .set({
             status: giveUp ? "failed" : "pending",
             attempts,
@@ -308,6 +311,7 @@ export function createWebhookWorker(options: WebhookWorkerOptions) {
           })
           .where(eq(webhookDelivery.id, delivery.id))
           .run();
+        if (updated.changes === 0) return;
         // SET expressions all read the row as it was, so both see the count before this failure
         tx.update(webhookSubscription)
           .set({

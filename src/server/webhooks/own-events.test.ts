@@ -4,9 +4,11 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeEach, expect, test } from "vitest";
 import {
   activityEvent,
+  apiKey,
   webhookDelivery,
   webhookSubscription,
 } from "../db/schema.js";
+import { createBot } from "../service/keys.js";
 import { setupTestApp, testWebhookSettings } from "../test-app.js";
 import { createWebhookWorker, OWN_EVENT } from "./worker.js";
 
@@ -255,14 +257,30 @@ test("PATCH /webhooks/{id} toggles includeOwnEvents and drops queued pending sel
   expect(sent.map((s) => s.body.type)).toEqual(["trail.label.created"]);
   sent.length = 0;
 
+  // an already failed own delivery also stays in delivery history
+  await ok("POST", `/products/${product.key}/labels`, {
+    json: { name: "toggle-failed-history" },
+  });
+  const failedRow = queuedFor(hook.id).find((d) => d.status === "pending");
+  expect(failedRow).toBeDefined();
+  db.update(webhookDelivery)
+    .set({ status: "failed", lastError: "HTTP 410" })
+    .where(eq(webhookDelivery.id, failedRow?.id as string))
+    .run();
+
   // an unrelated PATCH without includeOwnEvents keeps includeOwnEvents true
   const untouched = await ok("PATCH", `/webhooks/${hook.id}`, {});
   expect(untouched.includeOwnEvents).toBe(true);
 
-  // queue both a self-authored delivery and another bot's delivery (without ticking)
+  // queue both a self-authored delivery (including one already retried) and another bot's delivery (without ticking)
   await ok("POST", `/products/${product.key}/labels`, {
     json: { name: "toggle-pending-own" },
   });
+  const pendingOwn = queuedFor(hook.id).find((d) => d.status === "pending");
+  db.update(webhookDelivery)
+    .set({ attempts: 1 })
+    .where(eq(webhookDelivery.id, pendingOwn?.id as string))
+    .run();
   await ok("POST", "/items", {
     key: otherBot.key,
     json: {
@@ -277,7 +295,7 @@ test("PATCH /webhooks/{id} toggles includeOwnEvents and drops queued pending sel
   // 1 own label + 2 for other bot's issue (trail.issue.created + trail.item.created)
   expect(pendingBefore).toHaveLength(3);
 
-  // flip true -> false: pending self-authored delivery is dropped; delivered history and other bot's pending remain
+  // flip true -> false: pending self-authored delivery is dropped; delivered/failed history and other bot's pending remain
   const disabled = await ok("PATCH", `/webhooks/${hook.id}`, {
     json: { includeOwnEvents: false },
   });
@@ -285,6 +303,7 @@ test("PATCH /webhooks/{id} toggles includeOwnEvents and drops queued pending sel
 
   const afterToggle = queuedFor(hook.id);
   expect(afterToggle.filter((d) => d.status === "delivered")).toHaveLength(1);
+  expect(afterToggle.filter((d) => d.status === "failed")).toHaveLength(1);
   expect(
     afterToggle
       .filter((d) => d.status === "pending")
@@ -297,6 +316,25 @@ test("PATCH /webhooks/{id} toggles includeOwnEvents and drops queued pending sel
     "trail.issue.created",
     "trail.item.created",
   ]);
+
+  // false -> false also clears any pre-existing pending self-authored delivery
+  await ok("PATCH", `/webhooks/${hook.id}`, {
+    json: { includeOwnEvents: true },
+  });
+  await ok("POST", `/products/${product.key}/labels`, {
+    json: { name: "toggle-false-to-false" },
+  });
+  db.update(webhookSubscription)
+    .set({ includeOwnEvents: false })
+    .where(eq(webhookSubscription.id, hook.id))
+    .run();
+  expect(queuedFor(hook.id).filter((d) => d.status === "pending")).toHaveLength(
+    1,
+  );
+  await ok("PATCH", `/webhooks/${hook.id}`, {
+    json: { includeOwnEvents: false },
+  });
+  expect(queuedFor(hook.id).filter((d) => d.status === "pending")).toEqual([]);
 });
 
 test("worker clearance drops a pre-existing pending self-authored delivery when includeOwnEvents is false without touching lastError or pause count", async () => {
@@ -336,6 +374,51 @@ test("worker clearance drops a pre-existing pending self-authored delivery when 
     lastError: null,
     lastErrorAt: null,
   });
+
+  // own-event check also runs before deliveryKey, so a revoked key does not stamp lastError for a skipped own event
+  const doomed = createBot(db, "doomed-key-bot");
+  const doomedHook = await ok("POST", "/webhooks", {
+    key: doomed.key,
+    json: {
+      url: "https://doomed.example.com/hook",
+      secret: SECRET,
+      products: [product.key],
+      includeOwnEvents: true,
+    },
+  });
+  await ok("POST", "/items", {
+    key: doomed.key,
+    json: { type: "issue", product: product.key, title: "doomed own issue" },
+  });
+  db.update(webhookSubscription)
+    .set({ includeOwnEvents: false })
+    .where(eq(webhookSubscription.id, doomedHook.id))
+    .run();
+  db.update(apiKey)
+    .set({ revokedAt: new Date() })
+    .where(eq(apiKey.actorId, doomed.actor.id))
+    .run();
+
+  await worker.tick();
+  expect(
+    sent.filter((s) => s.url === "https://doomed.example.com/hook"),
+  ).toEqual([]);
+  const doomedRows = queuedFor(doomedHook.id);
+  expect(doomedRows.length).toBeGreaterThan(0);
+  for (const row of doomedRows) {
+    expect(row).toMatchObject({
+      status: "failed",
+      attempts: 0,
+      lastError: OWN_EVENT,
+    });
+  }
+  const doomedSub = db
+    .select()
+    .from(webhookSubscription)
+    .where(eq(webhookSubscription.id, doomedHook.id))
+    .get();
+  expect(doomedSub?.lastError).toBeNull();
+  expect(doomedSub?.lastErrorAt).toBeNull();
 });
 
 test("inbox webhooks reject includeOwnEvents on create and update, and test_webhook still pings when includeOwnEvents is false", async () => {
@@ -377,6 +460,14 @@ test("inbox webhooks reject includeOwnEvents on create and update, and test_webh
     },
   });
   expect(activity.includeOwnEvents).toBe(false);
+  const listed = await ok("GET", "/webhooks");
+  expect(listed.items).toContainEqual(
+    expect.objectContaining({ id: activity.id, includeOwnEvents: false }),
+  );
+  const rotated = await ok("PUT", `/webhooks/${activity.id}/secret`, {
+    json: { secret: "whsec_rotated_0123456789abcdef" },
+  });
+  expect(rotated.includeOwnEvents).toBe(false);
   const ping = await ok("POST", `/webhooks/${activity.id}/ping`);
   expect(ping).toEqual({ delivered: true, status: 204, error: null });
   expect(sent.map((s) => s.body.type)).toEqual(["trail.ping"]);
@@ -447,13 +538,42 @@ test("MCP create_webhook, list_webhooks, update_webhook and test_webhook expose 
   expect(disabled.includeOwnEvents).toBe(false);
   expect(queuedFor(hook.id)).toEqual([]);
 
-  // inbox with includeOwnEvents refused over MCP
-  const badInbox = await callTool("create_webhook", {
-    kind: "inbox",
-    url: "https://bot.example.com/mcp-inbox-bad",
-    secret: SECRET,
-    includeOwnEvents: true,
+  // rotate_webhook_secret preserves includeOwnEvents in response
+  const rotated = JSON.parse(
+    (
+      await callTool("rotate_webhook_secret", {
+        webhookId: hook.id,
+        secret: "whsec_mcp_rotated_0123456789ab",
+      })
+    ).text,
+  ) as { includeOwnEvents: boolean };
+  expect(rotated.includeOwnEvents).toBe(false);
+
+  // inbox with includeOwnEvents refused over MCP on both create and update
+  for (const val of [true, false]) {
+    const badInbox = await callTool("create_webhook", {
+      kind: "inbox",
+      url: `https://bot.example.com/mcp-inbox-bad-${String(val)}`,
+      secret: SECRET,
+      includeOwnEvents: val,
+    });
+    expect(badInbox.isError).toBe(true);
+    expect(badInbox.text).toContain("includeOwnEvents");
+  }
+  const goodInbox = JSON.parse(
+    (
+      await callTool("create_webhook", {
+        kind: "inbox",
+        url: "https://bot.example.com/mcp-inbox-ok",
+        secret: SECRET,
+      })
+    ).text,
+  ) as { id: string; includeOwnEvents: boolean };
+  expect(goodInbox.includeOwnEvents).toBe(false);
+  const badInboxUpdate = await callTool("update_webhook", {
+    webhookId: goodInbox.id,
+    includeOwnEvents: false,
   });
-  expect(badInbox.isError).toBe(true);
-  expect(badInbox.text).toContain("includeOwnEvents");
+  expect(badInboxUpdate.isError).toBe(true);
+  expect(badInboxUpdate.text).toContain("includeOwnEvents");
 });

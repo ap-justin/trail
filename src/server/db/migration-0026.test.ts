@@ -51,23 +51,26 @@ beforeAll(() => {
   db.$client.exec(`
     insert into actor (id, kind, display_name, created_at) values ('alpha', 'bot', 'alpha', 0);
     insert into product (id, key, name, created_by, created_at, updated_at) values ('p1', 'ATL', 'atlas', 'alpha', 0, 0);
+    insert into project (id, slug, name, lead_id, created_by, created_at, updated_at) values ('proj1', 'launch', 'Launch', 'alpha', 'alpha', 0, 0);
     insert into activity_event (id, seq, actor_id, subject_type, subject_id, product_id, action, payload, created_at)
       values ('e1', 1, 'alpha', 'product', 'p1', 'p1', 'product.created', '{}', 1);
     insert into webhook_subscription (id, actor_id, url, kind, secret_cipher, created_at, updated_at) values
       ('s-act', 'alpha', 'https://alpha.example.com/act', 'activity', 'sealed', 1, 2),
       ('s-in', 'alpha', 'https://alpha.example.com/in', 'inbox', 'sealed', 3, 4);
     insert into webhook_subscription_product (subscription_id, product_id) values ('s-act', 'p1');
+    insert into webhook_subscription_project (subscription_id, project_id) values ('s-act', 'proj1');
     insert into webhook_delivery (id, subscription_id, event_id, seq, type, next_attempt_at, created_at)
       values ('d1', 's-act', 'e1', 1, 'trail.product.created', 1, 1);
   `);
   for (const table of [
     "webhook_subscription",
     "webhook_subscription_product",
+    "webhook_subscription_project",
     "webhook_delivery",
   ]) {
     before[table] = rows(db, `select * from ${table} order by 1`);
   }
-  migrate(db);
+  migrate(db, through(26));
   return () => db.$client.close();
 });
 
@@ -109,6 +112,9 @@ test("existing subscriptions are kept as they were, with include_own_events = 0,
   expect(
     rows(db, "select * from webhook_subscription_product order by 1"),
   ).toEqual(before.webhook_subscription_product);
+  expect(
+    rows(db, "select * from webhook_subscription_project order by 1"),
+  ).toEqual(before.webhook_subscription_project);
   expect(rows(db, "select * from webhook_delivery order by 1")).toEqual(
     before.webhook_delivery,
   );
@@ -164,16 +170,41 @@ test.each([
     { kind: "activity", include_own_events: null },
     "SQLITE_CONSTRAINT_NOTNULL",
   ],
+  [
+    "a text include_own_events on STRICT table",
+    { kind: "activity", include_own_events: "true" },
+    "SQLITE_CONSTRAINT_DATATYPE",
+  ],
+  [
+    "a fractional include_own_events on STRICT table",
+    { kind: "activity", include_own_events: 0.5 },
+    "SQLITE_CONSTRAINT_DATATYPE",
+  ],
 ])("%s is refused", (_, fields, code) => {
   expect(errorCode(insertSub(fields))).toBe(code);
 });
 
-test("an existing inbox subscription can't be changed to include_own_events = 1", () => {
+test("an existing inbox subscription can't be changed to include_own_events = 1, nor an opt-in activity subscription changed to inbox", () => {
   expect(
     errorCode(() =>
       db.$client
         .prepare(
           "update webhook_subscription set include_own_events = 1 where id = 's-in'",
+        )
+        .run(),
+    ),
+  ).toBe("SQLITE_CONSTRAINT_CHECK");
+
+  db.$client
+    .prepare(
+      "update webhook_subscription set include_own_events = 1 where id = 's-act'",
+    )
+    .run();
+  expect(
+    errorCode(() =>
+      db.$client
+        .prepare(
+          "update webhook_subscription set kind = 'inbox' where id = 's-act'",
         )
         .run(),
     ),
