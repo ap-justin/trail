@@ -42,6 +42,10 @@ const serverSchema = databaseSchema
     // the sign-in email's From, e.g. `trail <trail@mail.example.com>`, on a domain Resend has verified
     EMAIL_FROM: optional,
     RESEND_API_KEY: optional,
+    // Slack in-place auto-linking of bare item keys via Events API + chat.update
+    SLACK_SIGNING_SECRET: optional,
+    SLACK_USER_TOKEN: optional,
+    SLACK_PRODUCTS: optional,
     // a Sky preview's test sign-in; never set on a real deploy. Only "1" turns it on
     TRAIL_PREVIEW_MODE: optional,
     // set on every Fly Machine, so preview mode can tell it is on a real deploy
@@ -55,6 +59,9 @@ const serverSchema = databaseSchema
         GITHUB_CLIENT_SECRET,
         EMAIL_FROM,
         RESEND_API_KEY,
+        SLACK_SIGNING_SECRET,
+        SLACK_USER_TOKEN,
+        SLACK_PRODUCTS,
         TRAIL_PREVIEW_MODE,
         FLY_APP_NAME,
         FLY_MACHINE_ID,
@@ -78,6 +85,15 @@ const serverSchema = databaseSchema
         RESEND_API_KEY,
         BETTER_AUTH_URL: rest.BETTER_AUTH_URL,
       }),
+      slack: slackAutoLink(
+        {
+          SLACK_SIGNING_SECRET,
+          SLACK_USER_TOKEN,
+          BETTER_AUTH_URL: rest.BETTER_AUTH_URL,
+        },
+        SLACK_PRODUCTS,
+        ctx,
+      ),
     }),
   );
 
@@ -88,6 +104,19 @@ export type GitHubOAuth =
 export type EmailSignIn =
   | { from: string; resendApiKey: string }
   | { missing: string[] };
+
+export type SlackAutoLink =
+  | {
+      signingSecret: string;
+      userToken: string;
+      /** Allowed uppercase product keys, or null to allow every product in the database. */
+      products: string[] | null;
+    }
+  | {
+      missing: string[];
+      /** True when at least one Slack variable was provided while required ones are missing. */
+      partial: boolean;
+    };
 
 const missingOf = (vars: Record<string, string | undefined>) =>
   Object.entries(vars)
@@ -123,6 +152,53 @@ function emailSignIn(
   const { EMAIL_FROM: from, RESEND_API_KEY: resendApiKey } = vars;
   if (missing.length > 0 || !from || !resendApiKey) return { missing };
   return { from, resendApiKey };
+}
+
+const slackProductKeyPattern = /^[A-Z0-9]{2,10}$/;
+
+function parseSlackProducts(
+  raw: string | undefined,
+  ctx: z.RefinementCtx,
+): string[] | null {
+  if (raw === undefined) return null;
+  const seen = new Set<string>();
+  for (const part of raw.split(",")) {
+    const key = part.trim().toUpperCase();
+    if (key === "") continue;
+    if (!slackProductKeyPattern.test(key)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["SLACK_PRODUCTS"],
+        message: `SLACK_PRODUCTS must be comma-separated product keys (2 to 10 letters A-Z or digits, like APP,TRL); got "${part.trim()}"`,
+      });
+      return z.NEVER;
+    }
+    seen.add(key);
+  }
+  return seen.size > 0 ? [...seen] : null;
+}
+
+/**
+ * Slack in-place auto-link settings, or the variables it still needs. It needs
+ * BETTER_AUTH_URL too so canonical item links never trust a request Host header.
+ */
+function slackAutoLink(
+  vars: Record<
+    "SLACK_SIGNING_SECRET" | "SLACK_USER_TOKEN" | "BETTER_AUTH_URL",
+    string | undefined
+  >,
+  rawProducts: string | undefined,
+  ctx: z.RefinementCtx,
+): SlackAutoLink {
+  const products = parseSlackProducts(rawProducts, ctx);
+  const missing = missingOf(vars);
+  const { SLACK_SIGNING_SECRET: signingSecret, SLACK_USER_TOKEN: userToken } =
+    vars;
+  if (missing.length > 0 || !signingSecret || !userToken) {
+    const partial = Boolean(signingSecret || userToken || products !== null);
+    return { missing, partial };
+  }
+  return { signingSecret, userToken, products };
 }
 
 /** True when a Sky preview's test sign-in is on, null when preview mode is off. */

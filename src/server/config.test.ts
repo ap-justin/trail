@@ -73,6 +73,64 @@ test("email sign-in is on only with a sender, a Resend key and BETTER_AUTH_URL",
   });
 });
 
+const slack = {
+  SLACK_SIGNING_SECRET: "slack-signing-secret",
+  SLACK_USER_TOKEN: "xoxp-test-token",
+  BETTER_AUTH_URL: "https://trail.example",
+};
+
+test("Slack auto-link is on only with signing secret, user token and BETTER_AUTH_URL", () => {
+  expect(loadConfig({ ...required, ...slack }).slack).toEqual({
+    signingSecret: "slack-signing-secret",
+    userToken: "xoxp-test-token",
+    products: null,
+  });
+  expect(
+    loadConfig({ ...required, ...slack, BETTER_AUTH_URL: undefined }).slack,
+  ).toEqual({ missing: ["BETTER_AUTH_URL"], partial: true });
+  expect(
+    loadConfig({ ...required, ...slack, SLACK_USER_TOKEN: "" }).slack,
+  ).toEqual({ missing: ["SLACK_USER_TOKEN"], partial: true });
+  expect(loadConfig({ ...required, SLACK_PRODUCTS: " , " }).slack).toEqual({
+    missing: ["SLACK_SIGNING_SECRET", "SLACK_USER_TOKEN", "BETTER_AUTH_URL"],
+    partial: false,
+  });
+  expect(loadConfig(required).slack).toEqual({
+    missing: ["SLACK_SIGNING_SECRET", "SLACK_USER_TOKEN", "BETTER_AUTH_URL"],
+    partial: false,
+  });
+});
+
+test("SLACK_PRODUCTS trims, uppercases, deduplicates and treats empty values as all products", () => {
+  expect(
+    loadConfig({
+      ...required,
+      ...slack,
+      SLACK_PRODUCTS: " app, web , APP , , ops ",
+    }).slack,
+  ).toEqual({
+    signingSecret: "slack-signing-secret",
+    userToken: "xoxp-test-token",
+    products: ["APP", "WEB", "OPS"],
+  });
+  expect(
+    loadConfig({ ...required, ...slack, SLACK_PRODUCTS: " , , " }).slack,
+  ).toEqual({
+    signingSecret: "slack-signing-secret",
+    userToken: "xoxp-test-token",
+    products: null,
+  });
+});
+
+test.each(["APP, bad key", "A", "TOOLONGKEY123", "APP-1"])(
+  "SLACK_PRODUCTS refuses invalid product key %j",
+  (value) => {
+    expect(() =>
+      loadConfig({ ...required, ...slack, SLACK_PRODUCTS: value }),
+    ).toThrow("SLACK_PRODUCTS");
+  },
+);
+
 test("the CLI and db:migrate need only the database path", () => {
   expect(loadDatabaseConfig({}).DATABASE_PATH).toBe("./data/trail.db");
 });
