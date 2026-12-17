@@ -32,6 +32,8 @@ export type KeyScope = {
   projects: { id: string; slug: string }[];
   /** in `apiKeyActions` order */
   actions: ApiKeyAction[] | null;
+  /** true when limited to messaging, bots and inbox webhooks */
+  inboxOnly?: true;
 };
 
 /** A bot as one of its keys authenticates it: the bot, that key's id and its scope. */
@@ -42,6 +44,7 @@ export type KeyScopeView = {
   products: string[] | null;
   projects: string[] | null;
   actions: ApiKeyAction[] | null;
+  inboxOnly?: true;
 };
 
 /**
@@ -50,23 +53,28 @@ export type KeyScopeView = {
  * everything; actions left out is every action.
  */
 export type KeyScopeInput = {
+  inboxOnly?: boolean;
   products?: string[];
   projects?: string[];
   actions?: string[];
 };
 
-/** True when a key with these actions has the read action; null actions is every action. */
-export const canRead = (key: { actions: ApiKeyAction[] | null }) =>
-  key.actions?.includes("read") ?? true;
+/** True when a key with these actions has the read action; null actions is every action. Inbox-only keys never read products or projects. */
+export const canRead = (key: {
+  actions: ApiKeyAction[] | null;
+  inboxOnly?: boolean;
+}) => (key.inboxOnly ? false : (key.actions?.includes("read") ?? true));
 
 export const scopeView = (scope: KeyScope): KeyScopeView =>
-  scope.products === null
-    ? { products: null, projects: null, actions: scope.actions }
-    : {
-        products: scope.products.map((p) => p.key),
-        projects: scope.projects.map((p) => p.slug),
-        actions: scope.actions,
-      };
+  scope.inboxOnly
+    ? { products: [], projects: [], actions: [], inboxOnly: true }
+    : scope.products === null
+      ? { products: null, projects: null, actions: scope.actions }
+      : {
+          products: scope.products.map((p) => p.key),
+          projects: scope.projects.map((p) => p.slug),
+          actions: scope.actions,
+        };
 
 // trail_<8 hex prefix>_<43 base64url chars of 32 random bytes>; hex keeps `_` out of the prefix
 const keyPattern = /^trail_([0-9a-f]{8})_[A-Za-z0-9_-]{43}$/;
@@ -175,27 +183,74 @@ function projectIdsOf(tx: Tx, slugs: string[] | undefined): string[] | null {
   return found.map((p) => p.id);
 }
 
+function resolveScopeInput(tx: Tx | Db, scope: KeyScopeInput) {
+  if (scope.inboxOnly) {
+    if (
+      (scope.products?.length ?? 0) > 0 ||
+      (scope.projects?.length ?? 0) > 0 ||
+      (scope.actions?.length ?? 0) > 0
+    ) {
+      throw new ValidationError(
+        "an inbox-only key takes no products, projects or actions: leave them out or pass them empty",
+      );
+    }
+    return {
+      inboxOnly: true,
+      actions: null as ApiKeyAction[] | null,
+      productIds: null as string[] | null,
+      projectIds: null as string[] | null,
+    };
+  }
+  return {
+    inboxOnly: false,
+    actions: validActions(scope.actions),
+    productIds: productIdsOf(tx as Tx, scope.products),
+    projectIds: projectIdsOf(tx as Tx, scope.projects),
+  };
+}
+
+/** Validates `scope` against current products, projects and actions without writing. */
+export function validateKeyScope(db: Db | Tx, scope: KeyScopeInput): void {
+  resolveScopeInput(db, scope);
+}
+
+function writeScopeGrants(
+  tx: Tx,
+  keyId: string,
+  productIds: string[] | null,
+  projectIds: string[] | null,
+) {
+  if (productIds?.length) {
+    tx.insert(apiKeyProduct)
+      .values(productIds.map((productId) => ({ apiKeyId: keyId, productId })))
+      .run();
+  }
+  if (projectIds?.length) {
+    tx.insert(apiKeyProject)
+      .values(projectIds.map((projectId) => ({ apiKeyId: keyId, projectId })))
+      .run();
+  }
+}
+
 function mintKey(tx: Tx, actorId: string, scope: KeyScopeInput): string {
-  const actions = validActions(scope.actions);
-  const productIds = productIdsOf(tx, scope.products);
-  const projectIds = projectIdsOf(tx, scope.projects);
+  const { inboxOnly, actions, productIds, projectIds } = resolveScopeInput(
+    tx,
+    scope,
+  );
   const prefix = randomBytes(4).toString("hex");
   const key = `trail_${prefix}_${randomBytes(32).toString("base64url")}`;
   const { id } = tx
     .insert(apiKey)
-    .values({ actorId, prefix, hash: sha256(key).toString("hex"), actions })
+    .values({
+      actorId,
+      prefix,
+      hash: sha256(key).toString("hex"),
+      inboxOnly,
+      actions,
+    })
     .returning({ id: apiKey.id })
     .get();
-  if (productIds !== null) {
-    tx.insert(apiKeyProduct)
-      .values(productIds.map((productId) => ({ apiKeyId: id, productId })))
-      .run();
-  }
-  if (projectIds !== null) {
-    tx.insert(apiKeyProject)
-      .values(projectIds.map((projectId) => ({ apiKeyId: id, projectId })))
-      .run();
-  }
+  writeScopeGrants(tx, id, productIds, projectIds);
   return key;
 }
 
@@ -210,6 +265,48 @@ function botLabelled(tx: Tx, label: string): Actor | undefined {
 const labelTaken = (holder: Actor) =>
   `label "${holder.label}" is already on bot "${holder.displayName}" (${holder.id}): one label names one bot`;
 
+/** Transactional core of `createBot` for callers already inside an immediate write transaction. */
+export function createBotTx(
+  tx: Tx,
+  displayName: string,
+  options: { label?: string; title?: string; scope?: KeyScopeInput } = {},
+): { actor: Actor; key: string } {
+  const name = displayNameOf(displayName);
+  const label = options.label === undefined ? null : labelOf(options.label);
+  const title =
+    options.title === undefined ? null : validBotTitle(options.title);
+  const twin = tx
+    .select()
+    .from(actor)
+    .where(
+      and(
+        eq(actor.kind, "bot"),
+        sql`lower(${actor.displayName}) = lower(${name})`,
+      ),
+    )
+    .get();
+  if (twin) {
+    throw new ConflictError(
+      `a bot named "${twin.displayName}" already exists (${twin.id}), and bot names match ignoring the case of A-Z: pick another name than "${name}", or mint that bot another key with \`trail key create ${twin.label ?? twin.id}\``,
+    );
+  }
+  const holder = label === null ? undefined : botLabelled(tx, label);
+  if (holder) {
+    throw new ConflictError(
+      `${labelTaken(holder)}, so mint that bot another key with \`trail key create ${label}\``,
+    );
+  }
+  const created = tx
+    .insert(actor)
+    .values({ kind: "bot", displayName: name, label, title })
+    .returning()
+    .get();
+  return {
+    actor: created,
+    key: mintKey(tx, created.id, options.scope ?? {}),
+  };
+}
+
 /**
  * Creates a bot and its key, scoped to `options.scope`. The key is returned
  * once and never stored. A bot's name (ignoring the case of A-Z), and its
@@ -218,45 +315,11 @@ const labelTaken = (holder: Actor) =>
 export function createBot(
   db: Db,
   displayName: string,
-  options: { label?: string; scope?: KeyScopeInput } = {},
+  options: { label?: string; title?: string; scope?: KeyScopeInput } = {},
 ): { actor: Actor; key: string } {
-  const name = displayNameOf(displayName);
-  const label = options.label === undefined ? null : labelOf(options.label);
-  return db.transaction(
-    (tx) => {
-      const twin = tx
-        .select()
-        .from(actor)
-        .where(
-          and(
-            eq(actor.kind, "bot"),
-            sql`lower(${actor.displayName}) = lower(${name})`,
-          ),
-        )
-        .get();
-      if (twin) {
-        throw new ConflictError(
-          `a bot named "${twin.displayName}" already exists (${twin.id}), and bot names match ignoring the case of A-Z: pick another name than "${name}", or mint that bot another key with \`trail key create ${twin.label ?? twin.id}\``,
-        );
-      }
-      const holder = label === null ? undefined : botLabelled(tx, label);
-      if (holder) {
-        throw new ConflictError(
-          `${labelTaken(holder)}, so mint that bot another key with \`trail key create ${label}\``,
-        );
-      }
-      const created = tx
-        .insert(actor)
-        .values({ kind: "bot", displayName: name, label })
-        .returning()
-        .get();
-      return {
-        actor: created,
-        key: mintKey(tx, created.id, options.scope ?? {}),
-      };
-    },
-    { behavior: "immediate" },
-  );
+  return db.transaction((tx) => createBotTx(tx, displayName, options), {
+    behavior: "immediate",
+  });
 }
 
 /** The one bot whose label is `ref` or whose name is `ref` ignoring the case of A-Z; two is ambiguous. */
@@ -585,7 +648,19 @@ export type KeyListing = {
 function scopesOf(
   tx: Tx | Db,
   keyIds: string[],
-): Map<string, Pick<KeyScope, "products" | "projects">> {
+): Map<string, Pick<KeyScope, "products" | "projects" | "inboxOnly">> {
+  const inboxOnlyIds = new Set(
+    (keyIds.length === 0
+      ? []
+      : tx
+          .select({ id: apiKey.id, inboxOnly: apiKey.inboxOnly })
+          .from(apiKey)
+          .where(inArray(apiKey.id, keyIds))
+          .all()
+    )
+      .filter((k) => k.inboxOnly)
+      .map((k) => k.id),
+  );
   const products =
     keyIds.length === 0
       ? []
@@ -614,8 +689,15 @@ function scopesOf(
           .where(inArray(apiKeyProject.apiKeyId, keyIds))
           .orderBy(asc(project.slug))
           .all();
-  const scopes = new Map<string, Pick<KeyScope, "products" | "projects">>();
+  const scopes = new Map<
+    string,
+    Pick<KeyScope, "products" | "projects" | "inboxOnly">
+  >();
   for (const keyId of keyIds) {
+    if (inboxOnlyIds.has(keyId)) {
+      scopes.set(keyId, { products: [], projects: [], inboxOnly: true });
+      continue;
+    }
     const own = products.filter((p) => p.keyId === keyId);
     const groups = projects.filter((p) => p.keyId === keyId);
     scopes.set(keyId, {
@@ -633,7 +715,7 @@ function scopesOf(
 export function liveKeyScope(
   db: Db,
   keyId: string,
-): Pick<KeyScope, "products" | "projects"> | undefined {
+): Pick<KeyScope, "products" | "projects" | "inboxOnly"> | undefined {
   const live = db
     .select({ id: apiKey.id })
     .from(apiKey)
@@ -666,7 +748,10 @@ export function listKeys(db: Db): KeyListing[] {
   return rows.map(({ id, actions, ...listing }) => ({
     ...listing,
     scope: scopeView({
-      ...(scopes.get(id) as Pick<KeyScope, "products" | "projects">),
+      ...(scopes.get(id) as Pick<
+        KeyScope,
+        "products" | "projects" | "inboxOnly"
+      >),
       actions,
     }),
   }));
@@ -729,7 +814,7 @@ export function revokeKey(db: Db, prefix: string): RevokedKey {
         tx.update(apiKey).set({ revokedAt }).where(eq(apiKey.id, key.id)).run();
       }
       const left = tx
-        .select({ actions: apiKey.actions })
+        .select({ actions: apiKey.actions, inboxOnly: apiKey.inboxOnly })
         .from(apiKey)
         .where(and(eq(apiKey.actorId, key.actorId), isNull(apiKey.revokedAt)))
         .all();
@@ -746,7 +831,7 @@ export function revokeKey(db: Db, prefix: string): RevokedKey {
         scope: scopeView({
           ...(scopesOf(tx, [key.id]).get(key.id) as Pick<
             KeyScope,
-            "products" | "projects"
+            "products" | "projects" | "inboxOnly"
           >),
           actions: key.actions,
         }),
@@ -763,7 +848,7 @@ export function revokeKey(db: Db, prefix: string): RevokedKey {
 function stoppedWebhooks(
   tx: Tx,
   key: { id: string; actorId: string },
-  left: { actions: ApiKeyAction[] | null }[],
+  left: { actions: ApiKeyAction[] | null; inboxOnly?: boolean }[],
 ): StoppedWebhook[] {
   const unrecorded = isNull(webhookSubscription.apiKeyId);
   const unrecordedStopped =
@@ -811,13 +896,22 @@ export function editKeyScope(
   return db.transaction(
     (tx) => {
       const key = tx
-        .select({ id: apiKey.id, actions: apiKey.actions })
+        .select({
+          id: apiKey.id,
+          inboxOnly: apiKey.inboxOnly,
+          actions: apiKey.actions,
+        })
         .from(apiKey)
         .where(and(eq(apiKey.prefix, prefix), isNull(apiKey.revokedAt)))
         .get();
       if (!key) {
         throw new NotFoundError(
           `no live key with prefix ${prefix}: \`trail key list\` shows each key's prefix`,
+        );
+      }
+      if (key.inboxOnly) {
+        throw new ValidationError(
+          "this key is inbox-only and reaches no products or projects: replace its scope instead of adding or removing product/project grants",
         );
       }
       const current = scopesOf(tx, [key.id]).get(key.id) as Pick<
@@ -880,13 +974,64 @@ export function editKeyScope(
       return scopeView({
         ...(scopesOf(tx, [key.id]).get(key.id) as Pick<
           KeyScope,
-          "products" | "projects"
+          "products" | "projects" | "inboxOnly"
         >),
         actions: key.actions,
       });
     },
     { behavior: "immediate" },
   );
+}
+
+/**
+ * Replaces a live key's scope inside an existing immediate transaction without
+ * rotating the secret or touching its webhook subscriptions.
+ */
+export function replaceKeyScopeTx(
+  tx: Tx,
+  keyId: string,
+  scope: KeyScopeInput,
+): KeyScopeView {
+  const row = tx
+    .select({ id: apiKey.id, revokedAt: apiKey.revokedAt })
+    .from(apiKey)
+    .where(eq(apiKey.id, keyId))
+    .get();
+  if (!row) throw new NotFoundError(`no key ${keyId}`);
+  if (row.revokedAt) {
+    throw new ConflictError(
+      "this API key has been revoked and its scope can no longer be changed",
+    );
+  }
+  const { inboxOnly, actions, productIds, projectIds } = resolveScopeInput(
+    tx,
+    scope,
+  );
+  tx.update(apiKey)
+    .set({ inboxOnly, actions })
+    .where(eq(apiKey.id, keyId))
+    .run();
+  tx.delete(apiKeyProduct).where(eq(apiKeyProduct.apiKeyId, keyId)).run();
+  tx.delete(apiKeyProject).where(eq(apiKeyProject.apiKeyId, keyId)).run();
+  writeScopeGrants(tx, keyId, productIds, projectIds);
+  return scopeView({
+    ...(scopesOf(tx, [keyId]).get(keyId) as Pick<
+      KeyScope,
+      "products" | "projects" | "inboxOnly"
+    >),
+    actions,
+  });
+}
+
+/** Atomically replaces a live key's scope without rotating the key or altering webhooks. */
+export function replaceKeyScope(
+  db: Db,
+  keyId: string,
+  scope: KeyScopeInput,
+): KeyScopeView {
+  return db.transaction((tx) => replaceKeyScopeTx(tx, keyId, scope), {
+    behavior: "immediate",
+  });
 }
 
 function verifiedKey(db: Db, token: string) {
@@ -896,6 +1041,7 @@ function verifiedKey(db: Db, token: string) {
     .select({
       actor,
       id: apiKey.id,
+      inboxOnly: apiKey.inboxOnly,
       actions: apiKey.actions,
       hash: apiKey.hash,
       revokedAt: apiKey.revokedAt,
@@ -922,12 +1068,14 @@ export function authenticateKey(db: Db, token: string): KeyActor | null {
   return {
     ...row.actor,
     keyId: row.id,
-    scope: {
-      ...(scopesOf(db, [row.id]).get(row.id) as Pick<
-        KeyScope,
-        "products" | "projects"
-      >),
-      actions: row.actions,
-    },
+    scope: row.inboxOnly
+      ? { products: [], projects: [], actions: [], inboxOnly: true }
+      : {
+          ...(scopesOf(db, [row.id]).get(row.id) as Pick<
+            KeyScope,
+            "products" | "projects"
+          >),
+          actions: row.actions,
+        },
   };
 }

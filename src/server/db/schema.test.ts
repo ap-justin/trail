@@ -10,6 +10,8 @@ import {
   actor,
   apiKey,
   apiKeyProduct,
+  type BotAccessScopeSpec,
+  botAccessRequest,
   comment,
   idempotencyKey,
   invite,
@@ -1123,4 +1125,193 @@ test("a product repo url is a GitHub repository, or none", () => {
       ),
     ).toBe("no error");
   }
+});
+
+test("an api key defaults to non-inbox-only, and inbox-only keys refuse tracker actions", () => {
+  const standard = db
+    .insert(apiKey)
+    .values({ actorId: bot.id, prefix: "trl_std1", hash: "1".repeat(64) })
+    .returning()
+    .get();
+  const inboxOnly = db
+    .insert(apiKey)
+    .values({
+      actorId: bot.id,
+      prefix: "trl_inb1",
+      hash: "2".repeat(64),
+      inboxOnly: true,
+    })
+    .returning()
+    .get();
+
+  expect(standard.inboxOnly).toBe(false);
+  expect(inboxOnly.inboxOnly).toBe(true);
+  expect(inboxOnly.actions).toBeNull();
+  expect(
+    errorCode(() =>
+      db
+        .insert(apiKey)
+        .values({
+          actorId: bot.id,
+          prefix: "trl_bad1",
+          hash: "3".repeat(64),
+          inboxOnly: true,
+          actions: ["read"],
+        })
+        .run(),
+    ),
+  ).toBe("SQLITE_CONSTRAINT_CHECK");
+});
+
+test("a bot access signup request round-trips through approval and claim", () => {
+  const requestedScope: BotAccessScopeSpec = {
+    inboxOnly: false,
+    products: [proj.id],
+    projects: null,
+    actions: ["read", "issues"],
+  };
+  const approvedScope: BotAccessScopeSpec = {
+    inboxOnly: true,
+    products: null,
+    projects: null,
+    actions: null,
+  };
+  const expiresAt = new Date(Date.now() + 600_000);
+  const created = db
+    .insert(botAccessRequest)
+    .values({
+      kind: "signup",
+      userCode: "ABCD-EFGH",
+      pollTokenHash: "4".repeat(64),
+      requestedName: "signup-bot",
+      requestedLabel: "agent-signup",
+      requestedTitle: "Helper",
+      requestedScope,
+      expiresAt,
+    })
+    .returning()
+    .get();
+
+  expect(created).toMatchObject({
+    kind: "signup",
+    status: "pending",
+    userCode: "ABCD-EFGH",
+    requestedName: "signup-bot",
+    requestedLabel: "agent-signup",
+    requestedTitle: "Helper",
+    approvedName: null,
+    actorId: null,
+    apiKeyId: null,
+    requestedScope,
+    approvedScope: null,
+    decidedByActorId: null,
+    decidedAt: null,
+    claimedAt: null,
+  });
+  expect(created.createdAt).toBeInstanceOf(Date);
+  expect(created.expiresAt.getTime()).toBe(expiresAt.getTime());
+
+  const decidedAt = new Date(Date.now() + 1_000);
+  const approved = db
+    .update(botAccessRequest)
+    .set({
+      status: "approved",
+      approvedName: "signup-bot-renamed",
+      approvedScope,
+      decidedByActorId: human.id,
+      decidedAt,
+    })
+    .where(eq(botAccessRequest.id, created.id))
+    .returning()
+    .get();
+  expect(approved).toMatchObject({
+    status: "approved",
+    approvedName: "signup-bot-renamed",
+    approvedScope,
+    decidedByActorId: human.id,
+    claimedAt: null,
+  });
+
+  const claimedAt = new Date(Date.now() + 2_000);
+  const claimed = db
+    .update(botAccessRequest)
+    .set({
+      status: "claimed",
+      actorId: bot.id,
+      claimedAt,
+    })
+    .where(eq(botAccessRequest.id, created.id))
+    .returning()
+    .get();
+  expect(claimed.status).toBe("claimed");
+  expect(claimed.actorId).toBe(bot.id);
+  expect(claimed.claimedAt?.getTime()).toBe(claimedAt.getTime());
+});
+
+test("a scope-edit request cascades when its key is deleted", () => {
+  const key = db
+    .insert(apiKey)
+    .values({ actorId: bot.id, prefix: "trl_edt1", hash: "5".repeat(64) })
+    .returning()
+    .get();
+  const req = db
+    .insert(botAccessRequest)
+    .values({
+      kind: "scope_edit",
+      userCode: "WXYZ-2345",
+      pollTokenHash: "6".repeat(64),
+      actorId: bot.id,
+      apiKeyId: key.id,
+      requestedScope: { products: [proj.id], actions: ["read", "comments"] },
+      expiresAt: new Date(Date.now() + 600_000),
+    })
+    .returning()
+    .get();
+
+  db.delete(apiKey).where(eq(apiKey.id, key.id)).run();
+  expect(
+    db
+      .select()
+      .from(botAccessRequest)
+      .where(eq(botAccessRequest.id, req.id))
+      .get(),
+  ).toBeUndefined();
+});
+
+test.each([
+  [
+    "by poll token hash",
+    eq(botAccessRequest.pollTokenHash, "4".repeat(64)),
+    "bot_access_request_poll_token_hash_unique",
+  ],
+  [
+    "pending unexpired",
+    and(
+      eq(botAccessRequest.status, "pending"),
+      gt(botAccessRequest.expiresAt, new Date(1_000)),
+    ),
+    "bot_access_request_status_expires_idx",
+  ],
+  [
+    "by user code",
+    eq(botAccessRequest.userCode, "ABCD-EFGH"),
+    "bot_access_request_user_code_idx",
+  ],
+  [
+    "pending by user code",
+    and(
+      eq(botAccessRequest.status, "pending"),
+      eq(botAccessRequest.userCode, "ABCD-EFGH"),
+    ),
+    "bot_access_request_pending_user_code_unique",
+  ],
+  [
+    "by api key",
+    eq(botAccessRequest.apiKeyId, "k1"),
+    "bot_access_request_api_key_idx",
+  ],
+])("bot access request lookup %s reads from its index", (_, where, index) => {
+  const plan = planOf(db.select().from(botAccessRequest).where(where).toSQL());
+  expect(plan).toContain(index);
+  expect(plan).not.toContain("SCAN");
 });

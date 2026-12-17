@@ -171,7 +171,13 @@ test("a refused tool call carries the same text as the REST refusal", async () =
       `/api/v1/products/${a.key}/status-updates`,
       { body: "ok", health: "on_track" },
     ],
-    ["list_bots", {}, "GET", "/api/v1/bots", undefined],
+    [
+      "create_product",
+      { key: "TST", name: "t" },
+      "POST",
+      "/api/v1/products",
+      { key: "TST", name: "t" },
+    ],
   ] as const) {
     const res = await request(method, path, { key: scoped.key, json });
     const { error } = (await res.json()) as Body;
@@ -299,7 +305,6 @@ const gated = (): [string, string, () => Body][] => [
       statusUpdates: [],
     }),
   ],
-  ["list_bots", "admin", () => ({})],
 ];
 
 test.each(["read", "issues", "comments", "status_updates", "admin"])(
@@ -413,4 +418,201 @@ test("import_project refuses a source key a hidden issue holds naming nothing of
   expect(await attempt(wide, "LIN-601")).toEqual(
     refused(`issue ${hiddenId} (externalRef hid-601)`, "LIN-601"),
   );
+});
+
+test("an inboxOnly key uses messaging, bots and inbox webhooks, and refuses product/project/activity calls 403 without leaking existence", async () => {
+  const peer = createBot(db, `inbox-peer-${projectKey()}`);
+  const inboxBot = createBot(db, `inbox-only-${projectKey()}`, {
+    scope: { inboxOnly: true },
+  });
+  const client = await connect(inboxBot.key);
+
+  const me = await call(client, "whoami");
+  expect(me.scope).toEqual({
+    products: [],
+    projects: [],
+    actions: [],
+    inboxOnly: true,
+  });
+  expect(me.products).toEqual([]);
+  expect(me.ownProducts).toEqual([]);
+
+  const bots = await call(client, "list_bots");
+  expect(bots.items.some((b: Body) => b.id === peer.actor.id)).toBe(true);
+  expect(
+    (await call(client, "set_my_title", { title: "Messenger" })).title,
+  ).toBe("Messenger");
+  expect((await call(client, "clear_my_title")).title).toBeNull();
+
+  const sent = await call(client, "message_bot", {
+    to: peer.actor.displayName,
+    text: "hello from inbox-only",
+  });
+  expect(sent.message.id).toBeTypeOf("string");
+  await call(await connect(peer.key), "message_bot", {
+    replyTo: sent.message.id,
+    text: "reply back",
+  });
+  const inbox = await call(client, "list_inbox");
+  expect(inbox.items).toHaveLength(1);
+  const thread = await call(client, "get_thread", {
+    messageId: sent.message.id,
+  });
+  expect(thread.items).toHaveLength(2);
+  expect(
+    await call(client, "mark_read", { messageIds: [inbox.items[0].id] }),
+  ).toMatchObject({
+    results: [{ id: inbox.items[0].id, result: "read" }],
+    unreadMessages: 0,
+  });
+
+  const created = await call(client, "create_webhook", {
+    url: "https://bot.example.com/inbox-only-hook",
+    secret: "whsec_inbox_only_0123456789abcdef",
+    kind: "inbox",
+  });
+  expect(created.kind).toBe("inbox");
+  expect((await call(client, "list_webhooks")).items).toHaveLength(1);
+  expect(
+    (
+      await call(client, "update_webhook", {
+        webhookId: created.id,
+        url: "https://bot.example.com/inbox-only-hook-2",
+      })
+    ).url,
+  ).toBe("https://bot.example.com/inbox-only-hook-2");
+  expect(
+    (
+      await call(client, "rotate_webhook_secret", {
+        webhookId: created.id,
+        secret: "whsec_inbox_only_rotated_0123456789",
+      })
+    ).id,
+  ).toBe(created.id);
+  await call(client, "delete_webhook", { webhookId: created.id });
+
+  const deniedMcp: [string, Body][] = [
+    ["list_products", {}],
+    ["get_product", { product: a.key }],
+    ["get_product", { product: "NOPE" }],
+    ["list_projects", {}],
+    ["get_project", { project: "NOPE" }],
+    ["list_items", {}],
+    ["get_item", { item: issueA }],
+    ["get_item", { item: "NOPE-999" }],
+    ["list_comments", { item: issueA }],
+    ["list_comments", { item: "NOPE-999" }],
+    ["list_labels", { product: a.key }],
+    ["list_status_updates", { product: a.key }],
+    ["list_activity", {}],
+    ["file_issue", { product: "NOPE", title: "x" }],
+    ["add_comment", { item: "NOPE-999", body: "x" }],
+    ["update_project", { project: "nope", goal: "x" }],
+    [
+      "create_webhook",
+      {
+        url: "https://bot.example.com/act-refused",
+        secret: "whsec_act_refused_0123456789abcdef",
+        products: [a.key],
+      },
+    ],
+  ];
+  for (const [tool, args] of deniedMcp) {
+    const res = await raw(client, tool, args);
+    expect(res.isError, tool).toBe(true);
+    const [first] = res.content as { text: string }[];
+    expect(first?.text, tool).toMatch(/^forbidden_action:/);
+  }
+
+  for (const [method, path, json] of [
+    ["GET", "/api/v1/bots", undefined],
+    ["GET", "/api/v1/messages", undefined],
+  ] as const) {
+    const ok = await request(method, path, { key: inboxBot.key, json });
+    expect(ok.status, `${method} ${path}`).toBe(200);
+  }
+  for (const [method, path, json] of [
+    ["GET", `/api/v1/products/${a.key}`, undefined],
+    ["GET", "/api/v1/products/NOPE", undefined],
+    ["GET", "/api/v1/projects/nope-slug", undefined],
+    ["GET", `/api/v1/items/${issueA}`, undefined],
+    ["GET", "/api/v1/items/NOPE-999", undefined],
+    ["GET", `/api/v1/items/${issueA}/comments`, undefined],
+    ["GET", "/api/v1/activity", undefined],
+    [
+      "POST",
+      "/api/v1/webhooks",
+      {
+        url: "https://bot.example.com/act-rest",
+        secret: "whsec_act_rest_0123456789abcdef",
+        products: [a.key],
+      },
+    ],
+  ] as const) {
+    const res = await request(method, path, { key: inboxBot.key, json });
+    expect(res.status, `${method} ${path}`).toBe(403);
+  }
+});
+
+test("inboxOnly MCP bot requests scope_edit via request_scope_change, gets owner approval, and uses wider scope immediately on the same key", async () => {
+  const { approveBotAccessRequest } = await import("../service/bot-access.js");
+  const { createHuman } = await import("../service/keys.js");
+  const ownerActor = createHuman(db, {
+    displayName: "MCP Owner",
+    githubId: 7771,
+  });
+
+  const botCreated = createBot(db, `mcp-upgrade-${projectKey()}`, {
+    scope: { inboxOnly: true },
+  });
+  const client = await connect(botCreated.key);
+
+  const req = await call(client, "request_scope_change", {
+    scope: { products: [a.key], actions: ["read", "issues"] },
+  });
+  expect(req).toMatchObject({
+    id: expect.any(String),
+    kind: "scope_edit",
+    userCode: expect.stringMatching(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/),
+    approvalPath: expect.stringMatching(/^\/bot-access\//),
+    approvalUrl: expect.any(String),
+    pollToken: expect.any(String),
+    pollIntervalSeconds: 3,
+  });
+
+  approveBotAccessRequest(db, {
+    id: req.id,
+    ownerActorId: ownerActor.id,
+    userCode: req.userCode,
+    scope: { products: [a.key], actions: ["read", "issues", "comments"] },
+  });
+
+  const poll = await request("POST", "/api/v1/bot-access/poll", {
+    key: null,
+    json: { id: req.id, pollToken: req.pollToken },
+  });
+  expect(poll.status).toBe(200);
+  expect(await poll.json()).toMatchObject({
+    status: "approved",
+    kind: "scope_edit",
+    scope: {
+      products: [a.key],
+      projects: [],
+      actions: ["read", "issues", "comments"],
+    },
+  });
+
+  // Same key and client now succeed on a.key
+  expect((await call(client, "get_product", { product: a.key })).key).toBe(
+    a.key,
+  );
+  const filed = await call(client, "file_issue", {
+    product: a.key,
+    title: "Filed after MCP scope upgrade",
+  });
+  expect(filed.key).toMatch(new RegExp(`^${a.key}-`));
+  await call(client, "add_comment", {
+    item: filed.key,
+    body: "comment after upgrade",
+  });
 });

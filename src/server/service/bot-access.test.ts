@@ -1,0 +1,483 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { migrate, openDatabase } from "../db/client.js";
+import { actor, botAccessRequest, product, project } from "../db/schema.js";
+import {
+  approveBotAccessRequest,
+  createBotAccessScopeEditRequest,
+  createBotAccessSignupRequest,
+  denyBotAccessRequest,
+  getBotAccessRequestForOwner,
+  pollBotAccessRequest,
+} from "./bot-access.js";
+import {
+  ConflictError,
+  GoneError,
+  NotFoundError,
+  ValidationError,
+} from "./errors.js";
+import { authenticateKey, createBot, createHuman, revokeKey } from "./keys.js";
+
+const dir = mkdtempSync(join(tmpdir(), "trail-bot-access-svc-"));
+const db = openDatabase(join(dir, "trail.db"));
+migrate(db);
+
+let ownerId = "";
+
+beforeAll(() => {
+  const owner = createHuman(db, { displayName: "Justin", githubId: 1 });
+  db.update(actor).set({ isOwner: true }).where(eq(actor.id, owner.id)).run();
+  ownerId = owner.id;
+
+  const seeder = createBot(db, "seeder").actor;
+  db.insert(product)
+    .values({
+      key: "BGP",
+      name: "Better Giving Platform",
+      ownerId: seeder.id,
+      createdBy: seeder.id,
+    })
+    .run();
+  db.insert(product)
+    .values({
+      key: "TRL",
+      name: "Trail",
+      ownerId: seeder.id,
+      createdBy: seeder.id,
+    })
+    .run();
+  db.insert(project)
+    .values({
+      slug: "launch-q4",
+      name: "Launch Q4",
+      leadId: seeder.id,
+      createdBy: seeder.id,
+    })
+    .run();
+});
+
+afterAll(() => {
+  db.$client.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe("bot-access signup flow", () => {
+  test("signup defaults to inboxOnly, never leaks userCode or pollTokenHash to owner, claims one-time key, and returns 410 on second poll", () => {
+    let nowMs = Date.UTC(2026, 11, 17, 12, 0, 0);
+    const now = () => new Date(nowMs);
+
+    const created = createBotAccessSignupRequest(
+      db,
+      {
+        name: "  New Helper  ",
+        label: "new-helper",
+        title: "Inbox assistant",
+      },
+      { now, publicUrl: "https://trail.example.com/" },
+    );
+    expect(created.kind).toBe("signup");
+    expect(created.userCode).toMatch(
+      /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/,
+    );
+    expect(created.approvalPath).toBe(`/bot-access/${created.id}`);
+    expect(created.approvalUrl).toBe(
+      `https://trail.example.com/bot-access/${created.id}`,
+    );
+    expect(created.pollToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(created.pollIntervalSeconds).toBe(3);
+    expect(created.expiresAt.getTime()).toBe(nowMs + 10 * 60_000);
+
+    // Owner view hides userCode & pollTokenHash, shows inboxOnly requested scope and available choices
+    const ownerView = getBotAccessRequestForOwner(db, created.id, { now });
+    expect(ownerView).toEqual({
+      id: created.id,
+      kind: "signup",
+      status: "pending",
+      expired: false,
+      expiresAt: created.expiresAt,
+      createdAt: expect.any(Date),
+      decidedAt: null,
+      bot: {
+        id: null,
+        name: "New Helper",
+        label: "new-helper",
+        title: "Inbox assistant",
+        keyPrefix: null,
+        currentScope: null,
+      },
+      requestedScope: {
+        products: [],
+        projects: [],
+        actions: [],
+        inboxOnly: true,
+      },
+      approvedName: null,
+      approvedScope: null,
+      availableProducts: [
+        { key: "BGP", name: "Better Giving Platform", kind: "product" },
+        { key: "TRL", name: "Trail", kind: "product" },
+      ],
+      availableProjects: [{ slug: "launch-q4", name: "Launch Q4" }],
+    });
+    expect("userCode" in ownerView).toBe(false);
+    expect("pollTokenHash" in ownerView).toBe(false);
+
+    // Pending poll
+    expect(
+      pollBotAccessRequest(
+        db,
+        { id: created.id, pollToken: created.pollToken },
+        { now },
+      ),
+    ).toEqual({
+      status: "pending",
+      expiresAt: created.expiresAt,
+    });
+
+    // Wrong pollToken looks identical to missing id (404)
+    expect(() =>
+      pollBotAccessRequest(
+        db,
+        { id: created.id, pollToken: "wrong-token" },
+        { now },
+      ),
+    ).toThrow(NotFoundError);
+    expect(() =>
+      pollBotAccessRequest(
+        db,
+        { id: "nonexistent", pollToken: created.pollToken },
+        { now },
+      ),
+    ).toThrow(NotFoundError);
+
+    // Approve with lowercase unhyphenated userCode and edited name
+    nowMs += 5_000;
+    const normalizedInput = created.userCode.replace("-", "").toLowerCase();
+    const approvedView = approveBotAccessRequest(
+      db,
+      {
+        id: created.id,
+        ownerActorId: ownerId,
+        userCode: ` ${normalizedInput.slice(0, 4)} ${normalizedInput.slice(4)} `,
+        name: "Renamed Helper",
+      },
+      { now },
+    );
+    expect(approvedView.status).toBe("approved");
+    expect(approvedView.approvedName).toBe("Renamed Helper");
+    expect(approvedView.approvedScope).toEqual({
+      products: [],
+      projects: [],
+      actions: [],
+      inboxOnly: true,
+    });
+    // Raw key is never stored in DB
+    const row = db
+      .select()
+      .from(botAccessRequest)
+      .where(eq(botAccessRequest.id, created.id))
+      .get();
+    expect(row?.actorId).toBeNull();
+
+    // First poll claims and returns one-time key
+    nowMs += 1_000;
+    const claimed = pollBotAccessRequest(
+      db,
+      { id: created.id, pollToken: created.pollToken },
+      { now },
+    );
+    expect(claimed).toEqual({
+      status: "approved",
+      kind: "signup",
+      key: expect.stringMatching(/^trail_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/),
+      bot: {
+        id: expect.any(String),
+        name: "Renamed Helper",
+        label: "new-helper",
+        title: "Inbox assistant",
+      },
+      scope: {
+        products: [],
+        projects: [],
+        actions: [],
+        inboxOnly: true,
+      },
+    });
+    if (claimed.status !== "approved" || !claimed.key) {
+      throw new Error("expected approved key");
+    }
+    expect(authenticateKey(db, claimed.key)?.scope).toEqual({
+      products: [],
+      projects: [],
+      actions: [],
+      inboxOnly: true,
+    });
+
+    // Second poll throws GoneError (already_claimed)
+    expect(() =>
+      pollBotAccessRequest(
+        db,
+        { id: created.id, pollToken: created.pollToken },
+        { now },
+      ),
+    ).toThrow(GoneError);
+  });
+
+  test("scope_edit updates key scope in place on approval, supports owner editing scope, and blocks if key revoked", () => {
+    const nowMs = Date.UTC(2026, 11, 17, 13, 0, 0);
+    const now = () => new Date(nowMs);
+    const { actor: bot, key } = createBot(db, "Scope Upgrade Bot", {
+      title: "Upgrader",
+      scope: { inboxOnly: true },
+    });
+    const caller = authenticateKey(db, key);
+    if (!caller) throw new Error("expected authenticated key");
+
+    const req = createBotAccessScopeEditRequest(
+      db,
+      caller,
+      { scope: { products: ["bgp"], actions: ["read", "issues"] } },
+      { now },
+    );
+    expect(req.approvalUrl).toBe(`/bot-access/${req.id}`);
+
+    const ownerView = getBotAccessRequestForOwner(db, req.id, { now });
+    expect(ownerView.kind).toBe("scope_edit");
+    expect(ownerView.bot).toEqual({
+      id: bot.id,
+      name: "Scope Upgrade Bot",
+      label: null,
+      title: "Upgrader",
+      keyPrefix: key.slice(6, 14),
+      currentScope: {
+        products: [],
+        projects: [],
+        actions: [],
+        inboxOnly: true,
+      },
+    });
+    expect(ownerView.requestedScope).toEqual({
+      products: ["BGP"],
+      projects: [],
+      actions: ["read", "issues"],
+    });
+
+    const approved = approveBotAccessRequest(
+      db,
+      {
+        id: req.id,
+        ownerActorId: ownerId,
+        userCode: req.userCode,
+        scope: {
+          products: ["BGP", "TRL"],
+          actions: ["read", "issues", "comments"],
+        },
+      },
+      { now },
+    );
+    expect(approved.approvedScope).toEqual({
+      products: ["BGP", "TRL"],
+      projects: [],
+      actions: ["read", "issues", "comments"],
+    });
+    expect(authenticateKey(db, key)?.scope).toMatchObject({
+      products: [{ key: "BGP" }, { key: "TRL" }],
+      projects: [],
+      actions: ["read", "issues", "comments"],
+    });
+
+    const polled = pollBotAccessRequest(
+      db,
+      { id: req.id, pollToken: req.pollToken },
+      { now },
+    );
+    expect(polled).toEqual({
+      status: "approved",
+      kind: "scope_edit",
+      bot: {
+        id: bot.id,
+        name: "Scope Upgrade Bot",
+        label: null,
+        title: "Upgrader",
+      },
+      scope: {
+        products: ["BGP", "TRL"],
+        projects: [],
+        actions: ["read", "issues", "comments"],
+      },
+    });
+    expect("key" in polled).toBe(false);
+
+    // Revoked key between request creation and approval -> ConflictError 409
+    const { key: doomedKey } = createBot(db, "Doomed Scope Edit", {
+      scope: { inboxOnly: true },
+    });
+    const doomedCaller = authenticateKey(db, doomedKey);
+    if (!doomedCaller) throw new Error("expected authenticated doomed key");
+    const doomedReq = createBotAccessScopeEditRequest(
+      db,
+      doomedCaller,
+      { scope: { products: ["BGP"], actions: ["read"] } },
+      { now },
+    );
+    revokeKey(db, doomedKey.slice(6, 14));
+    expect(() =>
+      approveBotAccessRequest(
+        db,
+        {
+          id: doomedReq.id,
+          ownerActorId: ownerId,
+          userCode: doomedReq.userCode,
+        },
+        { now },
+      ),
+    ).toThrow(ConflictError);
+  });
+
+  test("handles code collision retry, name/label 409s, wrong userCode, denial, expiry, and invalid scope inputs", () => {
+    let nowMs = Date.UTC(2026, 11, 17, 14, 0, 0);
+    const now = () => new Date(nowMs);
+    createBot(db, "Existing Bot", { label: "taken-label" });
+
+    // User code collision retry while pending
+    let calls = 0;
+    const seq = ["AAAA-BBBB", "AAAA-BBBB", "CCCC-DDDD"];
+    const nextCode = () => seq[calls++] ?? "ZZZZ-9999";
+    const first = createBotAccessSignupRequest(
+      db,
+      { name: "Existing Bot" },
+      { now, generateUserCode: nextCode },
+    );
+    const second = createBotAccessSignupRequest(
+      db,
+      { name: "Other Bot", label: "taken-label" },
+      { now, generateUserCode: nextCode },
+    );
+    expect(first.userCode).toBe("AAAA-BBBB");
+    expect(second.userCode).toBe("CCCC-DDDD");
+
+    // Wrong userCode throws ValidationError with code invalid_user_code
+    try {
+      approveBotAccessRequest(
+        db,
+        { id: first.id, ownerActorId: ownerId, userCode: "ZZZZ-9999" },
+        { now },
+      );
+      expect.unreachable();
+    } catch (err) {
+      expect(err).toBeInstanceOf(ValidationError);
+      expect((err as ValidationError).code).toBe("invalid_user_code");
+    }
+
+    // Duplicate name (case-insensitive) throws 409 ConflictError so owner can rename on approval
+    expect(() =>
+      approveBotAccessRequest(
+        db,
+        {
+          id: first.id,
+          ownerActorId: ownerId,
+          userCode: first.userCode,
+          name: "existing bot",
+        },
+        { now },
+      ),
+    ).toThrow(ConflictError);
+    // Duplicate label also throws 409 ConflictError
+    expect(() =>
+      approveBotAccessRequest(
+        db,
+        { id: second.id, ownerActorId: ownerId, userCode: second.userCode },
+        { now },
+      ),
+    ).toThrow(ConflictError);
+
+    // Renaming resolves collision cleanly
+    const renamed = approveBotAccessRequest(
+      db,
+      {
+        id: first.id,
+        ownerActorId: ownerId,
+        userCode: first.userCode,
+        name: "Brand New Bot",
+      },
+      { now },
+    );
+    expect(renamed.approvedName).toBe("Brand New Bot");
+    // Already decided -> 409
+    expect(() =>
+      denyBotAccessRequest(
+        db,
+        { id: first.id, ownerActorId: ownerId },
+        { now },
+      ),
+    ).toThrow(ConflictError);
+
+    // Deny flow
+    const deniedReq = createBotAccessSignupRequest(
+      db,
+      { name: "Denied Bot" },
+      { now },
+    );
+    const deniedView = denyBotAccessRequest(
+      db,
+      { id: deniedReq.id, ownerActorId: ownerId },
+      { now },
+    );
+    expect(deniedView.status).toBe("denied");
+    expect(
+      pollBotAccessRequest(
+        db,
+        { id: deniedReq.id, pollToken: deniedReq.pollToken },
+        { now },
+      ),
+    ).toEqual({ status: "denied" });
+
+    // Expiry exact boundary (expiresAt <= now)
+    const expReq = createBotAccessSignupRequest(
+      db,
+      { name: "Expiring Bot" },
+      { now },
+    );
+    nowMs += 10 * 60_000;
+    expect(getBotAccessRequestForOwner(db, expReq.id, { now }).expired).toBe(
+      true,
+    );
+    expect(
+      pollBotAccessRequest(
+        db,
+        { id: expReq.id, pollToken: expReq.pollToken },
+        { now },
+      ),
+    ).toEqual({ status: "expired" });
+    expect(() =>
+      approveBotAccessRequest(
+        db,
+        { id: expReq.id, ownerActorId: ownerId, userCode: expReq.userCode },
+        { now },
+      ),
+    ).toThrow(GoneError);
+    expect(() =>
+      denyBotAccessRequest(
+        db,
+        { id: expReq.id, ownerActorId: ownerId },
+        { now },
+      ),
+    ).toThrow(GoneError);
+
+    // Invalid scopes rejected at request time
+    for (const scope of [
+      { inboxOnly: true, products: ["BGP"] },
+      { products: [], projects: [] },
+      { products: null, projects: ["launch-q4"] },
+      { products: ["NOPE"] },
+      { projects: ["no-such-project"] },
+    ]) {
+      expect(() =>
+        createBotAccessSignupRequest(db, { name: "Bad Scope", scope }, { now }),
+      ).toThrow(ValidationError);
+    }
+  });
+});

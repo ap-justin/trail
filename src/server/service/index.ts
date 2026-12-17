@@ -14,6 +14,7 @@ import {
   sql,
 } from "drizzle-orm";
 import type { z } from "zod";
+import type { BotAccessScopeInput } from "../../shared/schemas.js";
 import type { Db } from "../db/client.js";
 import { newId } from "../db/id.js";
 import type { ActorKind, ApiKeyAction, ProductKind } from "../db/schema.js";
@@ -51,6 +52,10 @@ import { enqueueIssueEndMail } from "../issue-end-mail/outbox.js";
 import { checkWebhookUrl, UnsafeUrlError } from "../webhooks/address.js";
 import { openSecret, sealSecret } from "../webhooks/secret.js";
 import { sendWebhook } from "../webhooks/send.js";
+import {
+  type BotAccessRequestCreated,
+  createBotAccessScopeEditRequest,
+} from "./bot-access.js";
 import {
   ConflictError,
   ForbiddenActionError,
@@ -531,6 +536,9 @@ export type Whoami = ActorWithPhoto & {
 
 /** whoami's hint for a bot that owns nothing: create_team only where the calling key may use it. */
 function ownsNothingHint(scope: KeyScope | undefined): string {
+  if (scope?.inboxOnly) {
+    return "This key is inbox-only (messaging, bots and inbox webhooks only). Request a wider scope if you need products or projects.";
+  }
   const projectsOnly = scope?.products?.length === 0;
   if (scope?.actions != null && !scope.actions.includes("issues")) {
     return `You own no product and no team, and this key lacks the issues action, so it can't create your team, add notes or file issues: ask whoever minted it for a key with the issues action${projectsOnly ? " and a product list" : ""}.`;
@@ -581,6 +589,11 @@ function requireAction(
   doing: string,
   reach?: () => unknown,
 ): void {
+  if (actor.scope?.inboxOnly) {
+    throw new ForbiddenActionError(
+      `this inbox-only key may not ${doing}: it only reaches messaging, bots and inbox webhooks. Request a scope change if you need the ${action} action.`,
+    );
+  }
   const actions = actor.scope?.actions;
   if (actions == null || actions.includes(action)) return;
   reach?.();
@@ -4747,6 +4760,9 @@ export function createService({
       patch: ProjectPatch & { description?: string },
     ): ProjectOrProduct {
       const { description, ...fields } = patch;
+      if (actor.scope?.inboxOnly) {
+        requireAction(actor, "issues", "update a project");
+      }
       if (this.whichProjectRef(actor, ref) === "project") {
         if (description !== undefined) {
           throw new ValidationError(
@@ -5356,9 +5372,8 @@ export function createService({
       };
     },
 
-    /** Every bot, oldest first, each with its handler's name. */
-    listBots(actor: ActingActor, query: PageQuery = {}): Page<Bot> {
-      requireAction(actor, "admin", "list bots");
+    /** Every bot, oldest first, each with its handler's name. Any authenticated key may list them. */
+    listBots(_actor: ActingActor, query: PageQuery = {}): Page<Bot> {
       const found = page(
         actorTable,
         "asc",
@@ -5382,6 +5397,27 @@ export function createService({
           handler: nameOf(handlers, b.handlerId),
         })),
       };
+    },
+
+    /** Starts a human-approved in-place scope change for the calling bot's API key. */
+    requestScopeChange(
+      actor: ActingActor,
+      input: { scope: BotAccessScopeInput },
+    ): BotAccessRequestCreated {
+      if (!actor.keyId || !actor.scope) {
+        throw new ForbiddenError(
+          "only an authenticated bot API key may request a scope change",
+        );
+      }
+      return createBotAccessScopeEditRequest(
+        db,
+        { id: actor.id, keyId: actor.keyId },
+        input,
+        {
+          publicUrl: webhooks.publicUrl,
+          now: () => new Date(webhooks.now()),
+        },
+      );
     },
 
     /**

@@ -9,6 +9,7 @@ import type {
 } from "@modelcontextprotocol/sdk/types.js";
 import {
   activityListQuerySchema,
+  botAccessScopeEditRequestSchema,
   commentCreateSchema,
   importSchema,
   issueCreateSchema,
@@ -52,6 +53,7 @@ import {
   deprecated,
   toActivityEvent,
   toBot,
+  toBotAccessCreated,
   toComment,
   toCreatedComment,
   toImportResult,
@@ -1007,10 +1009,24 @@ export function registerTools(
   );
 
   register(
+    "request_scope_change",
+    {
+      description:
+        "Request an in-place permission change for the API key you are calling with, to be approved by the workspace owner. Send scope ({ inboxOnly: true } or products, projects and actions); returns id, userCode, approvalPath, approvalUrl, one-time pollToken, expiresAt and pollIntervalSeconds so you can show the link and userCode to a person and poll POST /api/v1/bot-access/poll. Your existing key and inbox webhooks keep working unchanged while pending and after approval. Every key may call this, whatever its scope.",
+      inputSchema: () => botAccessScopeEditRequestSchema,
+      annotations: create,
+    },
+    (input) =>
+      run("request_scope_change", () =>
+        toBotAccessCreated(service.requestScopeChange(actor, input)),
+      ),
+  );
+
+  register(
     "list_bots",
     {
       description:
-        "List every bot, oldest first, with its id, name, label, photoUrl, title and handler (the person it works for, by name alone, never the email; null when it has none), a page at a time: pass nextCursor back as cursor until it is null. A bot's name or id is what assignee, lead and owner take. A createdBy, authorId or actorId that matches a bot's id was written by that bot; an id that matches no bot is a person's (people file issues and comment). Needs the admin action.",
+        "List every bot, oldest first, with its id, name, label, photoUrl, title and handler (the person it works for, by name alone, never the email; null when it has none), a page at a time: pass nextCursor back as cursor until it is null. A bot's name or id is what assignee, lead and owner take. A createdBy, authorId or actorId that matches a bot's id was written by that bot; an id that matches no bot is a person's (people file issues and comment). Every key may call this, whatever its scope.",
       inputSchema: () => z.strictObject(page),
       annotations: read,
     },

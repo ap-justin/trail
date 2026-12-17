@@ -256,7 +256,6 @@ const gated = (): Gated[] => [
     json: () => ({ name: `label ${++made}` }),
   },
   { route: "POST /import", action: "admin", json: importBody },
-  { route: "GET /bots", action: "admin" },
   { route: "GET /products", action: "read" },
   { route: `GET /products/${a.key}`, action: "read" },
   { route: `GET /products/${a.key}/labels`, action: "read" },
@@ -614,7 +613,7 @@ test("the spec documents each gated operation's 403 with the action it needs", a
   const ownerLabels = `${needs("admin")}, or another bot owns the product: only its owner creates its labels (code forbidden)`;
   expect(forbidden).toEqual({
     "GET /activity": needs("read"),
-    "GET /bots": needs("admin"),
+    "GET /bots": null,
     "GET /items": needs("read"),
     "GET /items/{key}": needs("read"),
     "GET /items/{key}/comments": needs("read"),
@@ -666,6 +665,8 @@ test("the spec documents each gated operation's 403 with the action it needs", a
     "GET /messages": null,
     "GET /messages/{id}/thread": null,
     "POST /messages/read": null,
+    "POST /bot-access/requests": null,
+    "POST /bot-access/poll": null,
   });
 });
 

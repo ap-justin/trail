@@ -8,19 +8,24 @@ import { migrate, openDatabase } from "../db/client.js";
 import {
   actor,
   apiKey,
+  apiKeyProduct,
+  apiKeyProject,
   product,
   project,
   webhookSubscription,
 } from "../db/schema.js";
-import { NotFoundError, ValidationError } from "./errors.js";
+import { ConflictError, NotFoundError, ValidationError } from "./errors.js";
 import {
   authenticateKey,
+  canRead,
   clearHandlersOfInvite,
   createBot,
   createHuman,
   createKey,
   editKeyScope,
   listKeys,
+  liveKeyScope,
+  replaceKeyScope,
   resolveKey,
   revokeKey,
 } from "./keys.js";
@@ -681,5 +686,240 @@ describe("clearHandlersOfInvite", () => {
     // the same bot is cleared once the invite names the person
     clear({ githubId: 41004, email: null });
     expect(handlerOfBot(keptBot)).toBeNull();
+  });
+});
+
+describe("inboxOnly keys and createBot title", () => {
+  const owner = createBot(db, "inbox owner").actor;
+
+  beforeAll(() => {
+    db.insert(product)
+      .values({
+        key: "IBX",
+        name: "Inbox Test Product",
+        ownerId: owner.id,
+        createdBy: owner.id,
+      })
+      .onConflictDoNothing()
+      .run();
+    db.insert(project)
+      .values({
+        slug: "inbox-proj",
+        name: "Inbox Proj",
+        leadId: owner.id,
+        createdBy: owner.id,
+      })
+      .onConflictDoNothing()
+      .run();
+  });
+
+  test("createBot stores optional title and validates it via validBotTitle", () => {
+    const { actor: bot } = createBot(db, "titled bot", {
+      title: "  Release   helper ",
+    });
+    expect(bot.title).toBe("Release   helper");
+    expect(() => createBot(db, "bad title bot", { title: "   " })).toThrow(
+      ValidationError,
+    );
+  });
+
+  test("createBot with inboxOnly stores inboxOnly=true, actions=null, zero grants, and resolves empty inbox-only scope", () => {
+    const { actor: bot, key } = createBot(db, "inbox-only bot", {
+      scope: { inboxOnly: true, products: [], projects: [], actions: [] },
+    });
+    const row = db
+      .select()
+      .from(apiKey)
+      .where(eq(apiKey.actorId, bot.id))
+      .get();
+    if (!row) throw new Error("expected api key row");
+    expect(row.inboxOnly).toBe(true);
+    expect(row.actions).toBeNull();
+    expect(
+      db
+        .select()
+        .from(apiKeyProduct)
+        .where(eq(apiKeyProduct.apiKeyId, row.id))
+        .all(),
+    ).toEqual([]);
+    expect(
+      db
+        .select()
+        .from(apiKeyProject)
+        .where(eq(apiKeyProject.apiKeyId, row.id))
+        .all(),
+    ).toEqual([]);
+
+    expect(authenticateKey(db, key)?.scope).toEqual({
+      products: [],
+      projects: [],
+      actions: [],
+      inboxOnly: true,
+    });
+    expect(liveKeyScope(db, row.id)).toEqual({
+      products: [],
+      projects: [],
+      inboxOnly: true,
+    });
+    expect(listKeys(db).find((k) => k.prefix === row.prefix)?.scope).toEqual({
+      products: [],
+      projects: [],
+      actions: [],
+      inboxOnly: true,
+    });
+    expect(canRead({ actions: null, inboxOnly: true })).toBe(false);
+    expect(() =>
+      editKeyScope(db, row.prefix, { addProducts: ["IBX"] }),
+    ).toThrow(ValidationError);
+    expect(revokeKey(db, row.prefix)).toMatchObject({
+      scope: { products: [], projects: [], actions: [], inboxOnly: true },
+      liveKeyCanRead: false,
+    });
+  });
+
+  test("inboxOnly rejects non-empty products, projects, or actions", () => {
+    expect(() =>
+      createBot(db, "bad inbox 1", {
+        scope: { inboxOnly: true, products: ["IBX"] },
+      }),
+    ).toThrow(ValidationError);
+    expect(() =>
+      createBot(db, "bad inbox 2", {
+        scope: { inboxOnly: true, projects: ["inbox-proj"] },
+      }),
+    ).toThrow(ValidationError);
+    expect(() =>
+      createBot(db, "bad inbox 3", {
+        scope: { inboxOnly: true, actions: ["read"] },
+      }),
+    ).toThrow(ValidationError);
+  });
+
+  test("revokeKey does not count an inboxOnly sibling key as liveKeyCanRead", () => {
+    const { actor: bot, key: wider } = createBot(db, "sibling-check", {
+      scope: { products: ["IBX"] },
+    });
+    createKey(db, bot.id, { inboxOnly: true });
+    const widerPrefix = wider.slice(6, 14);
+    expect(revokeKey(db, widerPrefix)).toMatchObject({
+      liveKeysLeft: true,
+      liveKeyCanRead: false,
+    });
+  });
+
+  test("replaceKeyScope transitions between inboxOnly, scoped, and unrestricted while keeping key and webhooks intact", () => {
+    const { actor: bot, key } = createBot(db, "replaceable-bot", {
+      scope: { inboxOnly: true },
+    });
+    const keyRow = db
+      .select()
+      .from(apiKey)
+      .where(eq(apiKey.actorId, bot.id))
+      .get();
+    if (!keyRow) throw new Error("expected key row");
+    const hook = db
+      .insert(webhookSubscription)
+      .values({
+        actorId: bot.id,
+        apiKeyId: keyRow.id,
+        kind: "inbox",
+        url: "https://example.com/inbox-keep",
+        secretCipher: "sealed",
+      })
+      .returning()
+      .get();
+
+    // inboxOnly -> product + actions
+    expect(
+      replaceKeyScope(db, keyRow.id, {
+        products: ["IBX"],
+        actions: ["read", "issues", "comments"],
+      }),
+    ).toEqual({
+      products: ["IBX"],
+      projects: [],
+      actions: ["read", "issues", "comments"],
+    });
+    expect(authenticateKey(db, key)?.scope).toMatchObject({
+      products: [{ key: "IBX" }],
+      projects: [],
+      actions: ["read", "issues", "comments"],
+    });
+
+    // product + actions -> project-only
+    expect(
+      replaceKeyScope(db, keyRow.id, { projects: ["inbox-proj"] }),
+    ).toEqual({
+      products: [],
+      projects: ["inbox-proj"],
+      actions: null,
+    });
+
+    // project-only -> unrestricted
+    expect(replaceKeyScope(db, keyRow.id, {})).toEqual({
+      products: null,
+      projects: null,
+      actions: null,
+    });
+
+    // unrestricted -> inboxOnly
+    expect(replaceKeyScope(db, keyRow.id, { inboxOnly: true })).toEqual({
+      products: [],
+      projects: [],
+      actions: [],
+      inboxOnly: true,
+    });
+    expect(
+      db
+        .select()
+        .from(apiKeyProduct)
+        .where(eq(apiKeyProduct.apiKeyId, keyRow.id))
+        .all(),
+    ).toEqual([]);
+
+    // Same key string & inbox webhook preserved untouched
+    const updatedRow = db
+      .select()
+      .from(apiKey)
+      .where(eq(apiKey.id, keyRow.id))
+      .get();
+    expect(updatedRow?.prefix).toBe(keyRow.prefix);
+    expect(updatedRow?.hash).toBe(keyRow.hash);
+    expect(
+      db
+        .select()
+        .from(webhookSubscription)
+        .where(eq(webhookSubscription.id, hook.id))
+        .get()?.apiKeyId,
+    ).toBe(keyRow.id);
+  });
+
+  test("replaceKeyScope rejects missing keys (NotFoundError), revoked keys (ConflictError), and invalid scopes atomically", () => {
+    expect(() => replaceKeyScope(db, "missing-key-id", {})).toThrow(
+      NotFoundError,
+    );
+
+    const { actor: bot, key } = createBot(db, "revoked-replace-bot", {
+      scope: { inboxOnly: true },
+    });
+    const keyRow = db
+      .select()
+      .from(apiKey)
+      .where(eq(apiKey.actorId, bot.id))
+      .get();
+    if (!keyRow) throw new Error("expected key row for revoke check");
+
+    expect(() =>
+      replaceKeyScope(db, keyRow.id, {
+        inboxOnly: true,
+        products: ["IBX"],
+      }),
+    ).toThrow(ValidationError);
+    expect(authenticateKey(db, key)?.scope).toMatchObject({ inboxOnly: true });
+
+    revokeKey(db, keyRow.prefix);
+    expect(() => replaceKeyScope(db, keyRow.id, { products: ["IBX"] })).toThrow(
+      ConflictError,
+    );
   });
 });

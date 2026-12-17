@@ -3,6 +3,8 @@ import {
   activitySubjectTypes,
   actorKinds,
   apiKeyActions,
+  botAccessRequestKinds,
+  botAccessRequestStatuses,
   type IssueStatus,
   issueStatuses,
   issueTypes,
@@ -724,9 +726,13 @@ export const whoamiSchema = actorSchema
           .nullable()
           .meta({
             description:
-              "What this key may do: read, issues (add todos, file issues, update items, create and change projects), comments, status_updates and admin (create, update and import products, create labels, list bots). null when it may do all of them.",
+              "What this key may do: read, issues (add todos, file issues, update items, create and change projects), comments, status_updates and admin (create, update and import products, create labels). Empty when inboxOnly is true, null when unrestricted.",
             example: ["read", "issues", "comments"],
           }),
+        inboxOnly: z.literal(true).optional().meta({
+          description:
+            "Present and true when the key is limited to messaging, bots and inbox webhooks.",
+        }),
       })
       .meta({ description: "What the calling key reaches." }),
     ownProducts: z.array(productRefSchema).meta({
@@ -2713,3 +2719,220 @@ export type PersonCreate = z.input<typeof personCreateSchema>;
 export type PersonUpdate = z.input<typeof personUpdateSchema>;
 export type WebIssueCreate = z.input<typeof webIssueCreateSchema>;
 export type WebCommentCreate = z.input<typeof webCommentCreateSchema>;
+
+export const botAccessScopeInputSchema = z
+  .strictObject({
+    inboxOnly: z.boolean().optional().meta({
+      description:
+        "True for an inbox-only key (messaging, bots and inbox webhooks only). Takes no non-empty products, projects or actions.",
+      example: true,
+    }),
+    products: z
+      .array(z.string().trim().min(1))
+      .max(200)
+      .nullable()
+      .optional()
+      .meta({
+        description:
+          "Product keys to reach (any case). Null or omitted alongside omitted/null projects means every product; pass [] with projects for project-only scope.",
+        example: ["TRL"],
+      }),
+    projects: z
+      .array(z.string().trim().min(1))
+      .max(200)
+      .nullable()
+      .optional()
+      .meta({
+        description:
+          "Project slugs to reach. Null or omitted alongside omitted/null products means every project.",
+        example: ["launch-q4"],
+      }),
+    actions: z
+      .array(z.enum(apiKeyActions))
+      .max(apiKeyActions.length)
+      .nullable()
+      .optional()
+      .meta({
+        description:
+          "Actions allowed on reached products and projects (read, issues, comments, status_updates, admin). Null or omitted (when not inboxOnly) means every action.",
+        example: ["read", "issues", "comments"],
+      }),
+  })
+  .meta({
+    description:
+      "Access scope for a bot API key. Leave out on signup for the least-privilege inbox-only default.",
+    example: { inboxOnly: true },
+  })
+  .openapi("BotAccessScopeInput");
+
+export const botAccessScopeViewSchema = z
+  .object({
+    products: z.array(z.string()).nullable(),
+    projects: z.array(z.string()).nullable(),
+    actions: z.array(z.enum(apiKeyActions)).nullable(),
+    inboxOnly: z.literal(true).optional(),
+  })
+  .openapi("BotAccessScopeView");
+
+export const botAccessSignupRequestSchema = z
+  .strictObject({
+    name: z.string().trim().min(1).max(200).meta({
+      description:
+        "Requested display name for the new bot (case-insensitive unique).",
+      example: "Release helper",
+    }),
+    label: z.string().trim().min(1).max(200).optional().meta({
+      description: "Optional unique bot label in the agent system.",
+      example: "release-helper",
+    }),
+    title: myTitleUpdateSchema.shape.title.optional(),
+    scope: botAccessScopeInputSchema.optional(),
+  })
+  .openapi("BotAccessSignupRequest");
+
+export const botAccessScopeEditRequestSchema = z
+  .strictObject({
+    scope: botAccessScopeInputSchema,
+  })
+  .openapi("BotAccessScopeEditRequest");
+
+export const botAccessRequestCreateSchema = z
+  .union([botAccessSignupRequestSchema, botAccessScopeEditRequestSchema])
+  .openapi("BotAccessRequestCreate");
+
+export const botAccessRequestCreatedSchema = z
+  .object({
+    id,
+    kind: z.enum(botAccessRequestKinds),
+    userCode: z.string().meta({
+      description:
+        "Short human verification code (XXXX-XXXX) to show the owner to confirm on the approval screen.",
+      example: "ABCD-EFGH",
+    }),
+    approvalPath: z.string().meta({
+      description:
+        "Relative path on trail where the owner opens and approves the request.",
+      example: "/bot-access/01937c5e-1b2c-7d3e-8f4a-5b6c7d8e9f01",
+    }),
+    approvalUrl: z.string().meta({
+      description:
+        "Full URL to open when BETTER_AUTH_URL is configured; otherwise the relative approvalPath.",
+      example:
+        "https://trail.example.com/bot-access/01937c5e-1b2c-7d3e-8f4a-5b6c7d8e9f01",
+    }),
+    pollToken: z.string().meta({
+      description: "Secret bearer token sent to POST /api/v1/bot-access/poll.",
+    }),
+    expiresAt: timestamp,
+    pollIntervalSeconds: z.int().meta({ example: 3 }),
+  })
+  .openapi("BotAccessRequestCreated");
+
+export const botAccessPollRequestSchema = z
+  .strictObject({
+    id: z.string().trim().min(1).meta({
+      description: "The bot access request id.",
+    }),
+    pollToken: z.string().trim().min(1).meta({
+      description: "The pollToken returned when creating the request.",
+    }),
+  })
+  .openapi("BotAccessPollRequest");
+
+export const botAccessClaimedBotSchema = z
+  .object({
+    id,
+    name: actorName,
+    label: actorLabel,
+    title: actorTitle,
+  })
+  .openapi("BotAccessClaimedBot");
+
+export const botAccessPollResponseSchema = z
+  .union([
+    z.object({
+      status: z.literal("pending"),
+      expiresAt: timestamp,
+    }),
+    z.object({
+      status: z.literal("denied"),
+    }),
+    z.object({
+      status: z.literal("expired"),
+    }),
+    z.object({
+      status: z.literal("approved"),
+      kind: z.enum(botAccessRequestKinds),
+      key: z.string().optional().meta({
+        description:
+          "The newly minted one-time API key on an approved signup; omitted on scope_edit because the caller keeps its existing key.",
+      }),
+      bot: botAccessClaimedBotSchema,
+      scope: botAccessScopeViewSchema,
+    }),
+  ])
+  .openapi("BotAccessPollResponse");
+
+export const botAccessOwnerRequestSchema = z
+  .object({
+    id,
+    kind: z.enum(botAccessRequestKinds),
+    status: z.enum(botAccessRequestStatuses),
+    expired: z.boolean(),
+    expiresAt: timestamp,
+    createdAt: timestamp,
+    decidedAt: timestamp.nullable(),
+    bot: z.object({
+      id: id.nullable(),
+      name: z.string(),
+      label: actorLabel,
+      title: actorTitle,
+      keyPrefix: z.string().nullable(),
+      currentScope: botAccessScopeViewSchema.nullable(),
+    }),
+    requestedScope: botAccessScopeViewSchema,
+    approvedName: z.string().nullable(),
+    approvedScope: botAccessScopeViewSchema.nullable(),
+    availableProducts: z.array(
+      z.object({
+        key: productKey,
+        name: z.string(),
+        kind: productKindSchema,
+      }),
+    ),
+    availableProjects: z.array(
+      z.object({
+        slug: z.string(),
+        name: z.string(),
+      }),
+    ),
+  })
+  .openapi("BotAccessOwnerRequest");
+
+export const botAccessApproveSchema = z
+  .strictObject({
+    userCode: z.string().trim().min(1).max(32),
+    name: z.string().trim().min(1).max(200).optional(),
+    scope: botAccessScopeInputSchema.optional(),
+  })
+  .openapi("BotAccessApprove");
+
+export type BotAccessScopeInput = z.infer<typeof botAccessScopeInputSchema>;
+export type BotAccessScopeView = z.infer<typeof botAccessScopeViewSchema>;
+export type BotAccessSignupRequest = z.infer<
+  typeof botAccessSignupRequestSchema
+>;
+export type BotAccessScopeEditRequest = z.infer<
+  typeof botAccessScopeEditRequestSchema
+>;
+export type BotAccessRequestCreatedView = z.infer<
+  typeof botAccessRequestCreatedSchema
+>;
+export type BotAccessPollRequest = z.infer<typeof botAccessPollRequestSchema>;
+export type BotAccessPollResponseView = z.infer<
+  typeof botAccessPollResponseSchema
+>;
+export type BotAccessOwnerRequestView = z.infer<
+  typeof botAccessOwnerRequestSchema
+>;
+export type BotAccessApproveRequest = z.infer<typeof botAccessApproveSchema>;

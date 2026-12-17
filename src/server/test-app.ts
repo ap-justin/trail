@@ -173,7 +173,10 @@ export function setupTestApp({
   auth?: Partial<AuthConfig>;
   /** replaces how webhooks resolve hosts and send; by default every name resolves to a public address and nothing is sent */
   webhooks?: Partial<
-    Pick<WebhookSettings, "resolve" | "transport" | "now" | "signal">
+    Pick<
+      WebhookSettings,
+      "resolve" | "transport" | "now" | "publicUrl" | "signal"
+    >
   >;
   /** answers sign-in's GitHub photo fetch; by default never, so no photo and no warning */
   avatarFetch?: typeof fetch;

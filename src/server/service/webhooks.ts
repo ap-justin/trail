@@ -530,7 +530,11 @@ export function sendingKeyReach(db: Db, keyId: string): Reach {
 /** The unrevoked keys matching `where`, oldest first, with their actions. */
 const liveKeysWhere = (db: Db, where: SQL) =>
   db
-    .select({ id: apiKey.id, actions: apiKey.actions })
+    .select({
+      id: apiKey.id,
+      actions: apiKey.actions,
+      inboxOnly: apiKey.inboxOnly,
+    })
     .from(apiKey)
     .where(and(where, isNull(apiKey.revokedAt)))
     .orderBy(apiKey.createdAt, apiKey.id)

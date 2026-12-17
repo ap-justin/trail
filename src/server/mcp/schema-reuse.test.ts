@@ -54,6 +54,7 @@ const TOOLS = [
   "message_bot",
   "post_status_update",
   "remove_from_project",
+  "request_scope_change",
   "rotate_webhook_secret",
   "set_my_photo",
   "set_my_title",

@@ -1,9 +1,11 @@
+import { noStore } from "../api/bot-access.js";
 import { handleError } from "../api/errors.js";
 import { limitBody, MAX_BODY_BYTES } from "../api/routes.js";
 import type { TrailAuth } from "../auth/auth.js";
 import type { Db } from "../db/client.js";
 import type { EventBus } from "../events/bus.js";
 import type { Service } from "../service/index.js";
+import { botAccessWebRoutes } from "./bot-access.js";
 import { createWebRouter, requireMember, requireOwnOrigin } from "./env.js";
 import { eventRoutes, type LiveStreams } from "./events.js";
 import { feedRoutes } from "./feed.js";
@@ -27,21 +29,25 @@ export function createWeb({
   bus,
   auth,
   streams,
+  now,
 }: {
   db: Db;
   service: Service;
   bus: EventBus;
   auth: TrailAuth;
   streams: LiveStreams;
+  now?: () => number;
 }) {
   const web = createWebRouter();
   web.onError(handleError);
+  web.use("/bot-access/*", noStore);
   web.use(auth.viewer);
   // registered above the member guard, which never runs for it
   web.route("/", meRoutes(db, auth));
   web.use(requireMember);
   web.use(requireOwnOrigin(auth));
   web.use(limitBody(MAX_BODY_BYTES));
+  web.route("/", botAccessWebRoutes(db, now));
   web.route("/", productRoutes(db));
   web.route("/", projectRoutes(db));
   web.route("/", itemRoutes(db, service));

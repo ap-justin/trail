@@ -71,6 +71,8 @@ test("GET /api/v1/openapi.json serves the spec without a key", async () => {
       "GET /messages",
       "GET /messages/{id}/thread",
       "POST /messages/read",
+      "POST /bot-access/requests",
+      "POST /bot-access/poll",
     ].sort(),
   );
   expect(spec.components.securitySchemes).toEqual({
@@ -101,7 +103,7 @@ test("the spec lists the error statuses each operation can return", async () => 
   const created = withConflict(withForbidden(withNotFound(write("201"))));
   expect(statuses).toEqual({
     "GET /activity": withForbidden(withNotFound(list)),
-    "GET /bots": withForbidden(list),
+    "GET /bots": list,
     "GET /items": withForbidden(withNotFound(list)),
     "GET /items/{key}": withForbidden(withNotFound(list)),
     "GET /items/{key}/comments": withForbidden(withNotFound(list)),
@@ -161,6 +163,27 @@ test("the spec lists the error statuses each operation can return", async () => 
     "GET /messages": list,
     "GET /messages/{id}/thread": withNotFound(list),
     "POST /messages/read": write("200"),
+    "POST /bot-access/requests": [
+      "201",
+      "400",
+      "401",
+      "409",
+      "413",
+      "415",
+      "422",
+      "429",
+    ],
+    "POST /bot-access/poll": [
+      "200",
+      "400",
+      "404",
+      "409",
+      "410",
+      "413",
+      "415",
+      "422",
+      "429",
+    ],
   });
 });
 

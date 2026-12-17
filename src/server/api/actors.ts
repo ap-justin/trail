@@ -7,7 +7,7 @@ import {
 } from "../../shared/schemas.js";
 import type { Service } from "../service/index.js";
 import { createRouter } from "./env.js";
-import { forbiddenError, jsonContent, readErrors } from "./routes.js";
+import { jsonContent, readErrors } from "./routes.js";
 import { toBot, toPage, toWhoami } from "./serialize.js";
 
 const tags = ["actors"];
@@ -31,7 +31,6 @@ const listBots = createRoute({
   request: { query: pageQuerySchema },
   responses: {
     200: jsonContent(pageSchema(botSchema), "A page of bots"),
-    ...forbiddenError("admin"),
     ...readErrors,
   },
 });

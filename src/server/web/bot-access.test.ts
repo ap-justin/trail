@@ -1,0 +1,353 @@
+import { describe, expect, test } from "vitest";
+import { createBot, revokeKey } from "../service/keys.js";
+import { setupTestApp } from "../test-app.js";
+
+// biome-ignore lint/suspicious/noExplicitAny: loose JSON bodies for assertions
+type Body = Record<string, any>;
+
+let clockMs = Date.UTC(2026, 11, 17, 16, 0, 0);
+const clock = () => clockMs;
+
+const { db, request, signIn, owner, addMember, addProject } = setupTestApp({
+  webhooks: {
+    now: clock,
+    publicUrl: "https://trail.example.com",
+  },
+});
+
+const ownerCookie = await signIn(owner, { name: "Owner" });
+const prodA = addProject("Alpha Product");
+const memberCookie = await addMember("helper-member", [prodA.id]);
+
+async function startSignup(name: string, scope?: unknown) {
+  const res = await request("POST", "/api/v1/bot-access/requests", {
+    key: null,
+    json: { name, ...(scope !== undefined ? { scope } : {}) },
+  });
+  expect(res.status).toBe(201);
+  return (await res.json()) as Body;
+}
+
+describe("web /api/web/bot-access routes", () => {
+  test("requires owner session (401 anonymous, 403 non-owner member, 403 bad origin), all with Cache-Control: no-store", async () => {
+    const req = await startSignup("Auth Gate Bot");
+
+    const anonGet = await request(
+      "GET",
+      `/api/web/bot-access/requests/${req.id}`,
+      { key: null },
+    );
+    expect(anonGet.status).toBe(401);
+    expect(anonGet.headers.get("cache-control")).toBe("no-store");
+
+    const memberGet = await request(
+      "GET",
+      `/api/web/bot-access/requests/${req.id}`,
+      { key: null, cookie: memberCookie },
+    );
+    expect(memberGet.status).toBe(403);
+    expect(memberGet.headers.get("cache-control")).toBe("no-store");
+
+    const memberApprove = await request(
+      "POST",
+      `/api/web/bot-access/requests/${req.id}/approve`,
+      {
+        key: null,
+        cookie: memberCookie,
+        json: { userCode: req.userCode },
+      },
+    );
+    expect(memberApprove.status).toBe(403);
+    expect(memberApprove.headers.get("cache-control")).toBe("no-store");
+
+    const memberDeny = await request(
+      "POST",
+      `/api/web/bot-access/requests/${req.id}/deny`,
+      { key: null, cookie: memberCookie },
+    );
+    expect(memberDeny.status).toBe(403);
+    expect(memberDeny.headers.get("cache-control")).toBe("no-store");
+
+    const badOrigin = await request(
+      "POST",
+      `/api/web/bot-access/requests/${req.id}/deny`,
+      {
+        key: null,
+        cookie: ownerCookie,
+        origin: "https://evil.example.test",
+      },
+    );
+    expect(badOrigin.status).toBe(403);
+    expect(badOrigin.headers.get("cache-control")).toBe("no-store");
+  });
+
+  test("owner GET hides userCode/pollTokenHash, approves signup with edited name/scope, rejects unknown fields and collisions (409)", async () => {
+    createBot(db, "Colliding Bot");
+    const created = await startSignup("Colliding Bot", {
+      products: [prodA.key],
+      actions: ["read", "issues"],
+    });
+
+    const getRes = await request(
+      "GET",
+      `/api/web/bot-access/requests/${created.id}`,
+      { key: null, cookie: ownerCookie },
+    );
+    expect(getRes.status).toBe(200);
+    expect(getRes.headers.get("cache-control")).toBe("no-store");
+    const ownerView = (await getRes.json()) as Body;
+    expect(ownerView).toMatchObject({
+      id: created.id,
+      kind: "signup",
+      status: "pending",
+      expired: false,
+      bot: {
+        id: null,
+        name: "Colliding Bot",
+        keyPrefix: null,
+        currentScope: null,
+      },
+      requestedScope: {
+        products: [prodA.key],
+        projects: [],
+        actions: ["read", "issues"],
+      },
+      approvedName: null,
+      approvedScope: null,
+    });
+    expect(ownerView.availableProducts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: prodA.key, name: prodA.name }),
+      ]),
+    );
+    expect("userCode" in ownerView).toBe(false);
+    expect("pollTokenHash" in ownerView).toBe(false);
+
+    // Unknown body field -> 422
+    const unknownField = await request(
+      "POST",
+      `/api/web/bot-access/requests/${created.id}/approve`,
+      {
+        key: null,
+        cookie: ownerCookie,
+        json: { userCode: created.userCode, extra: true },
+      },
+    );
+    expect(unknownField.status).toBe(422);
+    expect(unknownField.headers.get("cache-control")).toBe("no-store");
+
+    // Duplicate bot name -> 409 so owner can rename right on approval screen
+    const conflictRes = await request(
+      "POST",
+      `/api/web/bot-access/requests/${created.id}/approve`,
+      {
+        key: null,
+        cookie: ownerCookie,
+        json: { userCode: created.userCode },
+      },
+    );
+    expect(conflictRes.status).toBe(409);
+    expect(conflictRes.headers.get("cache-control")).toBe("no-store");
+
+    // Rename + narrow scope on approval -> 200
+    const approvedRes = await request(
+      "POST",
+      `/api/web/bot-access/requests/${created.id}/approve`,
+      {
+        key: null,
+        cookie: ownerCookie,
+        json: {
+          userCode: created.userCode,
+          name: "Unique Approved Bot",
+          scope: { inboxOnly: true },
+        },
+      },
+    );
+    expect(approvedRes.status).toBe(200);
+    expect(approvedRes.headers.get("cache-control")).toBe("no-store");
+    expect(await approvedRes.json()).toMatchObject({
+      status: "approved",
+      approvedName: "Unique Approved Bot",
+      approvedScope: {
+        products: [],
+        projects: [],
+        actions: [],
+        inboxOnly: true,
+      },
+    });
+
+    // Second decision -> 409
+    const doubleDeny = await request(
+      "POST",
+      `/api/web/bot-access/requests/${created.id}/deny`,
+      { key: null, cookie: ownerCookie },
+    );
+    expect(doubleDeny.status).toBe(409);
+    expect(doubleDeny.headers.get("cache-control")).toBe("no-store");
+  });
+
+  test("wrong userCode is rate-limited at 10 failures / 10 min per owner+IP (429 + Retry-After), while valid approvals do not consume attempts", async () => {
+    const reqA = await startSignup("Rate Target A");
+    const reqB = await startSignup("Rate Target B");
+    const ip = "203.0.113.55";
+
+    for (let i = 0; i < 10; i++) {
+      const bad = await request(
+        "POST",
+        `/api/web/bot-access/requests/${reqA.id}/approve`,
+        {
+          key: null,
+          cookie: ownerCookie,
+          headers: { "fly-client-ip": ip },
+          json: { userCode: "ZZZZ-9999" },
+        },
+      );
+      expect(bad.status, `failure ${i}`).toBe(422);
+      expect(bad.headers.get("cache-control")).toBe("no-store");
+      expect(((await bad.json()) as Body).error.code).toBe("invalid_user_code");
+    }
+
+    // 11th attempt (even with valid code!) hits 429
+    const locked = await request(
+      "POST",
+      `/api/web/bot-access/requests/${reqA.id}/approve`,
+      {
+        key: null,
+        cookie: ownerCookie,
+        headers: { "fly-client-ip": ip },
+        json: { userCode: reqA.userCode },
+      },
+    );
+    expect(locked.status).toBe(429);
+    expect(Number(locked.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(locked.headers.get("cache-control")).toBe("no-store");
+
+    // Different IP is independent and a valid approval succeeds cleanly
+    const otherIpOk = await request(
+      "POST",
+      `/api/web/bot-access/requests/${reqB.id}/approve`,
+      {
+        key: null,
+        cookie: ownerCookie,
+        headers: { "fly-client-ip": "203.0.113.56" },
+        json: { userCode: reqB.userCode },
+      },
+    );
+    expect(otherIpOk.status).toBe(200);
+
+    // After 10 minutes, window resets and a new request succeeds
+    clockMs += 10 * 60_000;
+    const freshReq = await startSignup("Fresh After Window");
+    const afterWindow = await request(
+      "POST",
+      `/api/web/bot-access/requests/${freshReq.id}/approve`,
+      {
+        key: null,
+        cookie: ownerCookie,
+        headers: { "fly-client-ip": ip },
+        json: { userCode: freshReq.userCode },
+      },
+    );
+    expect(afterWindow.status).toBe(200);
+  });
+
+  test("deny, expired (410), missing (404), and scope_edit approval error cases", async () => {
+    const missingGet = await request(
+      "GET",
+      "/api/web/bot-access/requests/missing-id",
+      { key: null, cookie: ownerCookie },
+    );
+    expect(missingGet.status).toBe(404);
+    expect(missingGet.headers.get("cache-control")).toBe("no-store");
+
+    const toDeny = await startSignup("Deny Me");
+    const denied = await request(
+      "POST",
+      `/api/web/bot-access/requests/${toDeny.id}/deny`,
+      { key: null, cookie: ownerCookie },
+    );
+    expect(denied.status).toBe(200);
+    expect(denied.headers.get("cache-control")).toBe("no-store");
+    expect(((await denied.json()) as Body).status).toBe("denied");
+
+    // Scope edit shows current bot & keyPrefix and returns 409 if key revoked
+    const scopedBot = createBot(db, "Scope Edit Owner View", {
+      scope: { inboxOnly: true },
+    });
+    const scopeRes = await request("POST", "/api/v1/bot-access/requests", {
+      key: scopedBot.key,
+      json: { scope: { products: [prodA.key], actions: ["read"] } },
+    });
+    expect(scopeRes.status).toBe(201);
+    const scopeReq = (await scopeRes.json()) as Body;
+
+    const ownerScopeGet = await request(
+      "GET",
+      `/api/web/bot-access/requests/${scopeReq.id}`,
+      { key: null, cookie: ownerCookie },
+    );
+    expect(ownerScopeGet.status).toBe(200);
+    expect(await ownerScopeGet.json()).toMatchObject({
+      kind: "scope_edit",
+      bot: {
+        id: scopedBot.actor.id,
+        name: "Scope Edit Owner View",
+        keyPrefix: scopedBot.key.slice(6, 14),
+        currentScope: {
+          products: [],
+          projects: [],
+          actions: [],
+          inboxOnly: true,
+        },
+      },
+    });
+
+    // Cannot edit name on scope_edit
+    const renameScopeEdit = await request(
+      "POST",
+      `/api/web/bot-access/requests/${scopeReq.id}/approve`,
+      {
+        key: null,
+        cookie: ownerCookie,
+        json: { userCode: scopeReq.userCode, name: "New Name" },
+      },
+    );
+    expect(renameScopeEdit.status).toBe(422);
+
+    // Revoking key before approve returns 409
+    revokeKey(db, scopedBot.key.slice(6, 14));
+    const revokedApprove = await request(
+      "POST",
+      `/api/web/bot-access/requests/${scopeReq.id}/approve`,
+      {
+        key: null,
+        cookie: ownerCookie,
+        json: { userCode: scopeReq.userCode },
+      },
+    );
+    expect(revokedApprove.status).toBe(409);
+
+    // Expired request -> 410 on approve & deny
+    const exp = await startSignup("Soon Expired");
+    clockMs += 10 * 60_000;
+    const expApprove = await request(
+      "POST",
+      `/api/web/bot-access/requests/${exp.id}/approve`,
+      {
+        key: null,
+        cookie: ownerCookie,
+        json: { userCode: exp.userCode },
+      },
+    );
+    expect(expApprove.status).toBe(410);
+    expect(expApprove.headers.get("cache-control")).toBe("no-store");
+
+    const expDeny = await request(
+      "POST",
+      `/api/web/bot-access/requests/${exp.id}/deny`,
+      { key: null, cookie: ownerCookie },
+    );
+    expect(expDeny.status).toBe(410);
+    expect(expDeny.headers.get("cache-control")).toBe("no-store");
+  });
+});

@@ -1,6 +1,9 @@
 import type {
   ActivityEventView,
   ActorView,
+  BotAccessOwnerRequestView,
+  BotAccessPollResponseView,
+  BotAccessRequestCreatedView,
   BotView,
   CommentView,
   CreatedCommentView,
@@ -19,6 +22,11 @@ import type {
   WebhookView,
   WhoamiView,
 } from "../../shared/schemas.js";
+import type {
+  BotAccessOwnerRequest,
+  BotAccessPollResult,
+  BotAccessRequestCreated,
+} from "../service/bot-access.js";
 import type {
   ActivityEntry,
   Actor,
@@ -385,5 +393,49 @@ export function toMarkReadResult(row: MarkReadResult): MarkReadResultView {
       readAt: r.readAt?.toISOString() ?? null,
     })),
     unreadMessages: row.unreadMessages,
+  };
+}
+
+export function toBotAccessCreated(
+  row: BotAccessRequestCreated,
+): BotAccessRequestCreatedView {
+  return {
+    id: row.id,
+    kind: row.kind,
+    userCode: row.userCode,
+    approvalPath: row.approvalPath,
+    approvalUrl: row.approvalUrl,
+    pollToken: row.pollToken,
+    expiresAt: row.expiresAt.toISOString(),
+    pollIntervalSeconds: row.pollIntervalSeconds,
+  };
+}
+
+export function toBotAccessPoll(
+  row: BotAccessPollResult,
+): BotAccessPollResponseView {
+  if (row.status === "pending") {
+    return { status: "pending", expiresAt: row.expiresAt.toISOString() };
+  }
+  return row;
+}
+
+export function toBotAccessOwnerRequest(
+  row: BotAccessOwnerRequest,
+): BotAccessOwnerRequestView {
+  return {
+    id: row.id,
+    kind: row.kind,
+    status: row.status,
+    expired: row.expired,
+    expiresAt: row.expiresAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    decidedAt: row.decidedAt?.toISOString() ?? null,
+    bot: row.bot,
+    requestedScope: row.requestedScope,
+    approvedName: row.approvedName,
+    approvedScope: row.approvedScope,
+    availableProducts: row.availableProducts,
+    availableProjects: row.availableProjects,
   };
 }
