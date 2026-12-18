@@ -9,6 +9,7 @@ import {
   activityEvent,
   actor,
   apiKey,
+  apiKeyMessagePeer,
   apiKeyProduct,
   type BotAccessScopeSpec,
   botAccessRequest,
@@ -19,6 +20,8 @@ import {
   issueLabel,
   issueLink,
   label,
+  messagingModes,
+  messagingPeerScopes,
   product,
   productMember,
   productStatusUpdate,
@@ -1145,6 +1148,8 @@ test("an api key defaults to non-inbox-only, and inbox-only keys refuse tracker 
     .get();
 
   expect(standard.inboxOnly).toBe(false);
+  expect(standard.messagingMode).toBe("send");
+  expect(standard.messagingPeers).toBe("all");
   expect(inboxOnly.inboxOnly).toBe(true);
   expect(inboxOnly.actions).toBeNull();
   expect(
@@ -1169,12 +1174,14 @@ test("a bot access signup request round-trips through approval and claim", () =>
     products: [proj.id],
     projects: null,
     actions: ["read", "issues"],
+    messaging: { mode: "send", peers: "scoped", bots: [bot.id] },
   };
   const approvedScope: BotAccessScopeSpec = {
     inboxOnly: true,
     products: null,
     projects: null,
     actions: null,
+    messaging: { mode: "reply_only", peers: "scoped", bots: [] },
   };
   const expiresAt = new Date(Date.now() + 600_000);
   const created = db
@@ -1196,6 +1203,7 @@ test("a bot access signup request round-trips through approval and claim", () =>
     kind: "signup",
     status: "pending",
     userCode: "ABCD-EFGH",
+    failedCodeAttempts: 0,
     requestedName: "signup-bot",
     requestedLabel: "agent-signup",
     requestedTitle: "Helper",
@@ -1314,4 +1322,122 @@ test.each([
   const plan = planOf(db.select().from(botAccessRequest).where(where).toSQL());
   expect(plan).toContain(index);
   expect(plan).not.toContain("SCAN");
+});
+
+test("an api key round-trips messaging mode, peer scope, and bot allowlist via Drizzle", () => {
+  for (const messagingMode of messagingModes) {
+    for (const messagingPeers of messagingPeerScopes) {
+      const k = db
+        .insert(apiKey)
+        .values({
+          actorId: bot.id,
+          prefix: `trl_m_${messagingMode}_${messagingPeers}`,
+          hash: "7".repeat(64),
+          messagingMode,
+          messagingPeers,
+        })
+        .returning()
+        .get();
+      expect(k.messagingMode).toBe(messagingMode);
+      expect(k.messagingPeers).toBe(messagingPeers);
+    }
+  }
+
+  const scopedKey = db
+    .insert(apiKey)
+    .values({
+      actorId: bot.id,
+      prefix: "trl_peer_drz",
+      hash: "8".repeat(64),
+      messagingMode: "send",
+      messagingPeers: "scoped",
+    })
+    .returning()
+    .get();
+
+  db.insert(apiKeyMessagePeer)
+    .values({ apiKeyId: scopedKey.id, botId: bot.id })
+    .run();
+  expect(
+    db
+      .select()
+      .from(apiKeyMessagePeer)
+      .where(eq(apiKeyMessagePeer.apiKeyId, scopedKey.id))
+      .all(),
+  ).toEqual([{ apiKeyId: scopedKey.id, botId: bot.id, botKind: "bot" }]);
+
+  expect(
+    errorCode(() =>
+      db
+        .insert(apiKeyMessagePeer)
+        .values({ apiKeyId: scopedKey.id, botId: human.id })
+        .run(),
+    ),
+  ).toBe("SQLITE_CONSTRAINT_FOREIGNKEY");
+
+  const keyPeersPlan = planOf(
+    db
+      .select({ botId: apiKeyMessagePeer.botId })
+      .from(apiKeyMessagePeer)
+      .where(eq(apiKeyMessagePeer.apiKeyId, scopedKey.id))
+      .toSQL(),
+  );
+  expect(keyPeersPlan).toContain(
+    "USING COVERING INDEX sqlite_autoindex_api_key_message_peer_1",
+  );
+
+  const botKeysPlan = planOf(
+    db
+      .select({ apiKeyId: apiKeyMessagePeer.apiKeyId })
+      .from(apiKeyMessagePeer)
+      .where(eq(apiKeyMessagePeer.botId, bot.id))
+      .toSQL(),
+  );
+  expect(botKeysPlan).toContain(
+    "USING COVERING INDEX api_key_message_peer_bot_key_idx",
+  );
+
+  db.delete(apiKey).where(eq(apiKey.id, scopedKey.id)).run();
+  expect(
+    db
+      .select()
+      .from(apiKeyMessagePeer)
+      .where(eq(apiKeyMessagePeer.apiKeyId, scopedKey.id))
+      .all(),
+  ).toEqual([]);
+});
+
+test("a bot access request locks out after 5 failed code attempts with null decidedByActorId", () => {
+  const created = db
+    .insert(botAccessRequest)
+    .values({
+      kind: "signup",
+      userCode: "LOCK-0005",
+      pollTokenHash: "9".repeat(64),
+      requestedName: "lockout-bot",
+      requestedScope: { inboxOnly: true },
+      expiresAt: new Date(Date.now() + 600_000),
+    })
+    .returning()
+    .get();
+
+  const decidedAt = new Date();
+  const lockedOut = db
+    .update(botAccessRequest)
+    .set({
+      failedCodeAttempts: 5,
+      status: "denied",
+      decidedAt,
+      decidedByActorId: null,
+    })
+    .where(eq(botAccessRequest.id, created.id))
+    .returning()
+    .get();
+
+  expect(lockedOut).toMatchObject({
+    status: "denied",
+    failedCodeAttempts: 5,
+    decidedByActorId: null,
+  });
+  expect(lockedOut.decidedAt?.getTime()).toBe(decidedAt.getTime());
 });

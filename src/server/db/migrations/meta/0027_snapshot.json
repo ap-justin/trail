@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "0bdcb75b-41ca-4db6-8d6b-0e0d23bfd16f",
+  "id": "6cc03e42-c990-42dc-b62b-893c2b92f7da",
   "prevId": "6c4e18e8-225b-455e-809c-4cdbb78c1634",
   "tables": {
     "account": {
@@ -675,6 +675,22 @@
           "notNull": true,
           "autoincrement": false,
           "default": false
+        },
+        "messaging_mode": {
+          "name": "messaging_mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'send'"
+        },
+        "messaging_peers": {
+          "name": "messaging_peers",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'all'"
         }
       },
       "indexes": {
@@ -721,6 +737,97 @@
         "api_key_inbox_only_check": {
           "name": "api_key_inbox_only_check",
           "value": "\"inbox_only\" in (0, 1) and (\"inbox_only\" = 0 or \"actions\" is null)"
+        },
+        "api_key_messaging_mode_check": {
+          "name": "api_key_messaging_mode_check",
+          "value": "\"messaging_mode\" in ('off', 'reply_only', 'send')"
+        },
+        "api_key_messaging_peers_check": {
+          "name": "api_key_messaging_peers_check",
+          "value": "\"messaging_peers\" in ('all', 'scoped')"
+        }
+      }
+    },
+    "api_key_message_peer": {
+      "name": "api_key_message_peer",
+      "columns": {
+        "api_key_id": {
+          "name": "api_key_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "bot_id": {
+          "name": "bot_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "bot_kind": {
+          "name": "bot_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'bot'"
+        }
+      },
+      "indexes": {
+        "api_key_message_peer_bot_key_idx": {
+          "name": "api_key_message_peer_bot_key_idx",
+          "columns": [
+            "bot_id",
+            "api_key_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "api_key_message_peer_api_key_id_api_key_id_fk": {
+          "name": "api_key_message_peer_api_key_id_api_key_id_fk",
+          "tableFrom": "api_key_message_peer",
+          "tableTo": "api_key",
+          "columnsFrom": [
+            "api_key_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "api_key_message_peer_bot_id_bot_kind_actor_id_kind_fk": {
+          "name": "api_key_message_peer_bot_id_bot_kind_actor_id_kind_fk",
+          "tableFrom": "api_key_message_peer",
+          "tableTo": "actor",
+          "columnsFrom": [
+            "bot_id",
+            "bot_kind"
+          ],
+          "columnsTo": [
+            "id",
+            "kind"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "api_key_message_peer_api_key_id_bot_id_pk": {
+          "columns": [
+            "api_key_id",
+            "bot_id"
+          ],
+          "name": "api_key_message_peer_api_key_id_bot_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "api_key_message_peer_bot_kind_check": {
+          "name": "api_key_message_peer_bot_kind_check",
+          "value": "\"bot_kind\" = 'bot'"
         }
       }
     },
@@ -898,6 +1005,14 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
+        },
+        "failed_code_attempts": {
+          "name": "failed_code_attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
         },
         "requested_name": {
           "name": "requested_name",
@@ -1091,6 +1206,10 @@
           "name": "bot_access_request_poll_token_hash_check",
           "value": "length(\"poll_token_hash\") = 64 and \"poll_token_hash\" not glob '*[^0-9a-f]*'"
         },
+        "bot_access_request_failed_code_attempts_check": {
+          "name": "bot_access_request_failed_code_attempts_check",
+          "value": "\"failed_code_attempts\" between 0 and 5"
+        },
         "bot_access_request_requested_name_check": {
           "name": "bot_access_request_requested_name_check",
           "value": "case when \"kind\" = 'signup' then \"requested_name\" is not null and length(\"requested_name\") > 0 and \"requested_name\" = trim(\"requested_name\", char(9, 10, 13, 32)) else \"requested_name\" is null end"
@@ -1125,7 +1244,7 @@
         },
         "bot_access_request_decision_check": {
           "name": "bot_access_request_decision_check",
-          "value": "(\"status\" in ('approved', 'denied', 'claimed')) = (\"decided_by_actor_id\" is not null) and (\"status\" in ('approved', 'denied', 'claimed')) = (\"decided_at\" is not null)"
+          "value": "(\"status\" in ('approved', 'denied', 'claimed')) = (\"decided_at\" is not null) and case when \"status\" = 'pending' then \"decided_by_actor_id\" is null when \"status\" = 'denied' and \"failed_code_attempts\" = 5 then 1 else \"decided_by_actor_id\" is not null end"
         },
         "bot_access_request_claimed_at_check": {
           "name": "bot_access_request_claimed_at_check",

@@ -40,6 +40,7 @@ test("migrate builds every table STRICT on an empty file", () => {
     { name: "actor", strict: 1 },
     { name: "actor_photo", strict: 1 },
     { name: "api_key", strict: 1 },
+    { name: "api_key_message_peer", strict: 1 },
     { name: "api_key_product", strict: 1 },
     { name: "api_key_project", strict: 1 },
     { name: "bot_access_request", strict: 1 },

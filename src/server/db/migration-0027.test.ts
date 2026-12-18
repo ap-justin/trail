@@ -82,13 +82,19 @@ beforeAll(() => {
 afterEach(() => {
   db.$client.exec(`
     delete from bot_access_request;
+    delete from api_key_message_peer;
     delete from api_key where id not in ('k-unscoped', 'k-scoped');
   `);
 });
 
-test("existing keys and their product/project allowlists and webhooks survive with inbox_only = 0", () => {
+test("existing keys and their product/project allowlists and webhooks survive with default messaging scope", () => {
   expect(rows(db, "select * from api_key order by 1")).toEqual(
-    (before.api_key as object[]).map((r) => ({ ...r, inbox_only: 0 })),
+    (before.api_key as object[]).map((r) => ({
+      ...r,
+      inbox_only: 0,
+      messaging_mode: "send",
+      messaging_peers: "all",
+    })),
   );
   expect(rows(db, "select * from api_key_product order by 1")).toEqual(
     before.api_key_product,
@@ -103,10 +109,11 @@ test("existing keys and their product/project allowlists and webhooks survive wi
   expect(
     rows(
       db,
-      "select name, strict from pragma_table_list where name in ('api_key', 'bot_access_request') order by name",
+      "select name, strict from pragma_table_list where name in ('api_key', 'api_key_message_peer', 'bot_access_request') order by name",
     ),
   ).toEqual([
     { name: "api_key", strict: 1 },
+    { name: "api_key_message_peer", strict: 1 },
     { name: "bot_access_request", strict: 1 },
   ]);
 });
@@ -143,6 +150,147 @@ test("api_key.inbox_only accepts 0 or 1 with null actions, and refuses 1 with ac
   expect(insertKey("k-bad-act", 1, '["read"]')).toBe("SQLITE_CONSTRAINT_CHECK");
   expect(insertKey("k-bad-val", 2, null)).toBe("SQLITE_CONSTRAINT_CHECK");
   expect(insertKey("k-bad-neg", -1, null)).toBe("SQLITE_CONSTRAINT_CHECK");
+});
+
+test("api_key messaging_mode and messaging_peers accept valid values, default to send/all, and refuse unknown values", () => {
+  expect(
+    rows(
+      db,
+      "select messaging_mode, messaging_peers from api_key where id = 'k-scoped'",
+    ),
+  ).toEqual([{ messaging_mode: "send", messaging_peers: "all" }]);
+
+  for (const mode of ["off", "reply_only", "send"]) {
+    for (const peers of ["all", "scoped"]) {
+      const id = `k-${mode}-${peers}`;
+      expect(
+        errorCode(() =>
+          db.$client
+            .prepare(
+              "insert into api_key (id, actor_id, prefix, hash, created_at, inbox_only, messaging_mode, messaging_peers) values (?, 'alpha', ?, ?, 3, 1, ?, ?)",
+            )
+            .run(id, `trl_${id}`, "c".repeat(64), mode, peers),
+        ),
+      ).toBe("no error");
+    }
+  }
+
+  expect(
+    errorCode(() =>
+      db.$client
+        .prepare(
+          "insert into api_key (id, actor_id, prefix, hash, created_at, messaging_mode) values ('k-bad-mode', 'alpha', 'trl_badm', ?, 3, 'dm')",
+        )
+        .run("c".repeat(64)),
+    ),
+  ).toBe("SQLITE_CONSTRAINT_CHECK");
+  expect(
+    errorCode(() =>
+      db.$client
+        .prepare(
+          "insert into api_key (id, actor_id, prefix, hash, created_at, messaging_peers) values ('k-bad-peers', 'alpha', 'trl_badp', ?, 3, 'none')",
+        )
+        .run("c".repeat(64)),
+    ),
+  ).toBe("SQLITE_CONSTRAINT_CHECK");
+});
+
+test("api_key_message_peer pins bot_id to bots, enforces PK, cascades on key delete, and hits covering indexes", () => {
+  db.$client
+    .prepare(
+      "insert into actor (id, kind, display_name, created_at) values ('beta', 'bot', 'beta', 2)",
+    )
+    .run();
+  db.$client
+    .prepare(
+      "insert into api_key (id, actor_id, prefix, hash, created_at, messaging_peers) values ('k-peer', 'alpha', 'trl_peer', ?, 3, 'scoped')",
+    )
+    .run("c".repeat(64));
+
+  expect(
+    errorCode(() =>
+      db.$client
+        .prepare(
+          "insert into api_key_message_peer (api_key_id, bot_id) values ('k-peer', 'beta')",
+        )
+        .run(),
+    ),
+  ).toBe("no error");
+  expect(
+    errorCode(() =>
+      db.$client
+        .prepare(
+          "insert into api_key_message_peer (api_key_id, bot_id) values ('k-peer', 'beta')",
+        )
+        .run(),
+    ),
+  ).toBe("SQLITE_CONSTRAINT_PRIMARYKEY");
+  expect(
+    errorCode(() =>
+      db.$client
+        .prepare(
+          "insert into api_key_message_peer (api_key_id, bot_id) values ('k-peer', 'hana')",
+        )
+        .run(),
+    ),
+  ).toBe("SQLITE_CONSTRAINT_FOREIGNKEY");
+  expect(
+    errorCode(() =>
+      db.$client
+        .prepare(
+          "insert into api_key_message_peer (api_key_id, bot_id, bot_kind) values ('k-peer', 'hana', 'human')",
+        )
+        .run(),
+    ),
+  ).toBe("SQLITE_CONSTRAINT_CHECK");
+  expect(
+    errorCode(() =>
+      db.$client
+        .prepare(
+          "insert into api_key_message_peer (api_key_id, bot_id) values ('missing-key', 'beta')",
+        )
+        .run(),
+    ),
+  ).toBe("SQLITE_CONSTRAINT_FOREIGNKEY");
+  expect(
+    errorCode(() =>
+      db.$client
+        .prepare(
+          "insert into api_key_message_peer (api_key_id, bot_id) values ('k-peer', 'missing-bot')",
+        )
+        .run(),
+    ),
+  ).toBe("SQLITE_CONSTRAINT_FOREIGNKEY");
+
+  const plan = (sql: string, ...params: unknown[]) =>
+    (rows(db, `explain query plan ${sql}`, ...params) as { detail: string }[])
+      .map((r) => r.detail)
+      .join("\n");
+  expect(
+    plan(
+      "select bot_id from api_key_message_peer where api_key_id = ?",
+      "k-peer",
+    ),
+  ).toContain("USING COVERING INDEX sqlite_autoindex_api_key_message_peer_1");
+  expect(
+    plan(
+      "select api_key_id from api_key_message_peer where bot_id = ?",
+      "beta",
+    ),
+  ).toContain("USING COVERING INDEX api_key_message_peer_bot_key_idx");
+
+  expect(
+    errorCode(() => db.$client.exec("delete from actor where id = 'beta'")),
+  ).toBe("SQLITE_CONSTRAINT_FOREIGNKEY");
+
+  db.$client.exec("delete from api_key where id = 'k-peer'");
+  expect(
+    rows(
+      db,
+      "select count(*) as n from api_key_message_peer where api_key_id = 'k-peer'",
+    ),
+  ).toEqual([{ n: 0 }]);
+  db.$client.exec("delete from actor where id = 'beta'");
 });
 
 type RequestRow = {
@@ -644,4 +792,123 @@ test("bot_access_request lookups hit their indexes", () => {
       "ABCD-EFGH",
     ),
   ).toContain("bot_access_request_pending_user_code_unique");
+});
+
+test("bot_access_request.failed_code_attempts defaults to 0, accepts 0..5, and allows lockout denial with null decided_by_actor_id only at 5", () => {
+  const row = baseSignup();
+  insertRequest(row)();
+  expect(
+    rows(
+      db,
+      "select failed_code_attempts from bot_access_request where id = ?",
+      row.id,
+    ),
+  ).toEqual([{ failed_code_attempts: 0 }]);
+
+  const insertWithAttempts = (
+    overrides: Record<string, unknown>,
+    attempts: unknown,
+  ) => {
+    const r = { ...baseSignup(), ...overrides };
+    return () =>
+      db.$client
+        .prepare(
+          `insert into bot_access_request (
+            id, kind, status, user_code, poll_token_hash, failed_code_attempts,
+            requested_name, requested_label, requested_title, approved_name,
+            actor_id, api_key_id, requested_scope, approved_scope,
+            decided_by_actor_id, decided_at, claimed_at, expires_at, created_at
+          ) values (
+            @id, @kind, @status, @user_code, @poll_token_hash, @failed_code_attempts,
+            @requested_name, @requested_label, @requested_title, @approved_name,
+            @actor_id, @api_key_id, @requested_scope, @approved_scope,
+            @decided_by_actor_id, @decided_at, @claimed_at, @expires_at, @created_at
+          )`,
+        )
+        .run({ ...r, failed_code_attempts: attempts });
+  };
+
+  for (const n of [0, 1, 4, 5]) {
+    expect(errorCode(insertWithAttempts({}, n))).toBe("no error");
+  }
+  expect(errorCode(insertWithAttempts({}, -1))).toBe("SQLITE_CONSTRAINT_CHECK");
+  expect(errorCode(insertWithAttempts({}, 6))).toBe("SQLITE_CONSTRAINT_CHECK");
+  expect(errorCode(insertWithAttempts({}, "five"))).toBe(
+    "SQLITE_CONSTRAINT_DATATYPE",
+  );
+
+  // lockout denial at 5 attempts: decided_by_actor_id null with decided_at set
+  expect(
+    errorCode(
+      insertWithAttempts(
+        { status: "denied", decided_by_actor_id: null, decided_at: 2_000 },
+        5,
+      ),
+    ),
+  ).toBe("no error");
+  // manual denial at 5 attempts is also valid
+  expect(
+    errorCode(
+      insertWithAttempts(
+        { status: "denied", decided_by_actor_id: "hana", decided_at: 2_000 },
+        5,
+      ),
+    ),
+  ).toBe("no error");
+  // denied with < 5 attempts requires decided_by_actor_id
+  expect(
+    errorCode(
+      insertWithAttempts(
+        { status: "denied", decided_by_actor_id: null, decided_at: 2_000 },
+        4,
+      ),
+    ),
+  ).toBe("SQLITE_CONSTRAINT_CHECK");
+  // lockout denial still requires decided_at
+  expect(
+    errorCode(
+      insertWithAttempts(
+        { status: "denied", decided_by_actor_id: null, decided_at: null },
+        5,
+      ),
+    ),
+  ).toBe("SQLITE_CONSTRAINT_CHECK");
+  // approved/claimed require decided_by_actor_id even at 5 attempts; pending forbids it
+  expect(
+    errorCode(
+      insertWithAttempts(
+        {
+          status: "approved",
+          approved_name: "beta",
+          approved_scope: "{}",
+          decided_by_actor_id: null,
+          decided_at: 2_000,
+        },
+        5,
+      ),
+    ),
+  ).toBe("SQLITE_CONSTRAINT_CHECK");
+  expect(
+    errorCode(
+      insertWithAttempts(
+        {
+          status: "claimed",
+          approved_name: "beta",
+          approved_scope: "{}",
+          decided_by_actor_id: null,
+          decided_at: 2_000,
+          claimed_at: 3_000,
+        },
+        5,
+      ),
+    ),
+  ).toBe("SQLITE_CONSTRAINT_CHECK");
+  expect(
+    errorCode(
+      insertWithAttempts(
+        { status: "pending", decided_by_actor_id: "hana", decided_at: null },
+        5,
+      ),
+    ),
+  ).toBe("SQLITE_CONSTRAINT_CHECK");
 });

@@ -61,6 +61,10 @@ export const apiKeyActions = [
   "admin",
 ] as const;
 export type ApiKeyAction = (typeof apiKeyActions)[number];
+export const messagingModes = ["off", "reply_only", "send"] as const;
+export type MessagingMode = (typeof messagingModes)[number];
+export const messagingPeerScopes = ["all", "scoped"] as const;
+export type MessagingPeerScope = (typeof messagingPeerScopes)[number];
 export const botAccessRequestKinds = ["signup", "scope_edit"] as const;
 export type BotAccessRequestKind = (typeof botAccessRequestKinds)[number];
 export const botAccessRequestStatuses = [
@@ -87,6 +91,11 @@ export type BotAccessScopeSpec = {
   products?: string[] | null;
   projects?: string[] | null;
   actions?: ApiKeyAction[] | null;
+  messaging?: {
+    mode?: MessagingMode;
+    peers?: MessagingPeerScope;
+    bots?: string[];
+  };
 };
 export const actorPhotoContentTypes = [
   "image/png",
@@ -301,6 +310,12 @@ export const apiKey = sqliteTable(
     inboxOnly: integer("inbox_only", { mode: "boolean" })
       .notNull()
       .default(false),
+    messagingMode: text("messaging_mode", { enum: messagingModes })
+      .notNull()
+      .default("send"),
+    messagingPeers: text("messaging_peers", { enum: messagingPeerScopes })
+      .notNull()
+      .default("all"),
   },
   (t) => [
     foreignKey({
@@ -313,6 +328,14 @@ export const apiKey = sqliteTable(
     check(
       "api_key_inbox_only_check",
       sql`${c(t.inboxOnly)} in (0, 1) and (${c(t.inboxOnly)} = 0 or ${c(t.actions)} is null)`,
+    ),
+    check(
+      "api_key_messaging_mode_check",
+      oneOf(t.messagingMode, messagingModes),
+    ),
+    check(
+      "api_key_messaging_peers_check",
+      oneOf(t.messagingPeers, messagingPeerScopes),
     ),
   ],
 );
@@ -334,6 +357,7 @@ export const botAccessRequest = sqliteTable(
     userCode: text("user_code").notNull(),
     // lowercase hex sha256 of the caller's poll token
     pollTokenHash: text("poll_token_hash").notNull().unique(),
+    failedCodeAttempts: integer("failed_code_attempts").notNull().default(0),
     requestedName: text("requested_name"),
     requestedLabel: text("requested_label"),
     requestedTitle: text("requested_title"),
@@ -372,6 +396,10 @@ export const botAccessRequest = sqliteTable(
       sql`length(${c(t.pollTokenHash)}) = 64 and ${c(t.pollTokenHash)} not glob '*[^0-9a-f]*'`,
     ),
     check(
+      "bot_access_request_failed_code_attempts_check",
+      sql`${c(t.failedCodeAttempts)} between 0 and 5`,
+    ),
+    check(
       "bot_access_request_requested_name_check",
       sql`case when ${c(t.kind)} = 'signup' then ${c(t.requestedName)} is not null and length(${c(t.requestedName)}) > 0 and ${trimmed(t.requestedName)} else ${c(t.requestedName)} is null end`,
     ),
@@ -405,7 +433,7 @@ export const botAccessRequest = sqliteTable(
     ),
     check(
       "bot_access_request_decision_check",
-      sql`(${oneOf(t.status, decidedBotAccessStatuses)}) = (${c(t.decidedByActorId)} is not null) and (${oneOf(t.status, decidedBotAccessStatuses)}) = (${c(t.decidedAt)} is not null)`,
+      sql`(${oneOf(t.status, decidedBotAccessStatuses)}) = (${c(t.decidedAt)} is not null) and case when ${c(t.status)} = 'pending' then ${c(t.decidedByActorId)} is null when ${c(t.status)} = 'denied' and ${c(t.failedCodeAttempts)} = 5 then 1 else ${c(t.decidedByActorId)} is not null end`,
     ),
     check(
       "bot_access_request_claimed_at_check",
@@ -501,6 +529,30 @@ export const apiKeyProject = sqliteTable(
   (t) => [
     primaryKey({ columns: [t.apiKeyId, t.projectId] }),
     index("api_key_project_project_key_idx").on(t.projectId, t.apiKeyId),
+  ],
+);
+
+// bots a key with messaging_peers = 'scoped' may message (in addition to reached product owners);
+// bot_kind + composite FK pins bot_id to a bot
+export const apiKeyMessagePeer = sqliteTable(
+  "api_key_message_peer",
+  {
+    apiKeyId: text("api_key_id")
+      .notNull()
+      .references(() => apiKey.id, { onDelete: "cascade" }),
+    botId: text("bot_id").notNull(),
+    botKind: text("bot_kind", { enum: ["bot"] })
+      .notNull()
+      .default("bot"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.apiKeyId, t.botId] }),
+    foreignKey({
+      columns: [t.botId, t.botKind],
+      foreignColumns: [actor.id, actor.kind],
+    }),
+    check("api_key_message_peer_bot_kind_check", sql`${c(t.botKind)} = 'bot'`),
+    index("api_key_message_peer_bot_key_idx").on(t.botId, t.apiKeyId),
   ],
 );
 
