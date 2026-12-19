@@ -113,6 +113,133 @@ test("only the edited signup is approved and the response replaces the form", as
   expect(screen.queryByLabelText("Verification code")).toBeNull();
 });
 
+test("a late decision leaves a reopened request able to show its status", async () => {
+  signedInAs("owner");
+  const view = signup();
+  const decided = { ...view, status: "denied" };
+  function deferred() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  }
+  const post = deferred();
+  const reopened = deferred();
+  const read = deferred();
+  server.use(
+    http.get(endpoint, () => HttpResponse.json(view), { once: true }),
+    http.get(endpoint, async () => {
+      reopened.resolve();
+      await read.promise;
+      return HttpResponse.json(decided);
+    }),
+    http.post(`${endpoint}/deny`, async () => {
+      await post.promise;
+      return HttpResponse.json(decided);
+    }),
+    http.get("/api/web/bot-access/requests/request-two", () =>
+      HttpResponse.json({
+        ...view,
+        id: "request-two",
+        bot: { ...view.bot, name: "Sage" },
+      }),
+    ),
+  );
+  const { router, queryClient } = renderApp(path);
+  await userEvent.click(await screen.findByRole("button", { name: "Deny" }));
+  const visit = (id: string) =>
+    act(async () => {
+      await router.navigate({ to: "/bot-access/$id", params: { id } });
+    });
+  await visit("request-two");
+  await screen.findByDisplayValue("Sage");
+  await vi.waitFor(() =>
+    expect(queryClient.getQueryState(keys.botAccess(view.id))).toBeUndefined(),
+  );
+  await visit(view.id);
+  await reopened.promise;
+  await act(async () => {
+    post.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    read.resolve();
+  });
+  await screen.findByRole("heading", { name: /request denied/i });
+});
+
+test("a failed code recheck hides the decision until the owner can confirm its status", async () => {
+  signedInAs("owner");
+  const view = signup();
+  server.use(
+    http.get(endpoint, () => HttpResponse.json(view), { once: true }),
+    http.get(endpoint, () => HttpResponse.error(), { once: true }),
+    http.get(endpoint, () =>
+      HttpResponse.json({
+        ...view,
+        status: "denied",
+        deniedForWrongCodes: true,
+      }),
+    ),
+    http.post(`${endpoint}/approve`, () =>
+      HttpResponse.json(
+        { error: { code: "invalid_user_code", message: "Wrong code" } },
+        { status: 422 },
+      ),
+    ),
+  );
+  renderApp(path);
+  const user = userEvent.setup();
+  await user.type(
+    await screen.findByLabelText("Verification code"),
+    "ABCD-EFGH",
+  );
+  await user.click(screen.getByRole("button", { name: "Approve signup" }));
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(screen.queryByRole("button", { name: "Approve signup" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Deny" })).toBeNull();
+  await user.click(retry);
+  await screen.findByRole("heading", {
+    name: "Request denied after 5 wrong codes",
+  });
+});
+
+test("renaming fixes a display name conflict but not a duplicate agent label", async () => {
+  signedInAs("owner");
+  const view = signup();
+  const conflict = (message: string) =>
+    HttpResponse.json(
+      { error: { code: "conflict", message } },
+      { status: 409 },
+    );
+  server.use(
+    http.get(endpoint, () => HttpResponse.json(view)),
+    http.post(`${endpoint}/approve`, async ({ request }) => {
+      const { name } = (await request.json()) as { name: string };
+      return name === "Pip"
+        ? conflict(
+            'a bot named "Pip" already exists (id): pick another name before approving',
+          )
+        : conflict('label "pip" is already on bot "Pip" (id)');
+    }),
+  );
+  renderApp(path);
+  const user = userEvent.setup();
+  await user.type(
+    await screen.findByLabelText("Verification code"),
+    "ABCD-EFGH",
+  );
+  const name = screen.getByLabelText("Bot display name");
+  const submit = screen.getByRole("button", { name: "Approve signup" });
+  await user.click(submit);
+  await screen.findByText("already taken by another bot");
+  expect(name).toHaveFocus();
+  await user.type(name, " 2");
+  await user.click(submit);
+  await screen.findByText(/label "pip" is already on bot/);
+  expect(name).toBeValid();
+  expect(name).toHaveValue("Pip 2");
+});
+
 test.each([
   [422, "invalid_user_code", true, "Request denied after 5 wrong codes"],
   [409, "conflict", false, "Request denied"],
@@ -173,6 +300,7 @@ test("a retry delay survives edits but does not block denial or send the typed c
     ),
     http.post(`${endpoint}/deny`, async ({ request }) => {
       denials.push(await request.json());
+      if (denials.length === 1) return HttpResponse.error();
       return HttpResponse.json({
         ...view,
         status: "denied",
@@ -189,10 +317,12 @@ test("a retry delay survives edits but does not block denial or send the typed c
   const approve = screen.getByRole("button", { name: "Approve signup" });
   expect(approve).toHaveAttribute("aria-disabled", "true");
   await userEvent.click(approve);
-  await userEvent.clear(code);
+  await userEvent.click(screen.getByRole("button", { name: "Deny" }));
+  await screen.findByText(/connection/i);
+  expect(approve).toHaveAttribute("aria-disabled", "true");
   await userEvent.click(screen.getByRole("button", { name: "Deny" }));
   await screen.findByRole("heading", { name: "Request denied" });
-  expect(denials).toEqual([{}]);
+  expect(denials).toEqual([{}, {}]);
 });
 
 test("a recoverable code mismatch preserves edits on this request only", async () => {
@@ -287,10 +417,16 @@ test("the owner can narrow an existing key to inbox only without renaming the bo
   );
   expect(screen.queryByLabelText("Bot display name")).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Inbox only" }));
+  expect(screen.getByText("All access", { selector: "p" })).toBeVisible();
+  expect(screen.getByText("Scoped", { selector: "p" })).toBeVisible();
   await userEvent.click(
     screen.getByRole("button", { name: "Update permissions" }),
   );
-  await screen.findByRole("heading", { name: "Permissions updated for Pip" });
+  expect(
+    await screen.findByRole("heading", { name: "Permissions updated for Pip" }),
+  ).toHaveFocus();
+  expect(screen.getByText("Inbox only")).toBeVisible();
+  expect(screen.getByText("Reply only · No bots listed")).toBeVisible();
   expect(writes).toEqual([
     {
       userCode: "DDDD-EEEE",

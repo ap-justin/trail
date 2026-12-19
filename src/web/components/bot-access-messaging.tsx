@@ -52,6 +52,25 @@ function owners(request: RequestView, scope: Scope) {
   });
 }
 
+export function messagingRows(request: RequestView, scope: Scope) {
+  const { mode, peers: reach, bots } = scope.messaging;
+  const scoped = reach === "scoped";
+  return [
+    ["Messaging", [modes[mode]]],
+    ["Reach", [peers[reach]]],
+    [
+      "Product owners",
+      scoped ? owners(request, scope).map(({ bot }) => bot.name) : [],
+    ],
+    [
+      "Listed bots",
+      scoped
+        ? bots.filter((name) => !request.bot.id || name !== request.bot.name)
+        : [],
+    ],
+  ] as const;
+}
+
 export function messagingSummary(request: RequestView, scope: Scope) {
   const { mode, peers, bots } = scope.messaging;
   const names = new Set([
@@ -123,7 +142,7 @@ function AddBot({
           <Combobox.Input
             aria-label="Search bots"
             placeholder="Search bots"
-            render={<Input />}
+            render={<Input className="md:text-base lg:text-sm" />}
           />
           <Combobox.Empty className="text-xs text-muted-foreground">
             No matching bots

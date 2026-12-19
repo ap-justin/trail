@@ -75,14 +75,17 @@ function setup(
 }
 
 test("a project adds its owners once and losing the project leaves only directly granted owners", async () => {
-  const { user, code, press, onApprove } = setup();
+  const { user, code, press, onApprove } = setup({
+    messaging: { mode: "send", peers: "scoped", bots: ["Ada"] },
+  });
   const owners = within(screen.getByRole("region", { name: "Product owners" }));
   expect(owners.getAllByText("Ada")).toHaveLength(1);
   expect(owners.getByText("Max")).toBeVisible();
   await user.click(screen.getByRole("checkbox", { name: /Launch/ }));
   expect(owners.queryByText("Max")).toBeNull();
   expect(owners.getByText("Ada")).toBeVisible();
-  await press("Remove Helper");
+  await press("Remove Ada");
+  expect(owners.getByText("Ada")).toBeVisible();
   await press("Add bot");
   const search = await screen.findByRole("combobox", { name: "Search bots" });
   await user.type(search, "no-match");
@@ -107,6 +110,42 @@ test("a project adds its owners once and losing the project leaves only directly
       messaging: { mode: "send", peers: "scoped", bots: ["other"] },
     },
   });
+});
+
+test("losing an explicit grant does not mark the same product owner as removed", () => {
+  setup(
+    {
+      projects: [],
+      messaging: { mode: "send", peers: "scoped", bots: ["Pat"] },
+    },
+    {
+      kind: "scope_edit",
+      bot: {
+        name: "Max",
+        id: "beta",
+        label: null,
+        keyPrefix: "abc",
+        title: null,
+        currentScope: {
+          products: ["A"],
+          projects: [],
+          actions: ["read"],
+          messaging: { mode: "send", peers: "scoped", bots: ["Ada"] },
+        },
+      },
+    },
+  );
+  const comparison = within(
+    screen.getByRole("region", { name: "Requested access" }),
+  );
+  expect(comparison.getAllByText("Ada")).toHaveLength(2);
+  expect(comparison.getByLabelText("Removed").parentElement).toHaveTextContent(
+    "Ada",
+  );
+  expect(comparison.getByLabelText("Added").parentElement).toHaveTextContent(
+    "Pat",
+  );
+  expect(comparison.getByText("Send")).toBeVisible();
 });
 
 test("an empty selection cannot turn into an unrestricted key", async () => {
@@ -148,6 +187,23 @@ test("limiting actions only keeps unrestricted products and projects when messag
         projects: null,
         actions: ["read"],
         messaging: { mode: "reply_only", peers: "scoped", bots: ["extra"] },
+      },
+    }),
+  );
+});
+
+test("all access clears tracker limits and preserves the messaging list", async () => {
+  const { press, code, onApprove } = setup({});
+  await press("All access");
+  await code();
+  await press("Approve signup");
+  expect(onApprove).toHaveBeenCalledWith(
+    expect.objectContaining({
+      scope: {
+        products: null,
+        projects: null,
+        actions: null,
+        messaging: { mode: "send", peers: "scoped", bots: ["extra"] },
       },
     }),
   );

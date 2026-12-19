@@ -14,6 +14,7 @@ import {
   BotAvatar,
   explicitIds,
   MessagingEditor,
+  messagingRows,
   messagingSummary,
 } from "@/components/bot-access-messaging";
 import {
@@ -47,6 +48,10 @@ type Props = {
   onClearError: () => void;
 };
 
+function focusResult(element: HTMLElement | null) {
+  element?.focus();
+}
+
 function Terminal({
   icon,
   title,
@@ -57,20 +62,22 @@ function Terminal({
   children: ReactNode;
 }) {
   return (
-    <EmptyState
-      icon={icon}
-      title={title}
-      description={children}
-      className={cn(
-        "min-h-[75dvh] wrap-anywhere [&_[data-slot=empty-title]]:text-base [&_[data-slot=empty-description]]:text-sm",
-        icon === BanIcon && "[&_[data-slot=empty-icon]]:text-destructive",
-      )}
-      action={
-        <AppLink href={paths.feed} className={buttonVariants()}>
-          Go to feed
-        </AppLink>
-      }
-    />
+    <section tabIndex={-1} ref={focusResult} aria-label={title}>
+      <EmptyState
+        icon={icon}
+        title={title}
+        description={children}
+        className={cn(
+          "min-h-[75dvh] wrap-anywhere [&_[data-slot=empty-title]]:text-base [&_[data-slot=empty-description]]:text-sm",
+          icon === BanIcon && "[&_[data-slot=empty-icon]]:text-destructive",
+        )}
+        action={
+          <AppLink href={paths.feed} className={buttonVariants()}>
+            Go to feed
+          </AppLink>
+        }
+      />
+    </section>
   );
 }
 
@@ -151,7 +158,11 @@ function Approved({
       <header className="flex gap-3">
         <BotAvatar name={name} large />
         <div>
-          <h2 className="text-lg font-semibold lg:text-xl">
+          <h2
+            tabIndex={-1}
+            ref={focusResult}
+            className="scroll-mt-16 text-lg font-semibold lg:text-xl"
+          >
             <CircleCheckIcon
               aria-hidden="true"
               className="mr-2 inline size-4.5 text-success"
@@ -265,7 +276,7 @@ function Summary({
       ["Products", s.products ?? ["All products"]],
       ["Projects", s.projects ?? ["All projects"]],
       ["Actions", s.actions ?? ["All actions"]],
-      ["Messaging", [messagingSummary(request, s)]],
+      ...messagingRows(request, s),
     ] as const;
   const previous = from && rows(from);
   return (
@@ -282,7 +293,7 @@ function Summary({
         return (
           <p key={label} className="flex flex-wrap items-baseline gap-x-1.5">
             <span className="text-muted-foreground">{label}</span>
-            <span className={cn(label !== "Messaging" && "font-mono")}>
+            <span className={cn(i < 3 && "font-mono")}>
               {retained.join(", ")}
               {added.length > 0 && (
                 <span className="block text-success">
@@ -321,14 +332,17 @@ function Comparison({
           <h3 className="mb-1.5 text-xs">Current access</h3>
           <Summary request={request} scope={current} />
         </div>
-        <div className="rounded-xl border p-3.5">
+        <section
+          aria-label="Requested access"
+          className="rounded-xl border p-3.5"
+        >
           <h3 className="mb-1.5 text-xs font-medium">Requested access</h3>
           <Summary
             request={request}
             scope={request.requestedScope}
             from={current}
           />
-        </div>
+        </section>
       </div>
       <p className="mt-2.5 flex gap-2 text-xs text-muted-foreground">
         <KeyRoundIcon className="size-3.5 shrink-0" aria-hidden="true" />
@@ -493,7 +507,7 @@ function Form({
                 if (wrongCode) onClearError();
               }}
               placeholder="ABCD-EFGH"
-              className="font-mono tracking-wider lg:h-9"
+              className="font-mono tracking-wider md:text-base lg:h-9 lg:text-sm"
               autoComplete="off"
               autoCapitalize="characters"
               spellCheck={false}
@@ -524,7 +538,7 @@ function Form({
                 value={name}
                 maxLength={200}
                 autoComplete="off"
-                className="lg:h-9"
+                className="md:text-base lg:h-9 lg:text-sm"
                 onChange={(e) => {
                   setName(e.currentTarget.value);
                   if (duplicate) onClearError();
@@ -597,13 +611,12 @@ function Form({
             id={`${id}-status`}
             className="text-xs text-destructive"
           >
-            {retry
-              ? `Try approving again in ${retry} seconds.`
-              : !wrongCode && !duplicate && error?.message}
+            {!wrongCode && !duplicate && error?.message}
+            {retry ? ` Try approving again in ${retry} seconds.` : null}
           </p>
         </div>
       </form>
-      <aside className="sticky top-7 hidden min-w-0 self-start lg:block">
+      <aside className="sticky top-19 hidden min-w-0 self-start lg:block">
         <h3 className="mb-3 font-semibold">Request details</h3>
         <dl className="mb-5 grid grid-cols-[--spacing(22)_minmax(0,1fr)] gap-y-2.5 text-xs">
           <Details label="Type">{kind}</Details>

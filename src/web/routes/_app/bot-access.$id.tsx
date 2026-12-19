@@ -62,29 +62,43 @@ function OwnerRequest({ id }: { id: string }) {
   const client = useQueryClient();
   const [pending, setPending] = useState<"approve" | "deny" | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
+  const [retryUntil, setRetryUntil] = useState(0);
   const [remaining, setRemaining] = useState(0);
+  const [needsStatus, setNeedsStatus] = useState(false);
+  const mounted = useRef(true);
   useEffect(() => {
-    if (error?.status !== 429 || !error.retryAfter) return;
-    const until = Date.now() + error.retryAfter * 1000;
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!retryUntil) return;
     const timer = setInterval(() => {
-      const seconds = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+      const seconds = Math.max(0, Math.ceil((retryUntil - Date.now()) / 1000));
       setRemaining(seconds);
-      if (!seconds) setError(null);
+      if (!seconds) {
+        setRetryUntil(0);
+        setError((current) => (current?.status === 429 ? null : current));
+      }
     }, 1000);
     return () => clearInterval(timer);
-  }, [error]);
+  }, [retryUntil]);
   const inFlight = useRef(false);
   // Keep the code out of the mutation cache, including after a failed attempt.
   async function decide(body?: BotAccessApproveRequest) {
-    if (inFlight.current || (body && remaining)) return;
+    if (inFlight.current || needsStatus || (body && remaining)) return;
     inFlight.current = true;
     setPending(body ? "approve" : "deny");
     setError(null);
-    setRemaining(0);
     try {
       const answer = await (body
         ? api.approveBotAccess(id, body)
         : api.denyBotAccess(id));
+      if (!mounted.current) {
+        void client.invalidateQueries({ queryKey });
+        return;
+      }
       await client.cancelQueries({ queryKey });
       client.setQueryData<BotAccessOwnerRequestView>(
         queryKey,
@@ -95,10 +109,19 @@ function OwnerRequest({ id }: { id: string }) {
       if (cause.status === 401 || cause.status === 403)
         void client.invalidateQueries({ queryKey: keys.me });
       // The fifth wrong code denies the request. A conflict may mean someone already decided.
-      if (cause.code === "invalid_user_code" || cause.status === 409)
-        await client.refetchQueries({ queryKey, type: "active" });
+      if (cause.code === "invalid_user_code" || cause.status === 409) {
+        if (!mounted.current) {
+          void client.invalidateQueries({ queryKey });
+          return;
+        }
+        const result = await query.refetch();
+        setNeedsStatus(!result.isSuccess);
+      }
       setError(cause);
-      if (cause.status === 429) setRemaining(cause.retryAfter ?? 0);
+      if (cause.status === 429 && cause.retryAfter) {
+        setRemaining(cause.retryAfter);
+        setRetryUntil(Date.now() + 1000 * cause.retryAfter);
+      }
     } finally {
       setPending(null);
       inFlight.current = false;
@@ -124,23 +147,43 @@ function OwnerRequest({ id }: { id: string }) {
       );
     return <ListSkeleton className="mx-auto max-w-268 px-4" />;
   }
+  const blocked = needsStatus && query.data.status === "pending";
   return (
-    <BotAccessView
-      request={query.data}
-      ownerName={ownerName}
-      pending={pending}
-      error={
-        error && {
-          code: error.code,
-          message: error.message,
-          retryAfter: remaining || null,
-        }
-      }
-      onClearError={() => {
-        if (!remaining) setError(null);
-      }}
-      onApprove={(body) => void decide(body)}
-      onDeny={() => void decide()}
-    />
+    <>
+      {blocked && (
+        <ErrorState
+          title="Couldn't confirm the request status"
+          description="Check your connection before trying again."
+          onRetry={async () => {
+            const result = await query.refetch();
+            if (result.isSuccess) setNeedsStatus(false);
+          }}
+        />
+      )}
+      <div hidden={blocked}>
+        <BotAccessView
+          request={query.data}
+          ownerName={ownerName}
+          pending={pending}
+          error={
+            error || remaining
+              ? {
+                  code: error?.code ?? "rate_limited",
+                  message:
+                    error?.status === 429 && remaining
+                      ? ""
+                      : (error?.message ?? ""),
+                  retryAfter: remaining || null,
+                }
+              : null
+          }
+          onClearError={() => {
+            if (!remaining) setError(null);
+          }}
+          onApprove={(body) => void decide(body)}
+          onDeny={() => void decide()}
+        />
+      </div>
+    </>
   );
 }
