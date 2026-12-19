@@ -756,6 +756,33 @@ test("key create with messaging flags mints a narrowed key, prints its messaging
   expect(line).toMatch(/\s+reply_only\/scoped\+peerone,peertwo$/);
 });
 
+test.each([
+  ["north,south", '"north,south"'],
+  ['team "alpha"', '"team \\"alpha\\""'],
+])("mint and key list quote the single peer %s", (name, shown) => {
+  const peerId = actorOf(run("bot", "create", name).stdout);
+  const { code, stdout } = run(
+    "bot",
+    "create",
+    `sender for ${name}`,
+    "--inbox-only",
+    "--messaging-peers",
+    "scoped",
+    "--messaging-bots",
+    peerId,
+  );
+  expect(code).toBe(0);
+  const prefix = createdKey(stdout).slice(6, 14);
+  const row = run("key", "list")
+    .stdout.split("\n")
+    .find((line) => line.startsWith(prefix));
+  const cell = `send/scoped+${shown}`;
+  expect(stdout.split("\n").at(-2)).toBe(
+    `scope  inbox only; messaging ${cell}`,
+  );
+  expect(row?.split("  ").at(-1)).toBe(cell);
+});
+
 test("bot create with only a messaging flag still prints a scope line", () => {
   const { code, stdout } = run(
     "bot",

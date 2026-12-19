@@ -253,10 +253,12 @@ const projectsCell = (scope: KeyScopeView) => scope.projects?.join(",") || "-";
 const actionsCell = (scope: KeyScopeView) =>
   scope.inboxOnly ? "inbox only" : (scope.actions?.join(",") ?? "all actions");
 /** `send/all`, `reply_only/scoped`, with any named bots after a `+`. */
-const messagingCell = (scope: KeyScopeView) =>
-  `${scope.messaging.mode}/${scope.messaging.peers}${
-    scope.messaging.bots.length ? `+${scope.messaging.bots.join(",")}` : ""
-  }`;
+const messagingCell = ({ messaging }: KeyScopeView) => {
+  const bots = messaging.bots
+    .map((name) => (/[",]/.test(name) ? JSON.stringify(name) : name))
+    .join(",");
+  return `${messaging.mode}/${messaging.peers}${bots ? `+${bots}` : ""}`;
+};
 const isDefaultMessaging = (scope: KeyScopeView) =>
   scope.messaging.mode === "send" &&
   scope.messaging.peers === "all" &&
