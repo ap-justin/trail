@@ -1012,7 +1012,7 @@ export function registerTools(
     "request_scope_change",
     {
       description:
-        "Request an in-place permission change for the API key you are calling with, to be approved by the owner. Send scope ({ inboxOnly: true } or products, projects and actions, with optional messaging in either case). Use the returned approvalUrl and userCode to direct the owner to the request. Poll POST /api/v1/bot-access/poll with id and pollToken every pollIntervalSeconds until the owner decides or the request expires at expiresAt. Your existing key and inbox webhooks keep working unchanged while pending and after approval. Every key may call this, whatever its scope.",
+        "Request an in-place permission change for the API key you are calling with, to be approved by the owner. Send scope ({ inboxOnly: true } or products, projects and actions, with optional messaging in either case). Give the owner the request id and userCode. The owner can review it at GET /api/web/bot-access/requests/{id}. The browser screen at approvalUrl is not available yet. Keep pollToken private. Poll POST /api/v1/bot-access/poll with id and pollToken every pollIntervalSeconds until the owner decides or the request expires at expiresAt. Your existing key and inbox webhooks keep working unchanged while pending and after approval. Every key may call this, whatever its scope.",
       inputSchema: () => botAccessScopeEditRequestSchema,
       annotations: create,
     },

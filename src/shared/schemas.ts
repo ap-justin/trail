@@ -2866,17 +2866,17 @@ export const botAccessRequestCreatedSchema = z
     kind: z.enum(botAccessRequestKinds),
     userCode: z.string().meta({
       description:
-        "Short human verification code (XXXX-XXXX) to show the owner to confirm on the approval screen.",
+        "Verification code (XXXX-XXXX) to show the owner with the request id.",
       example: "ABCD-EFGH",
     }),
     approvalPath: z.string().meta({
       description:
-        "Relative path on trail where the owner opens and approves the request.",
+        "Relative path for the owner review screen. Until that screen ships, the owner can review the request through GET /api/web/bot-access/requests/{id}.",
       example: "/bot-access/01937c5e-1b2c-7d3e-8f4a-5b6c7d8e9f01",
     }),
     approvalUrl: z.string().meta({
       description:
-        "Full URL to open when BETTER_AUTH_URL is configured; otherwise the relative approvalPath.",
+        "Full URL for approvalPath when BETTER_AUTH_URL is configured, otherwise the relative path.",
       example:
         "https://trail.example.com/bot-access/01937c5e-1b2c-7d3e-8f4a-5b6c7d8e9f01",
     }),
@@ -2925,7 +2925,7 @@ export const botAccessPollResponseSchema = z
       kind: z.enum(botAccessRequestKinds),
       key: z.string().optional().meta({
         description:
-          "The newly minted one-time API key on an approved signup; omitted on scope_edit because the caller keeps its existing key.",
+          "The new API key for signup. Save it now because trail returns it only once. For scope_edit, keep using the existing key.",
       }),
       bot: botAccessClaimedBotSchema,
       scope: botAccessScopeViewSchema,

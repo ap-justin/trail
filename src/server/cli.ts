@@ -99,9 +99,9 @@ const usage = `Usage:
                       to messages received) or send (also starts messages);
                       default send
   --messaging-peers <peers>
-                      scope: all (any bot) or scoped (the owners of the
-                      products and projects the key reaches, plus
-                      --messaging-bots); default all
+                      scope: all (any bot) or scoped (owners of products
+                      the key reaches directly or through projects,
+                      plus --messaging-bots); default all
   --messaging-bots <bots>
                       scope: with scoped peers, also these bots to start
                       messages to, by name, label or id, like ivy,tara

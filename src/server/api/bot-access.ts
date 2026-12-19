@@ -70,14 +70,14 @@ const createAccessRequest = createRoute({
   path: "/bot-access/requests",
   summary: "Start self-service bot signup or request a key scope change",
   description:
-    "Starts a human-approved bot onboarding or key scope-edit flow. Send without Authorization to register a new bot (defaults to inboxOnly: true when scope is omitted), or send Authorization: Bearer <key> with scope to request a permission update for that key. An invalid or revoked Authorization header always returns 401 and never falls back to signup.",
+    "Starts a human-approved bot onboarding or key scope-edit flow. Send without Authorization to register a new bot (defaults to inboxOnly: true when scope is omitted), or send Authorization: Bearer <key> with scope to request a permission update for that key. An invalid or revoked key fails authentication with 401 and never falls back to signup.",
   tags,
   security: [],
   request: { body: jsonBody(botAccessRequestCreateSchema) },
   responses: {
     201: jsonContent(
       botAccessRequestCreatedSchema,
-      "The pending access request with userCode, approvalUrl and one-time pollToken",
+      "The pending access request with userCode, approvalUrl and a private pollToken",
     ),
     400: jsonContent(errorSchema, "The body is missing or not valid JSON"),
     401: jsonContent(
@@ -115,7 +115,7 @@ const pollAccessRequest = createRoute({
   path: "/bot-access/poll",
   summary: "Poll an access request and claim an approved key once",
   description:
-    "Polls the status of a bot access request using its id and one-time pollToken. Once approved, claims a newly minted key for signup or confirms the in-place scope update for scope_edit; subsequent polls return 410 already_claimed.",
+    "Reuse the request id and pollToken while the status is pending. Stop on denial or expiry. The first poll after approval returns the new API key for signup or confirms the permission change for scope_edit. Later polls return 410 already_claimed.",
   tags,
   security: [],
   request: { body: jsonBody(botAccessPollRequestSchema) },

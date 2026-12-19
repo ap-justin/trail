@@ -74,7 +74,7 @@ export const botAccessRequestStatuses = [
   "claimed",
 ] as const;
 export type BotAccessRequestStatus = (typeof botAccessRequestStatuses)[number];
-// statuses that carry decided_by_actor_id and decided_at
+// All decisions have decided_at. Automatic denial leaves decided_by_actor_id null.
 const decidedBotAccessStatuses = [
   "approved",
   "denied",
@@ -342,8 +342,8 @@ export const apiKey = sqliteTable(
 );
 
 /**
- * A self-service bot signup or existing-key scope-edit request awaiting human
- * review via a one-time user_code, polled by the requesting bot via poll_token_hash.
+ * The owner verifies user_code to grant signup or change an existing key.
+ * The bot polls with its private token. Only the token hash is stored.
  * Expiry is evaluated against expires_at rather than swept into status.
  */
 export const botAccessRequest = sqliteTable(

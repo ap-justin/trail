@@ -385,7 +385,7 @@ export function createMessaging({
     const peers = scopedMessagePeerIds(tx, caller.scope);
     if (peers && !peers.has(to.id)) {
       throw new ForbiddenError(
-        `this key's messaging is scoped, and ${to.name} is outside its reach: it may only start messages to the owners of the products and projects it reaches and its allowed bots, which list_bots (GET /api/v1/bots) lists. Ask the key's owner to widen its messaging scope to message ${to.name}`,
+        `this key's messaging is scoped, and ${to.name} is outside its reach: it may only start messages to owners of products it reaches directly or through projects, plus its named messaging bots. See list_bots (GET /api/v1/bots) for the list. Ask the key's owner to widen its messaging scope to message ${to.name}`,
       );
     }
   }
