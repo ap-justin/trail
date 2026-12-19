@@ -383,6 +383,65 @@ describe("bot-access signup flow", () => {
     });
   });
 
+  test("a scope edit that leaves messaging out keeps its peers by id, across a rename", () => {
+    const nowMs = Date.UTC(2026, 11, 17, 12, 45, 0);
+    const now = () => new Date(nowMs);
+    const peer = createBot(db, "Keep Peer").actor;
+    const { key } = createBot(db, "Keep Editor", {
+      scope: {
+        products: ["BGP"],
+        actions: ["read"],
+        messaging: { mode: "send", peers: "scoped", bots: ["Keep Peer"] },
+      },
+    });
+    const caller = authenticateKey(db, key);
+    if (!caller) throw new Error("expected authenticated key");
+
+    const req = createBotAccessScopeEditRequest(
+      db,
+      caller,
+      { scope: { products: ["BGP", "TRL"], actions: ["read"] } },
+      { now },
+    );
+    const stored = db
+      .select()
+      .from(botAccessRequest)
+      .where(eq(botAccessRequest.id, req.id))
+      .get();
+    expect(stored?.requestedScope.messaging).toEqual({
+      mode: "send",
+      peers: "scoped",
+      bots: [peer.id],
+    });
+    expect(
+      getBotAccessRequestForOwner(db, req.id, { now }).requestedScope.messaging,
+    ).toEqual({ mode: "send", peers: "scoped", bots: ["Keep Peer"] });
+
+    renameBot(db, peer.id, "Keep Peer Renamed");
+    const approvedView = approveBotAccessRequest(
+      db,
+      { id: req.id, ownerActorId: ownerId, userCode: req.userCode },
+      { now },
+    );
+    expect(approvedView.approvedScope?.messaging).toEqual({
+      mode: "send",
+      peers: "scoped",
+      bots: ["Keep Peer Renamed"],
+    });
+    const edited = authenticateKey(db, key);
+    if (!edited) throw new Error("expected authenticated key after edit");
+    expect(scopeView(edited.scope)).toEqual({
+      products: ["BGP", "TRL"],
+      projects: [],
+      actions: ["read"],
+      messaging: {
+        mode: "send",
+        peers: "scoped",
+        bots: ["Keep Peer Renamed"],
+      },
+    });
+  });
+
   test("scope_edit updates key scope in place on approval, supports owner editing scope, and blocks if key revoked", () => {
     const nowMs = Date.UTC(2026, 11, 17, 13, 0, 0);
     const now = () => new Date(nowMs);
