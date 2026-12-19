@@ -488,4 +488,147 @@ describe("bot-access signup flow", () => {
       ).toThrow(ValidationError);
     }
   });
+
+  describe("wrong verification codes", () => {
+    const rowOf = (id: string) =>
+      db
+        .select()
+        .from(botAccessRequest)
+        .where(eq(botAccessRequest.id, id))
+        .get();
+    const wrongCodeFor = (userCode: string) =>
+      userCode === "ZZZZ-9999" ? "YYYY-8888" : "ZZZZ-9999";
+    const approveWith = (
+      req: { id: string },
+      userCode: string,
+      now: () => Date,
+    ) =>
+      approveBotAccessRequest(
+        db,
+        { id: req.id, ownerActorId: ownerId, userCode },
+        { now },
+      );
+    const expectInvalidCode = (run: () => unknown) => {
+      try {
+        run();
+        expect.unreachable();
+      } catch (err) {
+        expect(err).toBeInstanceOf(ValidationError);
+        expect((err as ValidationError).code).toBe("invalid_user_code");
+        expect((err as Error).message).toBe(
+          "verification code does not match the code shown by the bot",
+        );
+      }
+    };
+
+    test("four wrong codes stay pending and counted, then the right code approves; another request counts its own", () => {
+      const nowMs = Date.UTC(2026, 11, 17, 18, 0, 0);
+      const now = () => new Date(nowMs);
+      const req = createBotAccessSignupRequest(
+        db,
+        { name: "Nearly Locked Bot" },
+        { now },
+      );
+      const other = createBotAccessSignupRequest(
+        db,
+        { name: "Untouched Count Bot" },
+        { now },
+      );
+      for (let i = 1; i <= 4; i++) {
+        expectInvalidCode(() =>
+          approveWith(req, wrongCodeFor(req.userCode), now),
+        );
+        expect(rowOf(req.id)).toMatchObject({
+          status: "pending",
+          failedCodeAttempts: i,
+          decidedAt: null,
+          decidedByActorId: null,
+        });
+      }
+      expect(rowOf(other.id)?.failedCodeAttempts).toBe(0);
+      expectInvalidCode(() =>
+        approveWith(other, wrongCodeFor(other.userCode), now),
+      );
+      expect(rowOf(other.id)?.failedCodeAttempts).toBe(1);
+      expect(rowOf(req.id)?.failedCodeAttempts).toBe(4);
+
+      const approved = approveWith(req, req.userCode, now);
+      expect(approved.status).toBe("approved");
+      expect(rowOf(req.id)).toMatchObject({
+        status: "approved",
+        failedCodeAttempts: 4,
+        decidedByActorId: ownerId,
+      });
+    });
+
+    test("the fifth wrong code denies the request as the system, poll reports plain denied, and later codes gain no attempts", () => {
+      const nowMs = Date.UTC(2026, 11, 17, 19, 0, 0);
+      const now = () => new Date(nowMs);
+      const req = createBotAccessSignupRequest(
+        db,
+        { name: "Locked Out Bot" },
+        { now },
+      );
+      for (let i = 0; i < 5; i++) {
+        expectInvalidCode(() =>
+          approveWith(req, wrongCodeFor(req.userCode), now),
+        );
+      }
+      const locked = rowOf(req.id);
+      expect(locked).toMatchObject({
+        status: "denied",
+        failedCodeAttempts: 5,
+        decidedByActorId: null,
+        approvedName: null,
+        approvedScope: null,
+      });
+      expect(locked?.decidedAt?.getTime()).toBe(nowMs);
+      expect(getBotAccessRequestForOwner(db, req.id, { now }).status).toBe(
+        "denied",
+      );
+      expect(
+        pollBotAccessRequest(
+          db,
+          { id: req.id, pollToken: req.pollToken },
+          { now },
+        ),
+      ).toEqual({ status: "denied" });
+
+      // Already decided: even the right code is a conflict, and nothing counts
+      expect(() => approveWith(req, req.userCode, now)).toThrow(ConflictError);
+      expect(() => approveWith(req, wrongCodeFor(req.userCode), now)).toThrow(
+        ConflictError,
+      );
+      expect(rowOf(req.id)?.failedCodeAttempts).toBe(5);
+    });
+
+    test("a decided or expired request gains no attempts from wrong codes", () => {
+      let nowMs = Date.UTC(2026, 11, 17, 20, 0, 0);
+      const now = () => new Date(nowMs);
+      const req = createBotAccessSignupRequest(
+        db,
+        { name: "Decided Clean Bot" },
+        { now },
+      );
+      approveWith(req, req.userCode, now);
+      expect(() => approveWith(req, wrongCodeFor(req.userCode), now)).toThrow(
+        ConflictError,
+      );
+      expect(rowOf(req.id)?.failedCodeAttempts).toBe(0);
+
+      const expiring = createBotAccessSignupRequest(
+        db,
+        { name: "Expired Clean Bot" },
+        { now },
+      );
+      nowMs += 10 * 60_000;
+      expect(() =>
+        approveWith(expiring, wrongCodeFor(expiring.userCode), now),
+      ).toThrow(GoneError);
+      expect(rowOf(expiring.id)).toMatchObject({
+        status: "pending",
+        failedCodeAttempts: 0,
+      });
+    });
+  });
 });

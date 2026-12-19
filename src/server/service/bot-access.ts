@@ -38,6 +38,8 @@ import { validBotTitle } from "./validate.js";
 
 export const BOT_ACCESS_TTL_MS = 10 * 60_000;
 export const BOT_ACCESS_POLL_INTERVAL_SECONDS = 3;
+/** Wrong verification codes on one request before it denies itself; the row's check caps the counter at this too. */
+export const BOT_ACCESS_MAX_FAILED_CODE_ATTEMPTS = 5;
 
 const USER_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -172,15 +174,16 @@ function normalizeUserCode(raw: string): string {
   return raw.replace(/[\s-]+/g, "").toUpperCase();
 }
 
-function verifyUserCode(raw: string, expectedCode: string): void {
+const invalidUserCode = () =>
+  new ValidationError(
+    "verification code does not match the code shown by the bot",
+    "invalid_user_code",
+  );
+
+function userCodeMatches(raw: string, expectedCode: string): boolean {
   const actual = Buffer.from(normalizeUserCode(raw));
   const expected = Buffer.from(normalizeUserCode(expectedCode));
-  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
-    throw new ValidationError(
-      "verification code does not match the code shown by the bot",
-      "invalid_user_code",
-    );
-  }
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
 function verifyPollToken(token: string, expectedHashHex: string): boolean {
@@ -630,7 +633,9 @@ export function approveBotAccessRequest(
   options: BotAccessOptions = {},
 ): BotAccessOwnerRequest {
   const now = nowDate(options);
-  return db.transaction(
+  // A wrong code counts on the request and the fifth denies it, both in this
+  // write; the mismatch error is thrown only after that write commits.
+  const approved = db.transaction(
     (tx) => {
       const row = tx
         .select()
@@ -647,7 +652,26 @@ export function approveBotAccessRequest(
         throw new GoneError("bot access request has expired", "expired");
       }
 
-      verifyUserCode(input.userCode, row.userCode);
+      if (!userCodeMatches(input.userCode, row.userCode)) {
+        const attempts = Math.min(
+          row.failedCodeAttempts + 1,
+          BOT_ACCESS_MAX_FAILED_CODE_ATTEMPTS,
+        );
+        tx.update(botAccessRequest)
+          .set(
+            attempts >= BOT_ACCESS_MAX_FAILED_CODE_ATTEMPTS
+              ? {
+                  failedCodeAttempts: attempts,
+                  status: "denied",
+                  decidedByActorId: null,
+                  decidedAt: now,
+                }
+              : { failedCodeAttempts: attempts },
+          )
+          .where(eq(botAccessRequest.id, row.id))
+          .run();
+        return null;
+      }
 
       const canonical = canonicalScopeSpec(
         tx,
@@ -728,6 +752,8 @@ export function approveBotAccessRequest(
     },
     { behavior: "immediate" },
   );
+  if (approved === null) throw invalidUserCode();
+  return approved;
 }
 
 export function denyBotAccessRequest(

@@ -186,53 +186,53 @@ describe("web /api/web/bot-access routes", () => {
     expect(doubleDeny.headers.get("cache-control")).toBe("no-store");
   });
 
-  test("wrong userCode is rate-limited at 10 failures / 10 min per owner+IP (429 + Retry-After), while valid approvals do not consume attempts", async () => {
+  test("the fifth wrong userCode auto-denies its request, and wrong codes are rate-limited at 10 failures / 10 min per owner+IP (429 + Retry-After), while valid approvals do not consume attempts", async () => {
     const reqA = await startSignup("Rate Target A");
     const reqB = await startSignup("Rate Target B");
+    const reqC = await startSignup("Rate Target C");
     const ip = "203.0.113.55";
+    const wrongFor = (userCode: string) =>
+      userCode === "ZZZZ-9999" ? "YYYY-8888" : "ZZZZ-9999";
+    const approveFrom = (req: Body, userCode: string, fromIp = ip) =>
+      request("POST", `/api/web/bot-access/requests/${req.id}/approve`, {
+        key: null,
+        cookie: ownerCookie,
+        headers: { "fly-client-ip": fromIp },
+        json: { userCode },
+      });
 
-    for (let i = 0; i < 10; i++) {
-      const bad = await request(
-        "POST",
-        `/api/web/bot-access/requests/${reqA.id}/approve`,
-        {
-          key: null,
-          cookie: ownerCookie,
-          headers: { "fly-client-ip": ip },
-          json: { userCode: "ZZZZ-9999" },
-        },
-      );
+    // Five wrong codes on one request: each is the same 422, and the fifth denies it
+    for (let i = 0; i < 5; i++) {
+      const bad = await approveFrom(reqA, wrongFor(reqA.userCode));
       expect(bad.status, `failure ${i}`).toBe(422);
       expect(bad.headers.get("cache-control")).toBe("no-store");
       expect(((await bad.json()) as Body).error.code).toBe("invalid_user_code");
     }
-
-    // 11th attempt (even with valid code!) hits 429
-    const locked = await request(
-      "POST",
-      `/api/web/bot-access/requests/${reqA.id}/approve`,
-      {
-        key: null,
-        cookie: ownerCookie,
-        headers: { "fly-client-ip": ip },
-        json: { userCode: reqA.userCode },
-      },
+    const deniedView = await request(
+      "GET",
+      `/api/web/bot-access/requests/${reqA.id}`,
+      { key: null, cookie: ownerCookie },
     );
+    expect(((await deniedView.json()) as Body).status).toBe("denied");
+    // The right code now meets an already decided request, not another attempt
+    const tooLate = await approveFrom(reqA, reqA.userCode);
+    expect(tooLate.status).toBe(409);
+
+    // Five more wrong codes on a second request fill the owner+IP window
+    for (let i = 0; i < 5; i++) {
+      const bad = await approveFrom(reqB, wrongFor(reqB.userCode));
+      expect(bad.status, `second request failure ${i}`).toBe(422);
+      expect(((await bad.json()) as Body).error.code).toBe("invalid_user_code");
+    }
+
+    // The next attempt from that IP (even with a valid code) hits 429
+    const locked = await approveFrom(reqC, reqC.userCode);
     expect(locked.status).toBe(429);
     expect(Number(locked.headers.get("retry-after"))).toBeGreaterThan(0);
     expect(locked.headers.get("cache-control")).toBe("no-store");
 
     // Different IP is independent and a valid approval succeeds cleanly
-    const otherIpOk = await request(
-      "POST",
-      `/api/web/bot-access/requests/${reqB.id}/approve`,
-      {
-        key: null,
-        cookie: ownerCookie,
-        headers: { "fly-client-ip": "203.0.113.56" },
-        json: { userCode: reqB.userCode },
-      },
-    );
+    const otherIpOk = await approveFrom(reqC, reqC.userCode, "203.0.113.56");
     expect(otherIpOk.status).toBe(200);
 
     // After 10 minutes, window resets and a new request succeeds

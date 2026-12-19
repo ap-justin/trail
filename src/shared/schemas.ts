@@ -2970,7 +2970,10 @@ export const botAccessOwnerRequestSchema = z
 
 export const botAccessApproveSchema = z
   .strictObject({
-    userCode: z.string().trim().min(1).max(32),
+    userCode: z.string().trim().min(1).max(32).meta({
+      description:
+        "The code the requesting bot shows its owner. Each wrong code counts on the request; the fifth wrong code denies it, and the bot must start a new request.",
+    }),
     name: z.string().trim().min(1).max(200).optional(),
     scope: botAccessScopeInputSchema.optional(),
   })
