@@ -17,6 +17,7 @@ import {
   type ProductKind,
   product,
   project,
+  projectProduct,
 } from "../db/schema.js";
 import {
   ConflictError,
@@ -103,6 +104,7 @@ export type BotAccessOwnerRequest = {
   kind: BotAccessRequestKind;
   status: BotAccessRequestStatus;
   expired: boolean;
+  deniedForWrongCodes: boolean;
   expiresAt: Date;
   createdAt: Date;
   decidedAt: Date | null;
@@ -117,8 +119,14 @@ export type BotAccessOwnerRequest = {
   requestedScope: BotAccessScopeView;
   approvedName: string | null;
   approvedScope: BotAccessScopeView | null;
-  availableProducts: { key: string; name: string; kind: ProductKind }[];
-  availableProjects: { slug: string; name: string }[];
+  availableProducts: {
+    key: string;
+    name: string;
+    kind: ProductKind;
+    ownerId: string | null;
+  }[];
+  availableProjects: { slug: string; name: string; productKeys: string[] }[];
+  availableBots: { id: string; name: string; title: string | null }[];
 };
 
 export type BotAccessPollResult =
@@ -518,14 +526,36 @@ function ownerViewFromRow(
   }
 
   const availableProducts = db
-    .select({ key: product.key, name: product.name, kind: product.kind })
+    .select({
+      key: product.key,
+      name: product.name,
+      kind: product.kind,
+      ownerId: product.ownerId,
+    })
     .from(product)
     .orderBy(asc(product.key))
     .all();
-  const availableProjects = db
-    .select({ slug: project.slug, name: project.name })
+  const projectRows = db
+    .select({ slug: project.slug, name: project.name, key: product.key })
     .from(project)
-    .orderBy(asc(project.slug))
+    .leftJoin(projectProduct, eq(project.id, projectProduct.projectId))
+    .leftJoin(product, eq(projectProduct.productId, product.id))
+    .orderBy(asc(project.slug), asc(product.key))
+    .all();
+  const availableProjects: BotAccessOwnerRequest["availableProjects"] = [];
+  for (const { slug, name, key } of projectRows) {
+    let entry = availableProjects.at(-1);
+    if (entry?.slug !== slug) {
+      entry = { slug, name, productKeys: [] };
+      availableProjects.push(entry);
+    }
+    if (key !== null) entry.productKeys.push(key);
+  }
+  const availableBots = db
+    .select({ id: actor.id, name: actor.displayName, title: actor.title })
+    .from(actor)
+    .where(eq(actor.kind, "bot"))
+    .orderBy(asc(actor.displayName))
     .all();
 
   const expired =
@@ -537,6 +567,9 @@ function ownerViewFromRow(
     kind: row.kind,
     status: row.status,
     expired,
+    deniedForWrongCodes:
+      row.status === "denied" &&
+      row.failedCodeAttempts >= BOT_ACCESS_MAX_FAILED_CODE_ATTEMPTS,
     expiresAt: row.expiresAt,
     createdAt: row.createdAt,
     decidedAt: row.decidedAt,
@@ -548,6 +581,7 @@ function ownerViewFromRow(
       : null,
     availableProducts,
     availableProjects,
+    availableBots,
   };
 }
 

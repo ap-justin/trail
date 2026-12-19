@@ -16,6 +16,7 @@ import { Route as AppSplatRouteImport } from './routes/_app/$'
 import { Route as AppAccountRouteImport } from './routes/_app/account'
 import { Route as AppPeopleRouteImport } from './routes/_app/people'
 import { Route as SignInConfirmRouteImport } from './routes/sign-in_.confirm'
+import { Route as AppBotAccessIdRouteImport } from './routes/_app/bot-access.$id'
 import { Route as AppIssuesKeyRouteImport } from './routes/_app/issues/$key'
 import { Route as AppMessagesIndexRouteImport } from './routes/_app/messages/index'
 import { Route as AppProductsIndexRouteImport } from './routes/_app/products/index'
@@ -58,6 +59,11 @@ const SignInConfirmRoute = SignInConfirmRouteImport.update({
   id: '/sign-in_/confirm',
   path: '/sign-in/confirm',
   getParentRoute: () => rootRouteImport,
+} as any)
+const AppBotAccessIdRoute = AppBotAccessIdRouteImport.update({
+  id: '/bot-access/$id',
+  path: '/bot-access/$id',
+  getParentRoute: () => AppRoute,
 } as any)
 const AppIssuesKeyRoute = AppIssuesKeyRouteImport.update({
   id: '/issues/$key',
@@ -107,6 +113,7 @@ export interface FileRoutesByFullPath {
   '/account': typeof AppAccountRoute
   '/people': typeof AppPeopleRoute
   '/sign-in/confirm': typeof SignInConfirmRoute
+  '/bot-access/$id': typeof AppBotAccessIdRoute
   '/issues/$key': typeof AppIssuesKeyRoute
   '/projects/$slug': typeof AppProjectsSlugRoute
   '/messages/': typeof AppMessagesIndexRoute
@@ -123,6 +130,7 @@ export interface FileRoutesByTo {
   '/people': typeof AppPeopleRoute
   '/sign-in/confirm': typeof SignInConfirmRoute
   '/': typeof AppIndexRoute
+  '/bot-access/$id': typeof AppBotAccessIdRoute
   '/issues/$key': typeof AppIssuesKeyRoute
   '/projects/$slug': typeof AppProjectsSlugRoute
   '/messages': typeof AppMessagesIndexRoute
@@ -141,6 +149,7 @@ export interface FileRoutesById {
   '/_app/people': typeof AppPeopleRoute
   '/sign-in_/confirm': typeof SignInConfirmRoute
   '/_app/': typeof AppIndexRoute
+  '/_app/bot-access/$id': typeof AppBotAccessIdRoute
   '/_app/issues/$key': typeof AppIssuesKeyRoute
   '/_app/projects/$slug': typeof AppProjectsSlugRoute
   '/_app/messages/': typeof AppMessagesIndexRoute
@@ -159,6 +168,7 @@ export interface FileRouteTypes {
     | '/account'
     | '/people'
     | '/sign-in/confirm'
+    | '/bot-access/$id'
     | '/issues/$key'
     | '/projects/$slug'
     | '/messages/'
@@ -175,6 +185,7 @@ export interface FileRouteTypes {
     | '/people'
     | '/sign-in/confirm'
     | '/'
+    | '/bot-access/$id'
     | '/issues/$key'
     | '/projects/$slug'
     | '/messages'
@@ -192,6 +203,7 @@ export interface FileRouteTypes {
     | '/_app/people'
     | '/sign-in_/confirm'
     | '/_app/'
+    | '/_app/bot-access/$id'
     | '/_app/issues/$key'
     | '/_app/projects/$slug'
     | '/_app/messages/'
@@ -259,6 +271,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SignInConfirmRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_app/bot-access/$id': {
+      id: '/_app/bot-access/$id'
+      path: '/bot-access/$id'
+      fullPath: '/bot-access/$id'
+      preLoaderRoute: typeof AppBotAccessIdRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/issues/$key': {
       id: '/_app/issues/$key'
       path: '/issues/$key'
@@ -323,6 +342,7 @@ interface AppRouteChildren {
   AppAccountRoute: typeof AppAccountRoute
   AppPeopleRoute: typeof AppPeopleRoute
   AppIndexRoute: typeof AppIndexRoute
+  AppBotAccessIdRoute: typeof AppBotAccessIdRoute
   AppIssuesKeyRoute: typeof AppIssuesKeyRoute
   AppProjectsSlugRoute: typeof AppProjectsSlugRoute
   AppMessagesIndexRoute: typeof AppMessagesIndexRoute
@@ -338,6 +358,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAccountRoute: AppAccountRoute,
   AppPeopleRoute: AppPeopleRoute,
   AppIndexRoute: AppIndexRoute,
+  AppBotAccessIdRoute: AppBotAccessIdRoute,
   AppIssuesKeyRoute: AppIssuesKeyRoute,
   AppProjectsSlugRoute: AppProjectsSlugRoute,
   AppMessagesIndexRoute: AppMessagesIndexRoute,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { project } from "../db/schema.js";
+import { project, projectProduct } from "../db/schema.js";
 import { createBot, revokeKey } from "../service/keys.js";
 import { setupTestApp } from "../test-app.js";
 
@@ -48,6 +48,12 @@ describe("web /api/web/bot-access routes", () => {
     );
     expect(memberGet.status).toBe(403);
     expect(memberGet.headers.get("cache-control")).toBe("no-store");
+    expect(await memberGet.json()).toEqual({
+      error: {
+        code: "forbidden",
+        message: "only the owner may view or decide bot access requests",
+      },
+    });
 
     const memberApprove = await request(
       "POST",
@@ -83,14 +89,26 @@ describe("web /api/web/bot-access routes", () => {
   });
 
   test("owner GET hides userCode/pollTokenHash, approves signup with edited name/scope, rejects unknown fields and collisions (409)", async () => {
-    const colliding = createBot(db, "Colliding Bot").actor;
-    db.insert(project)
+    const colliding = createBot(db, "Colliding Bot", {
+      title: "Team lead",
+      label: "lead-private",
+    }).actor;
+    const linked = db
+      .insert(project)
       .values({
         slug: "owner-view-proj",
         name: "Owner View Project",
         leadId: colliding.id,
         createdBy: colliding.id,
       })
+      .returning()
+      .get();
+    const prodB = addProject("Beta Product");
+    db.insert(projectProduct)
+      .values([
+        { projectId: linked.id, productId: prodB.id },
+        { projectId: linked.id, productId: prodA.id },
+      ])
       .run();
     const created = await startSignup("Colliding Bot", {
       products: [prodA.key],
@@ -131,6 +149,11 @@ describe("web /api/web/bot-access routes", () => {
     );
     expect("userCode" in ownerView).toBe(false);
     expect("pollTokenHash" in ownerView).toBe(false);
+    expect(ownerView.availableBots).toContainEqual({
+      id: colliding.id,
+      name: "Colliding Bot",
+      title: "Team lead",
+    });
 
     // No userCode at all -> 422, and the request is still there to decide
     const noCode = await request(
@@ -177,7 +200,10 @@ describe("web /api/web/bot-access routes", () => {
         json: {
           userCode: created.userCode,
           name: "Unique Approved Bot",
-          scope: { inboxOnly: true },
+          scope: {
+            inboxOnly: true,
+            messaging: { mode: "send", peers: "scoped", bots: [colliding.id] },
+          },
         },
       },
     );
@@ -191,7 +217,11 @@ describe("web /api/web/bot-access routes", () => {
         projects: [],
         actions: [],
         inboxOnly: true,
+        messaging: { mode: "send", peers: "scoped", bots: ["Colliding Bot"] },
       },
+      availableBots: expect.arrayContaining([
+        { id: colliding.id, name: "Colliding Bot", title: "Team lead" },
+      ]),
     });
 
     // Second decision -> 409
@@ -231,12 +261,16 @@ describe("web /api/web/bot-access routes", () => {
     });
     expect(labelledView.availableProducts).toEqual(
       expect.arrayContaining([
-        { key: prodA.key, name: prodA.name, kind: "product" },
+        { key: prodA.key, name: prodA.name, kind: "product", ownerId: null },
       ]),
     );
     expect(labelledView.availableProjects).toEqual(
       expect.arrayContaining([
-        { slug: "owner-view-proj", name: "Owner View Project" },
+        {
+          slug: "owner-view-proj",
+          name: "Owner View Project",
+          productKeys: [prodA.key, prodB.key].sort(),
+        },
       ]),
     );
   });
@@ -268,7 +302,10 @@ describe("web /api/web/bot-access routes", () => {
       `/api/web/bot-access/requests/${reqA.id}`,
       { key: null, cookie: ownerCookie },
     );
-    expect(((await deniedView.json()) as Body).status).toBe("denied");
+    expect(await deniedView.json()).toMatchObject({
+      status: "denied",
+      deniedForWrongCodes: true,
+    });
     // The right code now meets an already decided request, not another attempt
     const tooLate = await approveFrom(reqA, reqA.userCode);
     expect(tooLate.status).toBe(409);
@@ -362,7 +399,10 @@ describe("web /api/web/bot-access routes", () => {
     );
     expect(denied.status).toBe(200);
     expect(denied.headers.get("cache-control")).toBe("no-store");
-    expect(((await denied.json()) as Body).status).toBe("denied");
+    expect(await denied.json()).toMatchObject({
+      status: "denied",
+      deniedForWrongCodes: false,
+    });
 
     // Scope edit shows current bot & keyPrefix and returns 409 if key revoked
     const scopedBot = createBot(db, "Scope Edit Owner View", {

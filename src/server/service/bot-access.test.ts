@@ -33,6 +33,7 @@ const db = openDatabase(join(dir, "trail.db"));
 migrate(db);
 
 let ownerId = "";
+let seederId = "";
 
 beforeAll(() => {
   const owner = createHuman(db, { displayName: "Justin", githubId: 1 });
@@ -40,6 +41,7 @@ beforeAll(() => {
   ownerId = owner.id;
 
   const seeder = createBot(db, "seeder").actor;
+  seederId = seeder.id;
   db.insert(product)
     .values({
       key: "BGP",
@@ -104,6 +106,7 @@ describe("bot-access signup flow", () => {
       kind: "signup",
       status: "pending",
       expired: false,
+      deniedForWrongCodes: false,
       expiresAt: created.expiresAt,
       createdAt: expect.any(Date),
       decidedAt: null,
@@ -125,10 +128,18 @@ describe("bot-access signup flow", () => {
       approvedName: null,
       approvedScope: null,
       availableProducts: [
-        { key: "BGP", name: "Better Giving Platform", kind: "product" },
-        { key: "TRL", name: "Trail", kind: "product" },
+        {
+          key: "BGP",
+          name: "Better Giving Platform",
+          kind: "product",
+          ownerId: seederId,
+        },
+        { key: "TRL", name: "Trail", kind: "product", ownerId: seederId },
       ],
-      availableProjects: [{ slug: "launch-q4", name: "Launch Q4" }],
+      availableProjects: [
+        { slug: "launch-q4", name: "Launch Q4", productKeys: [] },
+      ],
+      availableBots: [{ id: seederId, name: "seeder", title: null }],
     });
     expect("userCode" in ownerView).toBe(false);
     expect("pollTokenHash" in ownerView).toBe(false);

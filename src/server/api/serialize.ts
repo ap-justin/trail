@@ -455,6 +455,7 @@ export function toBotAccessOwnerRequest(
     kind: row.kind,
     status: row.status,
     expired: row.expired,
+    deniedForWrongCodes: row.deniedForWrongCodes,
     expiresAt: row.expiresAt.toISOString(),
     createdAt: row.createdAt.toISOString(),
     decidedAt: row.decidedAt?.toISOString() ?? null,
@@ -477,10 +478,17 @@ export function toBotAccessOwnerRequest(
       key: p.key,
       name: p.name,
       kind: p.kind,
+      ownerId: p.ownerId,
     })),
     availableProjects: row.availableProjects.map((p) => ({
       slug: p.slug,
       name: p.name,
+      productKeys: p.productKeys,
+    })),
+    availableBots: row.availableBots.map((b) => ({
+      id: b.id,
+      name: b.name,
+      title: b.title,
     })),
   };
 }

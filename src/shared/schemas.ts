@@ -2866,12 +2866,12 @@ export const botAccessRequestCreatedSchema = z
     kind: z.enum(botAccessRequestKinds),
     userCode: z.string().meta({
       description:
-        "Verification code (XXXX-XXXX) to show the owner with the request id.",
+        "Verification code (XXXX-XXXX) to show the owner with approvalUrl.",
       example: "ABCD-EFGH",
     }),
     approvalPath: z.string().meta({
       description:
-        "Relative path for the owner review screen. Until that screen ships, the owner can review the request through GET /api/web/bot-access/requests/{id}.",
+        "Relative path for the owner review screen. Give the owner approvalUrl and userCode. Keep pollToken private.",
       example: "/bot-access/01937c5e-1b2c-7d3e-8f4a-5b6c7d8e9f01",
     }),
     approvalUrl: z.string().meta({
@@ -2939,6 +2939,7 @@ export const botAccessOwnerRequestSchema = z
     kind: z.enum(botAccessRequestKinds),
     status: z.enum(botAccessRequestStatuses),
     expired: z.boolean(),
+    deniedForWrongCodes: z.boolean(),
     expiresAt: timestamp,
     createdAt: timestamp,
     decidedAt: timestamp.nullable(),
@@ -2958,12 +2959,21 @@ export const botAccessOwnerRequestSchema = z
         key: productKey,
         name: z.string(),
         kind: productKindSchema,
+        ownerId: id.nullable(),
       }),
     ),
     availableProjects: z.array(
       z.object({
         slug: z.string(),
         name: z.string(),
+        productKeys: z.array(productKey),
+      }),
+    ),
+    availableBots: z.array(
+      z.object({
+        id,
+        name: actorName,
+        title: actorTitle,
       }),
     ),
   })

@@ -1,4 +1,6 @@
 import type {
+  BotAccessApproveRequest,
+  BotAccessOwnerRequestView,
   EntryView,
   FeedView,
   MeView,
@@ -86,6 +88,7 @@ const query = (params: Record<string, string | number | null | undefined>) => {
 
 const web = (path: string) => `/api/web${path}`;
 const seg = encodeURIComponent;
+const accessRequest = (id: string) => web(`/bot-access/requests/${seg(id)}`);
 
 export type FeedFilter = {
   actor: string | null;
@@ -174,6 +177,18 @@ export const api = {
     request<EntryView>(
       web(`/items/${seg(issueKey)}/comments`),
       json("POST", { body }),
+    ),
+  botAccess: (id: string, signal: AbortSignal) =>
+    request<BotAccessOwnerRequestView>(accessRequest(id), { signal }),
+  approveBotAccess: (id: string, body: BotAccessApproveRequest) =>
+    request<BotAccessOwnerRequestView>(
+      `${accessRequest(id)}/approve`,
+      json("POST", body),
+    ),
+  denyBotAccess: (id: string) =>
+    request<BotAccessOwnerRequestView>(
+      `${accessRequest(id)}/deny`,
+      json("POST", {}),
     ),
   people: () => request<PeopleView>(web("/people")),
   invite: (invite: { username: string; products: string[] }) =>
