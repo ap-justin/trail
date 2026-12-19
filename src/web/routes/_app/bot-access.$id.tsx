@@ -166,7 +166,7 @@ function OwnerRequest({ id }: { id: string }) {
           ownerName={ownerName}
           pending={pending}
           error={
-            error || remaining
+            !blocked && (error || remaining)
               ? {
                   code: error?.code ?? "rate_limited",
                   message:
