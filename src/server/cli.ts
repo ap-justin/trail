@@ -3,7 +3,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { loadDatabaseConfig } from "./config.js";
 import { type Db, migrate, openDatabase } from "./db/client.js";
 import { actor, project } from "./db/schema.js";
@@ -117,8 +117,9 @@ const usage = `Usage:
   <scope> is --inbox-only, --products, --projects, --actions,
   --messaging-mode, --messaging-peers and --messaging-bots, or any of them.
   A key with both --products and --projects reaches what either names; with
-  neither it reaches every product; without --actions it has every action;
-  without a messaging flag it sends to any bot.
+  neither (and no --inbox-only) it reaches every product; without --actions
+  it has every action; without a messaging flag it sends to any bot. An
+  --inbox-only key reaches no product and has no actions.
 `;
 
 const options = {
@@ -532,7 +533,12 @@ const keyRevoke: Command<string> = {
           ? db
               .select({ id: actor.id, displayName: actor.displayName })
               .from(actor)
-              .where(inArray(actor.displayName, peerNames))
+              .where(
+                and(
+                  eq(actor.kind, "bot"),
+                  inArray(actor.displayName, peerNames),
+                ),
+              )
               .all()
           : []
         ).map((b) => [b.displayName, b.id] as const),

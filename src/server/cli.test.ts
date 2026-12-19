@@ -281,6 +281,8 @@ test("an inbox-only key mints from the CLI, reads as inbox only, and its revoke 
     /^trail: an inbox-only key takes no products, projects or actions/,
   );
 
+  // a person may share the peer's name; the hint must still name the bot
+  withDb((db) => createHuman(db, { displayName: "Silent Inbox Peer" }));
   webhookOf(actorOf(made.stdout), key, "inbox", "https://im.example.com");
   const { code, stderr } = run("key", "revoke", key.slice(6, 14));
   expect(code).toBe(0);
