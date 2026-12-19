@@ -4,6 +4,7 @@ import type {
   BotAccessOwnerRequestView,
   BotAccessPollResponseView,
   BotAccessRequestCreatedView,
+  BotAccessScopeView,
   BotView,
   CommentView,
   CreatedCommentView,
@@ -396,6 +397,18 @@ export function toMarkReadResult(row: MarkReadResult): MarkReadResultView {
   };
 }
 
+const toBotAccessScope = (scope: BotAccessScopeView): BotAccessScopeView => ({
+  products: scope.products,
+  projects: scope.projects,
+  actions: scope.actions,
+  ...(scope.inboxOnly ? { inboxOnly: true as const } : {}),
+  messaging: {
+    mode: scope.messaging.mode,
+    peers: scope.messaging.peers,
+    bots: scope.messaging.bots,
+  },
+});
+
 export function toBotAccessCreated(
   row: BotAccessRequestCreated,
 ): BotAccessRequestCreatedView {
@@ -430,7 +443,7 @@ export function toBotAccessPoll(
       label: row.bot.label,
       title: row.bot.title,
     },
-    scope: row.scope,
+    scope: toBotAccessScope(row.scope),
   };
 }
 
@@ -445,11 +458,29 @@ export function toBotAccessOwnerRequest(
     expiresAt: row.expiresAt.toISOString(),
     createdAt: row.createdAt.toISOString(),
     decidedAt: row.decidedAt?.toISOString() ?? null,
-    bot: row.bot,
-    requestedScope: row.requestedScope,
+    bot: {
+      id: row.bot.id,
+      name: row.bot.name,
+      label: row.bot.label,
+      title: row.bot.title,
+      keyPrefix: row.bot.keyPrefix,
+      currentScope: row.bot.currentScope
+        ? toBotAccessScope(row.bot.currentScope)
+        : null,
+    },
+    requestedScope: toBotAccessScope(row.requestedScope),
     approvedName: row.approvedName,
-    approvedScope: row.approvedScope,
-    availableProducts: row.availableProducts,
-    availableProjects: row.availableProjects,
+    approvedScope: row.approvedScope
+      ? toBotAccessScope(row.approvedScope)
+      : null,
+    availableProducts: row.availableProducts.map((p) => ({
+      key: p.key,
+      name: p.name,
+      kind: p.kind,
+    })),
+    availableProjects: row.availableProjects.map((p) => ({
+      slug: p.slug,
+      name: p.name,
+    })),
   };
 }
