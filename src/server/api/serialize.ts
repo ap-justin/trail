@@ -417,7 +417,21 @@ export function toBotAccessPoll(
   if (row.status === "pending") {
     return { status: "pending", expiresAt: row.expiresAt.toISOString() };
   }
-  return row;
+  if (row.status === "denied" || row.status === "expired") {
+    return { status: row.status };
+  }
+  return {
+    status: "approved",
+    kind: row.kind,
+    ...(row.key ? { key: row.key } : {}),
+    bot: {
+      id: row.bot.id,
+      name: row.bot.name,
+      label: row.bot.label,
+      title: row.bot.title,
+    },
+    scope: row.scope,
+  };
 }
 
 export function toBotAccessOwnerRequest(

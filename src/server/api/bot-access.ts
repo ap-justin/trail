@@ -86,7 +86,7 @@ const createAccessRequest = createRoute({
     ),
     409: jsonContent(
       errorSchema,
-      "The authenticated key has been revoked or a verification code collided",
+      "A verification code collided, or the authenticated key was revoked after it authenticated; a revoked key sent as Authorization gets a 401",
     ),
     413: jsonContent(
       errorSchema,
