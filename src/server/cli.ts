@@ -92,6 +92,17 @@ const usage = `Usage:
                       their items in whichever product they live in
   --actions <actions> scope: limit the key to these of read, issues, comments,
                       status_updates and admin, like read,issues,comments
+  --messaging-mode <mode>
+                      scope: off (no sends or replies), reply_only (replies
+                      to messages received) or send (also starts messages);
+                      default send
+  --messaging-peers <peers>
+                      scope: all (any bot) or scoped (the owners of the
+                      products and projects the key reaches, plus
+                      --messaging-bots); default all
+  --messaging-bots <bots>
+                      scope: with scoped peers, also these bots to start
+                      messages to, by name, label or id, like ivy,tara
   --key-only          print only the key on stdout; the rest goes to stderr
   --clear             bot title, bot label, bot handler, products set-owner:
                       remove it instead of setting one
@@ -101,9 +112,11 @@ const usage = `Usage:
                       a key left with neither is refused, as is adding to a
                       key that reaches everything
 
-  <scope> is --products, --projects, --actions or any of them. A key with both
+  <scope> is --products, --projects, --actions, --messaging-mode,
+  --messaging-peers and --messaging-bots, or any of them. A key with both
   --products and --projects reaches what either names; with neither it
-  reaches every product; without --actions it has every action.
+  reaches every product; without --actions it has every action; without a
+  messaging flag it sends to any bot.
 `;
 
 const options = {
@@ -112,6 +125,9 @@ const options = {
   products: { type: "string" },
   projects: { type: "string" },
   actions: { type: "string" },
+  "messaging-mode": { type: "string" },
+  "messaging-peers": { type: "string" },
+  "messaging-bots": { type: "string" },
   "key-only": { type: "boolean" },
   clear: { type: "boolean" },
   "add-product": { type: "string", multiple: true },
@@ -125,6 +141,9 @@ type Flags = {
   products?: string;
   projects?: string;
   actions?: string;
+  "messaging-mode"?: string;
+  "messaging-peers"?: string;
+  "messaging-bots"?: string;
   "key-only"?: boolean;
   clear?: boolean;
   "add-product"?: string[];
@@ -228,8 +247,17 @@ const productsCell = (scope: KeyScopeView) =>
 const projectsCell = (scope: KeyScopeView) => scope.projects?.join(",") || "-";
 const actionsCell = (scope: KeyScopeView) =>
   scope.actions?.join(",") ?? "all actions";
+/** `send/all`, `reply_only/scoped`, with any named bots after a `+`. */
+const messagingCell = (scope: KeyScopeView) =>
+  `${scope.messaging.mode}/${scope.messaging.peers}${
+    scope.messaging.bots.length ? `+${scope.messaging.bots.join(",")}` : ""
+  }`;
+const isDefaultMessaging = (scope: KeyScopeView) =>
+  scope.messaging.mode === "send" &&
+  scope.messaging.peers === "all" &&
+  scope.messaging.bots.length === 0;
 
-/** `scope  products ATL; projects recon; all actions`, naming only the lists the key has. */
+/** `scope  products ATL; projects recon; all actions; messaging send/all`, naming only the lists the key has. */
 function scopeLine(scope: KeyScopeView): string {
   const reach =
     scope.products === null
@@ -245,11 +273,13 @@ function scopeLine(scope: KeyScopeView): string {
   const actions = scope.actions
     ? `actions ${actionsCell(scope)}`
     : actionsCell(scope);
-  return `scope  ${[...reach, actions].join("; ")}\n`;
+  return `scope  ${[...reach, actions, `messaging ${messagingCell(scope)}`].join("; ")}\n`;
 }
 
 const isUnscoped = (scope: KeyScopeView) =>
-  scope.products === null && scope.actions === null;
+  scope.products === null &&
+  scope.actions === null &&
+  isDefaultMessaging(scope);
 
 /**
  * The actor and key lines on stdout, or with --key-only the key alone and the
@@ -282,6 +312,7 @@ const listFlagExample = {
   products: "ATL,BTA",
   projects: "recon,launch-q4",
   actions: "read,issues",
+  "messaging-bots": "ivy,tara",
 };
 
 /** The comma-separated value of a list flag; a blank entry is refused here, before the database opens. */
@@ -303,10 +334,26 @@ function scopeFlags(flags: Flags): KeyScopeInput {
   const products = listFlag("products", flags.products);
   const projects = listFlag("projects", flags.projects);
   const actions = listFlag("actions", flags.actions);
+  const messagingBots = listFlag("messaging-bots", flags["messaging-bots"]);
+  const messaging =
+    flags["messaging-mode"] !== undefined ||
+    flags["messaging-peers"] !== undefined ||
+    messagingBots !== undefined
+      ? {
+          ...(flags["messaging-mode"] !== undefined && {
+            mode: flags["messaging-mode"],
+          }),
+          ...(flags["messaging-peers"] !== undefined && {
+            peers: flags["messaging-peers"],
+          }),
+          ...(messagingBots && { bots: messagingBots }),
+        }
+      : undefined;
   return {
     ...(products && { products }),
     ...(projects && { projects }),
     ...(actions && { actions }),
+    ...(messaging && { messaging }),
   };
 }
 
@@ -353,7 +400,16 @@ const botCreate: Command<{
   scope: KeyScopeInput;
   keyOnly: boolean;
 }> = {
-  flags: ["label", "products", "projects", "actions", "key-only"],
+  flags: [
+    "label",
+    "products",
+    "projects",
+    "actions",
+    "messaging-mode",
+    "messaging-peers",
+    "messaging-bots",
+    "key-only",
+  ],
   parse: (args, flags) => ({
     name: oneArg(args, "name"),
     label: flags.label,
@@ -371,7 +427,15 @@ const keyCreate: Command<{
   scope: KeyScopeInput;
   keyOnly: boolean;
 }> = {
-  flags: ["products", "projects", "actions", "key-only"],
+  flags: [
+    "products",
+    "projects",
+    "actions",
+    "messaging-mode",
+    "messaging-peers",
+    "messaging-bots",
+    "key-only",
+  ],
   parse: (args, flags) => ({
     bot: oneArg(args, "bot-id-or-label"),
     scope: scopeFlags(flags),
@@ -401,6 +465,7 @@ const keyList: Command<null> = {
         "products",
         "projects",
         "actions",
+        "messaging",
       ],
       ...listKeys(db).map((k) => [
         k.prefix,
@@ -412,6 +477,7 @@ const keyList: Command<null> = {
         productsCell(k.scope),
         projectsCell(k.scope),
         actionsCell(k.scope),
+        messagingCell(k.scope),
       ]),
     ];
     printTable(io, rows);
@@ -470,6 +536,12 @@ function scopeFlagsOf(scope: KeyScopeView): string {
     scope.products?.length && `--products ${scope.products.join(",")}`,
     scope.projects?.length && `--projects ${scope.projects.join(",")}`,
     scope.actions && `--actions ${scope.actions.join(",")}`,
+    scope.messaging.mode !== "send" &&
+      `--messaging-mode ${scope.messaging.mode}`,
+    scope.messaging.peers !== "all" &&
+      `--messaging-peers ${scope.messaging.peers}`,
+    scope.messaging.bots.length > 0 &&
+      `--messaging-bots ${scope.messaging.bots.join(",")}`,
   ]
     .filter(Boolean)
     .map((flag) => ` ${flag}`)
