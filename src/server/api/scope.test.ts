@@ -663,7 +663,8 @@ test("the spec documents each gated operation's 403 with the action it needs", a
     "DELETE /webhooks/{id}": needs("read"),
     "PUT /webhooks/{id}/secret": needs("read"),
     "POST /webhooks/{id}/ping": needs("read"),
-    "POST /messages": null,
+    "POST /messages":
+      "The key cannot send this message under its messaging mode or peer list.",
     "GET /messages": null,
     "GET /messages/{id}/thread": null,
     "POST /messages/read": null,
