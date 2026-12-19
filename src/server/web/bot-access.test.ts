@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { project } from "../db/schema.js";
 import { createBot, revokeKey } from "../service/keys.js";
 import { setupTestApp } from "../test-app.js";
 
@@ -82,7 +83,15 @@ describe("web /api/web/bot-access routes", () => {
   });
 
   test("owner GET hides userCode/pollTokenHash, approves signup with edited name/scope, rejects unknown fields and collisions (409)", async () => {
-    createBot(db, "Colliding Bot");
+    const colliding = createBot(db, "Colliding Bot").actor;
+    db.insert(project)
+      .values({
+        slug: "owner-view-proj",
+        name: "Owner View Project",
+        leadId: colliding.id,
+        createdBy: colliding.id,
+      })
+      .run();
     const created = await startSignup("Colliding Bot", {
       products: [prodA.key],
       actions: ["read", "issues"],
@@ -193,6 +202,43 @@ describe("web /api/web/bot-access routes", () => {
     );
     expect(doubleDeny.status).toBe(409);
     expect(doubleDeny.headers.get("cache-control")).toBe("no-store");
+
+    // The owner view's bot leaves and available lists carry their own fields
+    const labelledRes = await request("POST", "/api/v1/bot-access/requests", {
+      key: null,
+      json: {
+        name: "Labelled Wire Bot",
+        label: "labelled-wire",
+        title: "Wire Check",
+      },
+    });
+    expect(labelledRes.status).toBe(201);
+    const labelled = (await labelledRes.json()) as Body;
+    const labelledGet = await request(
+      "GET",
+      `/api/web/bot-access/requests/${labelled.id}`,
+      { key: null, cookie: ownerCookie },
+    );
+    expect(labelledGet.status).toBe(200);
+    const labelledView = (await labelledGet.json()) as Body;
+    expect(labelledView.bot).toEqual({
+      id: null,
+      name: "Labelled Wire Bot",
+      label: "labelled-wire",
+      title: "Wire Check",
+      keyPrefix: null,
+      currentScope: null,
+    });
+    expect(labelledView.availableProducts).toEqual(
+      expect.arrayContaining([
+        { key: prodA.key, name: prodA.name, kind: "product" },
+      ]),
+    );
+    expect(labelledView.availableProjects).toEqual(
+      expect.arrayContaining([
+        { slug: "owner-view-proj", name: "Owner View Project" },
+      ]),
+    );
   });
 
   test("the fifth wrong userCode auto-denies its request, and wrong codes are rate-limited at 10 failures / 10 min per owner+IP (429 + Retry-After)", async () => {
