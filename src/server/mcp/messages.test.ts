@@ -44,7 +44,11 @@ test("a message to a bot named in any case lands in its inbox, unread, with the 
   expect(inbox.items).toEqual([
     {
       id: sent.message.id,
-      from: { id: alpha.actor.id, name: alpha.actor.displayName },
+      from: {
+        id: alpha.actor.id,
+        name: alpha.actor.displayName,
+        handler: null,
+      },
       threadId: sent.message.id,
       replyTo: null,
       expectsReply: true,

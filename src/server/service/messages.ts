@@ -62,10 +62,12 @@ export const MARK_READ_MAX = 100;
 export const MESSAGE_RECEIVED = "trail.message.received";
 
 export type BotRef = { id: string; name: string };
+/** A message's sender: its handler by name alone, as list_bots shows one, null when it has none; never the handler's email. */
+export type SenderRef = BotRef & { handler: { name: string } | null };
 export type Message = {
   id: string;
   seq: number;
-  from: BotRef;
+  from: SenderRef;
   to: BotRef;
   threadId: string;
   replyToId: string | null;
@@ -108,6 +110,7 @@ type Caller = { id: string; kind: string; scope?: KeyScope };
 
 const sender = alias(actor, "sender");
 const recipient = alias(actor, "recipient");
+const senderHandler = alias(actor, "senderHandler");
 
 const selectMessages = (db: Db | Tx) =>
   db
@@ -116,6 +119,7 @@ const selectMessages = (db: Db | Tx) =>
       seq: message.seq,
       fromId: sender.id,
       fromName: sender.displayName,
+      fromHandlerName: senderHandler.displayName,
       toId: recipient.id,
       toName: recipient.displayName,
       threadId: message.threadId,
@@ -127,7 +131,8 @@ const selectMessages = (db: Db | Tx) =>
     })
     .from(message)
     .innerJoin(sender, eq(sender.id, message.senderId))
-    .innerJoin(recipient, eq(recipient.id, message.recipientId));
+    .innerJoin(recipient, eq(recipient.id, message.recipientId))
+    .leftJoin(senderHandler, eq(senderHandler.id, sender.handlerId));
 
 type MessageRow = Awaited<
   ReturnType<ReturnType<typeof selectMessages>["all"]>
@@ -136,12 +141,17 @@ type MessageRow = Awaited<
 const toMessage = ({
   fromId,
   fromName,
+  fromHandlerName,
   toId,
   toName,
   ...row
 }: MessageRow): Message => ({
   ...row,
-  from: { id: fromId, name: fromName },
+  from: {
+    id: fromId,
+    name: fromName,
+    handler: fromHandlerName === null ? null : { name: fromHandlerName },
+  },
   to: { id: toId, name: toName },
 });
 
@@ -572,7 +582,7 @@ export function createMessaging({
       const last = items.at(-1);
       return {
         threadId: found.threadId,
-        bots: [root.from, root.to],
+        bots: [{ id: root.from.id, name: root.from.name }, root.to],
         items,
         nextCursor:
           rows.length > limit && last ? encodeSeqCursor(last.seq, scope) : null,
@@ -674,8 +684,8 @@ export function createMessaging({
       );
       const items = page.map((p) => {
         const last = lasts.get(p.lastSeq) as Message;
-        const bots = [last.from, last.to].sort((a, b) =>
-          a.id < b.id ? -1 : 1,
+        const bots = [{ id: last.from.id, name: last.from.name }, last.to].sort(
+          (a, b) => (a.id < b.id ? -1 : 1),
         ) as [BotRef, BotRef];
         return { bots, messageCount: p.count, lastMessage: last };
       });

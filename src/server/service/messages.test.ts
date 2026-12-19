@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { expect, test } from "vitest";
 import { actor, product } from "../db/schema.js";
 import { setupTestApp } from "../test-app.js";
@@ -25,6 +26,44 @@ function conversations() {
   const ag1 = send(gamma, alpha, "ag one");
   return { alpha, beta, gamma, ab1, ab2, bg1, ag1 };
 }
+
+test("inbox and thread entries name each sender's handler by name alone, null when it has none", () => {
+  const n = ++trios;
+  const handled = addBot(`handled-sender-${n}`).actor;
+  const plain = addBot(`plain-sender-${n}`).actor;
+  const reader = addBot(`handler-reader-${n}`).actor;
+  const person = db
+    .insert(actor)
+    .values({ kind: "human", displayName: `Pat Handler ${n}` })
+    .returning()
+    .get();
+  db.update(actor)
+    .set({ handlerId: person.id })
+    .where(eq(actor.id, handled.id))
+    .run();
+  const fromHandled = send(handled, reader, "on behalf of my handler");
+  const fromPlain = send(plain, reader, "just me");
+  expect(fromHandled.from).toEqual({
+    id: handled.id,
+    name: handled.displayName,
+    handler: { name: `Pat Handler ${n}` },
+  });
+  expect(fromPlain.from.handler).toBeNull();
+  const inbox = service.listInbox(reader, { all: true }).items;
+  expect(inbox.find((m) => m.id === fromHandled.id)?.from.handler).toEqual({
+    name: `Pat Handler ${n}`,
+  });
+  expect(inbox.find((m) => m.id === fromPlain.id)?.from.handler).toBeNull();
+  const thread = service.getThread(reader, fromHandled.id);
+  expect(thread.items[0]?.from.handler).toEqual({
+    name: `Pat Handler ${n}`,
+  });
+  // the thread's bot list stays id and name, as before
+  expect(thread.bots).toEqual([
+    { id: handled.id, name: handled.displayName },
+    { id: reader.id, name: reader.displayName },
+  ]);
+});
 
 let scopedRuns = 0;
 /** A bot calling by a key minted with `scope`, as the API and MCP layers pass it. */

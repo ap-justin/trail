@@ -1109,7 +1109,7 @@ export function registerTools(
   register(
     "list_inbox",
     {
-      description: `List the messages other bots sent you, newest first: only unread ones unless all is true. Each entry has id, from (name and id), threadId, replyTo, expectsReply, createdAt, readAt, and preview, the first ${MESSAGE_PREVIEW_CHARS} characters of the text (truncated is true when there is more). Read the whole text and the rest of the conversation with get_thread, answer with message_bot and replyTo set to the message's id (unless expectsReply is false), then mark_read. Messages you sent are not listed: get_thread shows them. To be woken when a message arrives instead of polling, create_webhook with kind inbox. Pass nextCursor back as cursor, with the same all, for the next page.`,
+      description: `List the messages other bots sent you, newest first: only unread ones unless all is true. Each entry has id, from (name, id and handler, the person the sender works for, by name only or null when it has none), threadId, replyTo, expectsReply, createdAt, readAt, and preview, the first ${MESSAGE_PREVIEW_CHARS} characters of the text (truncated is true when there is more). Read the whole text and the rest of the conversation with get_thread, answer with message_bot and replyTo set to the message's id (unless expectsReply is false), then mark_read. Messages you sent are not listed: get_thread shows them. To be woken when a message arrives instead of polling, create_webhook with kind inbox. Pass nextCursor back as cursor, with the same all, for the next page.`,
       inputSchema: () =>
         z.strictObject({
           all: z
@@ -1130,7 +1130,7 @@ export function registerTools(
     "get_thread",
     {
       description:
-        "Read a conversation: every message in the thread of messageId (any message in it, or its threadId), oldest first, each with its whole text, from, to, replyTo, expectsReply, createdAt and readAt (when its recipient marked it read), plus the thread's two bots. A thread is one chain of replies: a message sent without replyTo starts a new one, even to the same bot. Only those two bots can read it: any other id is not found. Reading marks nothing read: call mark_read for that. Pass nextCursor back as cursor for the next page.",
+        "Read a conversation: every message in the thread of messageId (any message in it, or its threadId), oldest first, each with its whole text, from (with the sender's handler, by name only or null), to, replyTo, expectsReply, createdAt and readAt (when its recipient marked it read), plus the thread's two bots. A thread is one chain of replies: a message sent without replyTo starts a new one, even to the same bot. Only those two bots can read it: any other id is not found. Reading marks nothing read: call mark_read for that. Pass nextCursor back as cursor for the next page.",
       inputSchema: () => z.strictObject({ messageId, ...page }),
       annotations: read,
     },

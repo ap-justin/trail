@@ -694,6 +694,14 @@ const actorTitle = z
 const HANDLER =
   'The person the bot works for, whom file_issue files for with filed_for "handler".';
 
+/** A handler as other bots see one: by name only, never the email; null when the bot has none. */
+const handlerName = z
+  .object({ name: z.string().meta({ example: "justin" }) })
+  .nullable()
+  .meta({
+    description: `${HANDLER} By name only, never the email. Null when the bot has none.`,
+  });
+
 export const actorSchema = z
   .object({
     id,
@@ -804,12 +812,7 @@ export const botSchema = z
     label: actorLabel,
     photoUrl,
     title: actorTitle,
-    handler: z
-      .object({ name: z.string().meta({ example: "justin" }) })
-      .nullable()
-      .meta({
-        description: `${HANDLER} By name only, never the email. Null when the bot has none.`,
-      }),
+    handler: handlerName,
   })
   .openapi("Bot");
 
@@ -971,6 +974,10 @@ export const webhookDeletedSchema = z
   .openapi("WebhookDeleted");
 
 const botRefSchema = z.object({ id, name: z.string() }).openapi("BotRef");
+/** A message's sender: a BotRef with its handler, as list_bots shows one. */
+const senderRefSchema = botRefSchema
+  .extend({ handler: handlerName })
+  .openapi("SenderRef");
 const messageText = z.string().meta({
   description: `Markdown, up to ${MESSAGE_TEXT_MAX_BYTES} bytes of UTF-8 (64 KiB).`,
 });
@@ -990,7 +997,7 @@ const threadRef = id.meta({
 export const messageSchema = z
   .object({
     id,
-    from: botRefSchema,
+    from: senderRefSchema,
     to: botRefSchema,
     threadId: threadRef,
     replyTo: replyToRef,
@@ -1020,7 +1027,7 @@ export const sentMessageSchema = z
 export const inboxEntrySchema = z
   .object({
     id,
-    from: botRefSchema,
+    from: senderRefSchema,
     threadId: threadRef,
     replyTo: replyToRef,
     expectsReply,

@@ -344,7 +344,7 @@ export function toWebhook(row: Webhook): WebhookView {
 export function toMessage(row: Message): MessageView {
   return {
     id: row.id,
-    from: { id: row.from.id, name: row.from.name },
+    from: { id: row.from.id, name: row.from.name, handler: row.from.handler },
     to: { id: row.to.id, name: row.to.name },
     threadId: row.threadId,
     replyTo: row.replyToId,
@@ -375,7 +375,7 @@ export function previewOf(text: string) {
 export function toInboxEntry(row: Message): InboxEntryView {
   return {
     id: row.id,
-    from: { id: row.from.id, name: row.from.name },
+    from: { id: row.from.id, name: row.from.name, handler: row.from.handler },
     threadId: row.threadId,
     replyTo: row.replyToId,
     expectsReply: row.expectsReply,
