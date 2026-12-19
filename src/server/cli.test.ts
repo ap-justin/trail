@@ -780,7 +780,7 @@ test.each([
   expect(stdout.split("\n").at(-2)).toBe(
     `scope  inbox only; messaging ${cell}`,
   );
-  expect(row?.split("  ").at(-1)).toBe(cell);
+  expect(row?.endsWith(`  ${cell}`)).toBe(true);
 });
 
 test("bot create with only a messaging flag still prints a scope line", () => {
