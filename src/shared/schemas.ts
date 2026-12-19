@@ -720,7 +720,7 @@ export const messagingScopeSchema = z
     }),
     peers: z.enum(messagingPeerScopes).meta({
       description:
-        "all: any bot. scoped: the owners of the products the key reaches and of the products its projects draw from, plus bots. A reply to a received message is always allowed in reply_only and send.",
+        "all: any bot. scoped: the owners of the products the key reaches and of the products its projects draw from, plus its named messaging bots. A reply to a received message is always allowed in reply_only and send.",
       example: "all",
     }),
     bots: z.array(z.string()).meta({
@@ -2841,7 +2841,8 @@ export const botAccessSignupRequestSchema = z
       example: "Release helper",
     }),
     label: z.string().trim().min(1).max(200).optional().meta({
-      description: "Optional unique bot label in the agent system.",
+      description:
+        "Optional agent id in the system that runs the bot, unique among bots.",
       example: "release-helper",
     }),
     title: myTitleUpdateSchema.shape.title.optional(),

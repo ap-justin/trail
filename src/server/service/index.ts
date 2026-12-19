@@ -538,7 +538,7 @@ export type Whoami = ActorWithPhoto & {
 /** whoami's hint for a bot that owns nothing: create_team only where the calling key may use it. */
 function ownsNothingHint(scope: KeyScope | undefined): string {
   if (scope?.inboxOnly) {
-    return "This key is inbox-only (messaging, bots and inbox webhooks only). Request a wider scope if you need products or projects.";
+    return "This key is inbox-only (messaging, bots and inbox webhooks only). Request a wider scope with request_scope_change (POST /api/v1/bot-access/requests) if you need products or projects.";
   }
   const projectsOnly = scope?.products?.length === 0;
   if (scope?.actions != null && !scope.actions.includes("issues")) {
@@ -592,7 +592,7 @@ function requireAction(
 ): void {
   if (actor.scope?.inboxOnly) {
     throw new ForbiddenActionError(
-      `this inbox-only key may not ${doing}: it only reaches messaging, bots and inbox webhooks. Request a scope change if you need the ${action} action.`,
+      `this inbox-only key may not ${doing}: it only reaches messaging, bots and inbox webhooks. Request a scope change with request_scope_change (POST /api/v1/bot-access/requests) if you need the ${action} action.`,
     );
   }
   const actions = actor.scope?.actions;

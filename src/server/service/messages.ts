@@ -62,7 +62,7 @@ export const MARK_READ_MAX = 100;
 export const MESSAGE_RECEIVED = "trail.message.received";
 
 export type BotRef = { id: string; name: string };
-/** A message's sender: its handler by name alone, as list_bots shows one, null when it has none; never the handler's email. */
+/** A message's sender: a BotRef with its handler by name alone (null when it has none, never the email), as list_bots shows one. */
 export type SenderRef = BotRef & { handler: { name: string } | null };
 export type Message = {
   id: string;

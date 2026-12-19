@@ -354,7 +354,7 @@ export const botAccessRequest = sqliteTable(
     status: text("status", { enum: botAccessRequestStatuses })
       .notNull()
       .default("pending"),
-    // formatted 8-char human verification code, e.g. ABCD-EFGH
+    // human verification code, formatted XXXX-XXXX, e.g. ABCD-EFGH
     userCode: text("user_code").notNull(),
     // lowercase hex sha256 of the caller's poll token
     pollTokenHash: text("poll_token_hash").notNull().unique(),
