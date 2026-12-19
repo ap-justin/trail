@@ -140,7 +140,7 @@ describe("POST /api/v1/bot-access/requests and /poll", () => {
     ]) {
       const res = await request("POST", "/api/v1/bot-access/requests", {
         key: null,
-        headers,
+        headers: { ...headers, "fly-client-ip": "198.51.100.2" },
         json: { name: "Should Not Signup" },
       });
       expect(res.status, JSON.stringify(headers)).toBe(401);
@@ -154,6 +154,7 @@ describe("POST /api/v1/bot-access/requests and /poll", () => {
     });
     const badRes = await request("POST", "/api/v1/bot-access/requests", {
       key: target.key,
+      headers: { "fly-client-ip": "198.51.100.3" },
       json: { name: "Ignored", scope: { inboxOnly: true } },
     });
     expect(badRes.status).toBe(422);
@@ -161,6 +162,7 @@ describe("POST /api/v1/bot-access/requests and /poll", () => {
 
     const okRes = await request("POST", "/api/v1/bot-access/requests", {
       key: target.key,
+      headers: { "fly-client-ip": "198.51.100.3" },
       json: { scope: { actions: ["read"] } },
     });
     expect(okRes.status).toBe(201);
@@ -169,8 +171,10 @@ describe("POST /api/v1/bot-access/requests and /poll", () => {
   });
 
   test("rejects unknown fields (422), missing name on signup (422), wrong Content-Type (415), malformed JSON (400), and >16 KiB payloads (413) with no-store", async () => {
+    const headers = { "fly-client-ip": "198.51.100.4" };
     const unknownField = await request("POST", "/api/v1/bot-access/requests", {
       key: null,
+      headers,
       json: { name: "Good Name", extraField: "nope" },
     });
     expect(unknownField.status).toBe(422);
@@ -178,6 +182,7 @@ describe("POST /api/v1/bot-access/requests and /poll", () => {
 
     const noName = await request("POST", "/api/v1/bot-access/requests", {
       key: null,
+      headers,
       json: { scope: { inboxOnly: true } },
     });
     expect(noName.status).toBe(422);
@@ -185,7 +190,7 @@ describe("POST /api/v1/bot-access/requests and /poll", () => {
 
     const wrongType = await app.request("/api/v1/bot-access/requests", {
       method: "POST",
-      headers: { "content-type": "text/plain" },
+      headers: { ...headers, "content-type": "text/plain" },
       body: '{"name":"Text"}',
     });
     expect(wrongType.status).toBe(415);
@@ -193,7 +198,7 @@ describe("POST /api/v1/bot-access/requests and /poll", () => {
 
     const badJson = await app.request("/api/v1/bot-access/requests", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { ...headers, "content-type": "application/json" },
       body: "{",
     });
     expect(badJson.status).toBe(400);
@@ -201,6 +206,7 @@ describe("POST /api/v1/bot-access/requests and /poll", () => {
 
     const bigBody = await request("POST", "/api/v1/bot-access/requests", {
       key: null,
+      headers,
       json: { name: "a".repeat(16 * 1024 + 50) },
     });
     expect(bigBody.status).toBe(413);
