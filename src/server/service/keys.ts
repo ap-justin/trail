@@ -355,6 +355,14 @@ function resolveScopeInput(
   };
 }
 
+/** The ids of the bots these messaging refs name, by id, label or name ignoring the case of A-Z. */
+export function messagingBotIds(
+  tx: Tx | Db,
+  refs: string[] | undefined,
+): string[] {
+  return botIdsOf(tx as Tx, refs);
+}
+
 /**
  * Validates `scope` against current products, projects and actions without
  * writing. Pass `listExisting: false` when the caller holds no key, so a

@@ -94,6 +94,7 @@ export type BotAccessScopeSpec = {
   messaging?: {
     mode?: MessagingMode;
     peers?: MessagingPeerScope;
+    /** actor ids, resolved when the request is stored from the name, label or id sent at the edge */
     bots?: string[];
   };
 };

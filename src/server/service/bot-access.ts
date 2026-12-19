@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type {
   BotAccessScopeInput,
   BotAccessScopeView,
@@ -29,6 +29,7 @@ import {
   type KeyActor,
   type KeyScopeInput,
   liveKeyScope,
+  messagingBotIds,
   replaceKeyScopeTx,
   scopeView,
   validateKeyScope,
@@ -203,11 +204,26 @@ function scopeSpecToKeyInput(spec: BotAccessScopeSpec): KeyScopeInput {
   };
 }
 
-function scopeSpecToView(spec: BotAccessScopeSpec): BotAccessScopeView {
+function scopeSpecToView(
+  db: Db | Tx,
+  spec: BotAccessScopeSpec,
+): BotAccessScopeView {
+  // Stored specs carry messaging bots by actor id; views name them, A to Z.
+  const botIds = spec.messaging?.bots ?? [];
+  const nameById = new Map(
+    (botIds.length
+      ? db
+          .select({ id: actor.id, displayName: actor.displayName })
+          .from(actor)
+          .where(inArray(actor.id, botIds))
+          .all()
+      : []
+    ).map((b) => [b.id, b.displayName] as const),
+  );
   const messaging = {
     mode: spec.messaging?.mode ?? "send",
     peers: spec.messaging?.peers ?? "all",
-    bots: spec.messaging?.bots ?? [],
+    bots: botIds.map((id) => nameById.get(id) ?? id).sort(),
   };
   if (spec.inboxOnly) {
     return {
@@ -242,7 +258,7 @@ function withCurrentMessaging(
     messaging: {
       mode: live.messaging.mode,
       peers: live.messaging.peers,
-      bots: live.messaging.bots.map((b) => b.name),
+      bots: live.messaging.bots.map((b) => b.id),
     },
   };
 }
@@ -276,9 +292,7 @@ function canonicalScopeSpec(
         ...(input.messaging.mode ? { mode: input.messaging.mode } : {}),
         ...(input.messaging.peers ? { peers: input.messaging.peers } : {}),
         ...(input.messaging.bots
-          ? {
-              bots: [...new Set(input.messaging.bots.map((b) => b.trim()))],
-            }
+          ? { bots: messagingBotIds(tx, input.messaging.bots) }
           : {}),
       }
     : undefined;
@@ -506,10 +520,10 @@ function ownerViewFromRow(
     createdAt: row.createdAt,
     decidedAt: row.decidedAt,
     bot,
-    requestedScope: scopeSpecToView(row.requestedScope),
+    requestedScope: scopeSpecToView(db, row.requestedScope),
     approvedName: row.approvedName,
     approvedScope: row.approvedScope
-      ? scopeSpecToView(row.approvedScope)
+      ? scopeSpecToView(db, row.approvedScope)
       : null,
     availableProducts,
     availableProjects,
@@ -862,7 +876,7 @@ export function pollBotAccessRequest(
       }
 
       const approvedScope = row.approvedScope as BotAccessScopeSpec;
-      const scope = scopeSpecToView(approvedScope);
+      const scope = scopeSpecToView(tx, approvedScope);
 
       if (row.kind === "signup") {
         const created = createBotTx(tx, row.approvedName as string, {

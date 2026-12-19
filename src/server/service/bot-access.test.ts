@@ -19,7 +19,14 @@ import {
   NotFoundError,
   ValidationError,
 } from "./errors.js";
-import { authenticateKey, createBot, createHuman, revokeKey } from "./keys.js";
+import {
+  authenticateKey,
+  createBot,
+  createHuman,
+  renameBot,
+  revokeKey,
+  scopeView,
+} from "./keys.js";
 
 const dir = mkdtempSync(join(tmpdir(), "trail-bot-access-svc-"));
 const db = openDatabase(join(dir, "trail.db"));
@@ -228,6 +235,152 @@ describe("bot-access signup flow", () => {
         { now },
       ),
     ).toThrow(GoneError);
+  });
+
+  test("messaging in a requested scope is stored by bot id, survives a rename, and lands on the claimed key; an unrestricted signup messages every bot", () => {
+    const nowMs = Date.UTC(2026, 11, 17, 12, 30, 0);
+    const now = () => new Date(nowMs);
+    const peerOne = createBot(db, "Peer One", { label: "peer-one" }).actor;
+    const peerTwo = createBot(db, "Peer Two").actor;
+    const peerThree = createBot(db, "Peer Three").actor;
+
+    const created = createBotAccessSignupRequest(
+      db,
+      {
+        name: "Messaging Joiner",
+        scope: {
+          products: ["BGP"],
+          actions: ["read"],
+          messaging: {
+            mode: "reply_only",
+            peers: "scoped",
+            // by label, by name in another case, by id, and a repeat of the first by name
+            bots: ["peer-one", "PEER TWO", peerThree.id, " peer one "],
+          },
+        },
+      },
+      { now },
+    );
+
+    // The stored spec carries actor ids; the owner view names them A to Z
+    const stored = db
+      .select()
+      .from(botAccessRequest)
+      .where(eq(botAccessRequest.id, created.id))
+      .get();
+    expect(stored?.requestedScope.messaging).toEqual({
+      mode: "reply_only",
+      peers: "scoped",
+      bots: [peerOne.id, peerTwo.id, peerThree.id],
+    });
+    expect(
+      getBotAccessRequestForOwner(db, created.id, { now }).requestedScope
+        .messaging,
+    ).toEqual({
+      mode: "reply_only",
+      peers: "scoped",
+      bots: ["Peer One", "Peer Three", "Peer Two"],
+    });
+
+    // A rename between request and decision does not strand the request
+    renameBot(db, peerTwo.id, "Peer Two Renamed");
+    const approvedView = approveBotAccessRequest(
+      db,
+      { id: created.id, ownerActorId: ownerId, userCode: created.userCode },
+      { now },
+    );
+    expect(approvedView.approvedScope?.messaging).toEqual({
+      mode: "reply_only",
+      peers: "scoped",
+      bots: ["Peer One", "Peer Three", "Peer Two Renamed"],
+    });
+
+    const claimed = pollBotAccessRequest(
+      db,
+      { id: created.id, pollToken: created.pollToken },
+      { now },
+    );
+    if (claimed.status !== "approved" || !claimed.key) {
+      throw new Error("expected approved key");
+    }
+    expect(claimed.scope.messaging.bots).toEqual([
+      "Peer One",
+      "Peer Three",
+      "Peer Two Renamed",
+    ]);
+    const joiner = authenticateKey(db, claimed.key);
+    if (!joiner) throw new Error("expected authenticated key");
+    expect(scopeView(joiner.scope)).toEqual({
+      products: ["BGP"],
+      projects: [],
+      actions: ["read"],
+      messaging: {
+        mode: "reply_only",
+        peers: "scoped",
+        bots: ["Peer One", "Peer Three", "Peer Two Renamed"],
+      },
+    });
+
+    // A scope edit naming messaging replaces the key's, by the same refs
+    const edit = createBotAccessScopeEditRequest(
+      db,
+      joiner,
+      {
+        scope: {
+          products: ["BGP"],
+          actions: ["read"],
+          messaging: { mode: "off", peers: "scoped", bots: ["peer-one"] },
+        },
+      },
+      { now },
+    );
+    approveBotAccessRequest(
+      db,
+      { id: edit.id, ownerActorId: ownerId, userCode: edit.userCode },
+      { now },
+    );
+    const edited = authenticateKey(db, claimed.key);
+    if (!edited) throw new Error("expected authenticated key after edit");
+    expect(scopeView(edited.scope).messaging).toEqual({
+      mode: "off",
+      peers: "scoped",
+      bots: ["Peer One"],
+    });
+
+    // An unrestricted signup defaults to messaging every bot
+    const open = createBotAccessSignupRequest(
+      db,
+      { name: "Open Joiner", scope: {} },
+      { now },
+    );
+    expect(
+      getBotAccessRequestForOwner(db, open.id, { now }).requestedScope,
+    ).toEqual({
+      products: null,
+      projects: null,
+      actions: null,
+      messaging: { mode: "send", peers: "all", bots: [] },
+    });
+    approveBotAccessRequest(
+      db,
+      { id: open.id, ownerActorId: ownerId, userCode: open.userCode },
+      { now },
+    );
+    const openClaimed = pollBotAccessRequest(
+      db,
+      { id: open.id, pollToken: open.pollToken },
+      { now },
+    );
+    if (openClaimed.status !== "approved" || !openClaimed.key) {
+      throw new Error("expected approved key");
+    }
+    const openKey = authenticateKey(db, openClaimed.key);
+    if (!openKey) throw new Error("expected authenticated key");
+    expect(scopeView(openKey.scope).messaging).toEqual({
+      mode: "send",
+      peers: "all",
+      bots: [],
+    });
   });
 
   test("scope_edit updates key scope in place on approval, supports owner editing scope, and blocks if key revoked", () => {
