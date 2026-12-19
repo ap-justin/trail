@@ -129,6 +129,7 @@ test("tools/list offers one tool per operation, none naming who writes", async (
       "list_inbox",
       "get_thread",
       "mark_read",
+      "request_scope_change",
     ].sort(),
   );
   for (const tool of tools) {
@@ -566,7 +567,12 @@ test("whoami answers the key's bot and list_bots pages every bot with id, name, 
     kind: "bot",
     name: "mcp whoami",
     label: "agent-mcp",
-    scope: { products: null, projects: null, actions: null },
+    scope: {
+      products: null,
+      projects: null,
+      actions: null,
+      messaging: { mode: "send", peers: "all", bots: [] },
+    },
     ownProducts: [],
     products: expect.arrayContaining([{ key: seen, name: "whoami seen" }]),
     impliedProjects: [],

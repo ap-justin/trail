@@ -559,6 +559,7 @@ test("whoami reports the calling key's scope, null where it is unrestricted", as
       products: [a.key],
       projects: [],
       actions: ["read", "issues", "comments"],
+      messaging: { mode: "send", peers: "all", bots: [] },
     },
     ownProducts: [],
     products: [{ key: a.key, name: "A" }],
@@ -578,6 +579,7 @@ test("whoami reports the calling key's scope, null where it is unrestricted", as
     products: null,
     projects: null,
     actions: null,
+    messaging: { mode: "send", peers: "all", bots: [] },
   });
 });
 

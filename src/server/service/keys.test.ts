@@ -8,10 +8,12 @@ import { migrate, openDatabase } from "../db/client.js";
 import {
   actor,
   apiKey,
+  apiKeyMessagePeer,
   apiKeyProduct,
   apiKeyProject,
   product,
   project,
+  projectProduct,
   webhookSubscription,
 } from "../db/schema.js";
 import { ConflictError, NotFoundError, ValidationError } from "./errors.js";
@@ -28,7 +30,11 @@ import {
   replaceKeyScope,
   resolveKey,
   revokeKey,
+  scopedMessagePeerIds,
 } from "./keys.js";
+
+/** Every key's messaging scope until a test names another. */
+const messagingAll = { mode: "send", peers: "all", bots: [] };
 
 const dir = mkdtempSync(join(tmpdir(), "trail-keys-"));
 const db = openDatabase(join(dir, "trail.db"));
@@ -272,6 +278,7 @@ describe("a key's scope", () => {
       products: null,
       projects: [],
       actions: null,
+      messaging: messagingAll,
     });
   });
 
@@ -289,6 +296,7 @@ describe("a key's scope", () => {
         ],
         projects: [],
         actions: ["read", "comments"],
+        messaging: messagingAll,
       },
     });
   });
@@ -300,11 +308,13 @@ describe("a key's scope", () => {
       products: null,
       projects: [],
       actions: ["issues"],
+      messaging: messagingAll,
     });
     expect(authenticateKey(db, wide)?.scope).toEqual({
       products: null,
       projects: [],
       actions: null,
+      messaging: messagingAll,
     });
   });
 
@@ -316,6 +326,7 @@ describe("a key's scope", () => {
       products: [{ id: bta.id, key: "BTA" }],
       projects: [],
       actions: ["read"],
+      messaging: messagingAll,
     });
   });
 
@@ -372,13 +383,19 @@ describe("a key's scope", () => {
     });
     const listed = listKeys(db).filter((k) => k.actorId === actor.id);
     expect(listed.map((k) => k.scope)).toEqual([
-      { products: ["BTA", "OPS"], projects: [], actions: ["admin"] },
+      {
+        products: ["BTA", "OPS"],
+        projects: [],
+        actions: ["admin"],
+        messaging: messagingAll,
+      },
     ]);
     const unscoped = listKeys(db).find((k) => k.actorId === owner.id);
     expect(unscoped?.scope).toEqual({
       products: null,
       projects: null,
       actions: null,
+      messaging: messagingAll,
     });
   });
 });
@@ -413,6 +430,7 @@ describe("a key scoped to projects", () => {
       products: [],
       projects: [{ id: recon.id, slug: "recon" }],
       actions: null,
+      messaging: messagingAll,
     });
   });
 
@@ -427,13 +445,19 @@ describe("a key scoped to projects", () => {
         { id: survey.id, slug: "survey" },
       ],
       actions: null,
+      messaging: messagingAll,
     });
     expect(
       listKeys(db)
         .filter((k) => k.actorId === actor.id)
         .map((k) => k.scope),
     ).toEqual([
-      { products: ["ATL"], projects: ["recon", "survey"], actions: null },
+      {
+        products: ["ATL"],
+        projects: ["recon", "survey"],
+        actions: null,
+        messaging: messagingAll,
+      },
     ]);
   });
 
@@ -445,7 +469,14 @@ describe("a key scoped to projects", () => {
       listKeys(db)
         .filter((k) => k.actorId === actor.id)
         .map((k) => k.scope),
-    ).toEqual([{ products: [], projects: ["recon"], actions: null }]);
+    ).toEqual([
+      {
+        products: [],
+        projects: ["recon"],
+        actions: null,
+        messaging: messagingAll,
+      },
+    ]);
   });
 
   test("an unknown slug is refused naming the projects that exist, and no bot is created", () => {
@@ -496,7 +527,12 @@ describe("editKeyScope", () => {
         addProjects: ["recon"],
         addProducts: ["bta"],
       }),
-    ).toEqual({ products: ["ATL", "BTA"], projects: ["recon"], actions: null });
+    ).toEqual({
+      products: ["ATL", "BTA"],
+      projects: ["recon"],
+      actions: null,
+      messaging: messagingAll,
+    });
     expect(authenticateKey(db, key)?.scope.projects).toEqual([
       { id: recon.id, slug: "recon" },
     ]);
@@ -506,7 +542,12 @@ describe("editKeyScope", () => {
     const key = keyWith({ products: ["BTA"], projects: ["recon"] });
     expect(
       editKeyScope(db, prefixOf(key), { removeProducts: ["bta"] }),
-    ).toEqual({ products: [], projects: ["recon"], actions: null });
+    ).toEqual({
+      products: [],
+      projects: ["recon"],
+      actions: null,
+      messaging: messagingAll,
+    });
     expect(authenticateKey(db, key)?.scope).toMatchObject({
       products: [],
       projects: [{ id: recon.id, slug: "recon" }],
@@ -517,7 +558,12 @@ describe("editKeyScope", () => {
     const key = keyWith({ products: ["BTA"], projects: ["recon"] });
     expect(
       editKeyScope(db, prefixOf(key), { removeProjects: ["recon"] }),
-    ).toEqual({ products: ["BTA"], projects: [], actions: null });
+    ).toEqual({
+      products: ["BTA"],
+      projects: [],
+      actions: null,
+      messaging: messagingAll,
+    });
   });
 
   test("refuses to remove the last of a restricted key's reach, which would widen it to everything", () => {
@@ -586,6 +632,7 @@ describe("editKeyScope", () => {
       products: null,
       projects: [],
       actions: null,
+      messaging: messagingAll,
     });
   });
 
@@ -597,11 +644,21 @@ describe("editKeyScope", () => {
         removeProducts: ["ATL"],
         removeProjects: ["survey"],
       }),
-    ).toEqual({ products: ["BTA"], projects: ["recon"], actions: null });
+    ).toEqual({
+      products: ["BTA"],
+      projects: ["recon"],
+      actions: null,
+      messaging: messagingAll,
+    });
     const open = keyWith({});
     expect(
       editKeyScope(db, prefixOf(open), { removeProjects: ["recon"] }),
-    ).toEqual({ products: null, projects: null, actions: null });
+    ).toEqual({
+      products: null,
+      projects: null,
+      actions: null,
+      messaging: messagingAll,
+    });
   });
 
   test("refuses an unknown slug or product key to add, naming those that exist", () => {
@@ -755,17 +812,20 @@ describe("inboxOnly keys and createBot title", () => {
       projects: [],
       actions: [],
       inboxOnly: true,
+      messaging: messagingAll,
     });
     expect(liveKeyScope(db, row.id)).toEqual({
       products: [],
       projects: [],
       inboxOnly: true,
+      messaging: messagingAll,
     });
     expect(listKeys(db).find((k) => k.prefix === row.prefix)?.scope).toEqual({
       products: [],
       projects: [],
       actions: [],
       inboxOnly: true,
+      messaging: messagingAll,
     });
     expect(canRead({ actions: null, inboxOnly: true })).toBe(false);
     expect(() =>
@@ -839,6 +899,7 @@ describe("inboxOnly keys and createBot title", () => {
       products: ["IBX"],
       projects: [],
       actions: ["read", "issues", "comments"],
+      messaging: messagingAll,
     });
     expect(authenticateKey(db, key)?.scope).toMatchObject({
       products: [{ key: "IBX" }],
@@ -853,6 +914,7 @@ describe("inboxOnly keys and createBot title", () => {
       products: [],
       projects: ["inbox-proj"],
       actions: null,
+      messaging: messagingAll,
     });
 
     // project-only -> unrestricted
@@ -860,6 +922,7 @@ describe("inboxOnly keys and createBot title", () => {
       products: null,
       projects: null,
       actions: null,
+      messaging: messagingAll,
     });
 
     // unrestricted -> inboxOnly
@@ -868,6 +931,7 @@ describe("inboxOnly keys and createBot title", () => {
       projects: [],
       actions: [],
       inboxOnly: true,
+      messaging: messagingAll,
     });
     expect(
       db
@@ -921,5 +985,132 @@ describe("inboxOnly keys and createBot title", () => {
     expect(() => replaceKeyScope(db, keyRow.id, { products: ["IBX"] })).toThrow(
       ConflictError,
     );
+  });
+});
+
+describe("messaging scope", () => {
+  const peer = createBot(db, "msg peer").actor;
+  const productOwner = createBot(db, "msg owner").actor;
+  const person = createHuman(db, { displayName: "msg person" });
+  // in beforeAll, so the products and projects listed by the describes above stay their own
+  beforeAll(() => {
+    const owned = db
+      .insert(product)
+      .values({
+        key: "MSG",
+        name: "MSG",
+        ownerId: productOwner.id,
+        createdBy: productOwner.id,
+      })
+      .returning()
+      .get();
+    const group = db
+      .insert(project)
+      .values({
+        slug: "msg-proj",
+        name: "msg-proj",
+        leadId: productOwner.id,
+        createdBy: productOwner.id,
+      })
+      .returning()
+      .get();
+    db.insert(projectProduct)
+      .values({ projectId: group.id, productId: owned.id })
+      .run();
+  });
+  const keyRowOf = (actorId: string) => {
+    const row = db
+      .select()
+      .from(apiKey)
+      .where(eq(apiKey.actorId, actorId))
+      .get();
+    if (!row) throw new Error("expected api key row");
+    return row;
+  };
+
+  test("a key minted with messaging reads it back by id and name, and by name in the view", () => {
+    const { actor: bot, key } = createBot(db, "msg scoped bot", {
+      scope: {
+        products: ["MSG"],
+        messaging: { mode: "reply_only", peers: "scoped", bots: ["msg peer"] },
+      },
+    });
+    expect(authenticateKey(db, key)?.scope.messaging).toEqual({
+      mode: "reply_only",
+      peers: "scoped",
+      bots: [{ id: peer.id, name: "msg peer" }],
+    });
+    expect(
+      listKeys(db).find((k) => k.actorId === bot.id)?.scope.messaging,
+    ).toEqual({ mode: "reply_only", peers: "scoped", bots: ["msg peer"] });
+    expect(
+      db
+        .select()
+        .from(apiKeyMessagePeer)
+        .where(eq(apiKeyMessagePeer.apiKeyId, keyRowOf(bot.id).id))
+        .all(),
+    ).toMatchObject([{ botId: peer.id }]);
+  });
+
+  test("an unknown mode, peers or bot, and a person, are refused", () => {
+    expect(() => createKey(db, peer.id, { messaging: { mode: "dm" } })).toThrow(
+      /unknown messaging mode "dm"/,
+    );
+    expect(() =>
+      createKey(db, peer.id, { messaging: { peers: "none" } }),
+    ).toThrow(/unknown messaging peers "none"/);
+    expect(() =>
+      createKey(db, peer.id, { messaging: { bots: ["no such bot"] } }),
+    ).toThrow(/no bot no such bot for messaging bots/);
+    expect(() =>
+      createKey(db, peer.id, { messaging: { bots: [person.id] } }),
+    ).toThrow(/which is a person/);
+  });
+
+  test("replaceKeyScope replaces messaging when named and keeps it when left out", () => {
+    const { actor: bot, key } = createBot(db, "msg replace bot", {
+      scope: {
+        products: ["MSG"],
+        messaging: { mode: "off", peers: "scoped", bots: ["msg peer"] },
+      },
+    });
+    const row = keyRowOf(bot.id);
+    expect(
+      replaceKeyScope(db, row.id, { products: ["MSG"] }).messaging,
+    ).toEqual({ mode: "off", peers: "scoped", bots: ["msg peer"] });
+    expect(
+      replaceKeyScope(db, row.id, {
+        products: ["MSG"],
+        messaging: { mode: "send", peers: "all", bots: [] },
+      }).messaging,
+    ).toEqual(messagingAll);
+    expect(authenticateKey(db, key)?.scope.messaging).toEqual(messagingAll);
+    expect(
+      db
+        .select()
+        .from(apiKeyMessagePeer)
+        .where(eq(apiKeyMessagePeer.apiKeyId, row.id))
+        .all(),
+    ).toEqual([]);
+  });
+
+  test("scoped peers are the reached product and project owners plus the allowlist; all is null", () => {
+    const { key } = createBot(db, "msg peers bot", {
+      scope: {
+        projects: ["msg-proj"],
+        messaging: { peers: "scoped", bots: ["msg peer"] },
+      },
+    });
+    const scope = authenticateKey(db, key)?.scope;
+    if (!scope) throw new Error("expected authenticated scope");
+    expect(scopedMessagePeerIds(db, scope)).toEqual(
+      new Set([productOwner.id, peer.id]),
+    );
+    expect(
+      scopedMessagePeerIds(db, {
+        ...scope,
+        messaging: { mode: "send", peers: "all", bots: [] },
+      }),
+    ).toBeNull();
   });
 });

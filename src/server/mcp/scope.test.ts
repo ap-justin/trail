@@ -338,6 +338,7 @@ test.each(["read", "issues", "comments", "status_updates", "admin"])(
       products: null,
       projects: null,
       actions: [action],
+      messaging: { mode: "send", peers: "all", bots: [] },
     });
   },
 );
@@ -347,6 +348,7 @@ test("whoami reports a scoped key's products and actions", async () => {
     products: [a.key],
     projects: [],
     actions: ["read", "issues", "comments"],
+    messaging: { mode: "send", peers: "all", bots: [] },
   });
 });
 
@@ -433,6 +435,7 @@ test("an inboxOnly key uses messaging, bots and inbox webhooks, and refuses prod
     projects: [],
     actions: [],
     inboxOnly: true,
+    messaging: { mode: "send", peers: "all", bots: [] },
   });
   expect(me.products).toEqual([]);
   expect(me.ownProducts).toEqual([]);

@@ -8,6 +8,8 @@ import {
   type IssueStatus,
   issueStatuses,
   issueTypes,
+  messagingModes,
+  messagingPeerScopes,
   productKinds,
   projectHealths,
   webhookSubscriptionKinds,
@@ -701,6 +703,26 @@ export const actorSchema = z
   })
   .openapi("Actor");
 
+export const messagingScopeSchema = z
+  .object({
+    mode: z.enum(messagingModes).meta({
+      description:
+        "off: the key cannot send or reply, and can still read its inbox. reply_only: it can only reply to a message another bot sent it first. send: it can start threads with bots in its reach and reply.",
+      example: "send",
+    }),
+    peers: z.enum(messagingPeerScopes).meta({
+      description:
+        "all: any bot. scoped: the owners of the products the key reaches and of the products its projects draw from, plus bots. A reply to a received message is always allowed in reply_only and send.",
+      example: "all",
+    }),
+    bots: z.array(z.string()).meta({
+      description:
+        "Names of extra bots a scoped key may start a thread with, A to Z.",
+      example: [],
+    }),
+  })
+  .meta({ description: "Who a key may message, and how." });
+
 export const whoamiSchema = actorSchema
   .extend({
     scope: z
@@ -733,6 +755,7 @@ export const whoamiSchema = actorSchema
           description:
             "Present and true when the key is limited to messaging, bots and inbox webhooks.",
         }),
+        messaging: messagingScopeSchema,
       })
       .meta({ description: "What the calling key reaches." }),
     ownProducts: z.array(productRefSchema).meta({
@@ -2757,6 +2780,34 @@ export const botAccessScopeInputSchema = z
           "Actions allowed on reached products and projects (read, issues, comments, status_updates, admin). Null or omitted (when not inboxOnly) means every action.",
         example: ["read", "issues", "comments"],
       }),
+    messaging: z
+      .strictObject({
+        mode: z.enum(messagingModes).optional().meta({
+          description:
+            "off, reply_only or send (see whoami's scope.messaging). Omitted means send.",
+          example: "send",
+        }),
+        peers: z.enum(messagingPeerScopes).optional().meta({
+          description:
+            "all or scoped (see whoami's scope.messaging). Omitted means all.",
+          example: "scoped",
+        }),
+        bots: z
+          .array(z.string().trim().min(1))
+          .max(50)
+          .optional()
+          .meta({
+            description:
+              "Extra bots a scoped key may start a thread with, by name, label or id.",
+            example: ["Ivy"],
+          }),
+      })
+      .optional()
+      .meta({
+        description:
+          "Messaging reach for the key. On signup, left out means send with scoped peers (all on an unrestricted key) and no extra bots; on a scope edit, left out keeps the key's messaging.",
+        example: { mode: "send", peers: "scoped", bots: [] },
+      }),
   })
   .meta({
     description:
@@ -2771,6 +2822,7 @@ export const botAccessScopeViewSchema = z
     projects: z.array(z.string()).nullable(),
     actions: z.array(z.enum(apiKeyActions)).nullable(),
     inboxOnly: z.literal(true).optional(),
+    messaging: messagingScopeSchema,
   })
   .openapi("BotAccessScopeView");
 

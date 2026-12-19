@@ -113,6 +113,7 @@ describe("bot-access signup flow", () => {
         projects: [],
         actions: [],
         inboxOnly: true,
+        messaging: { mode: "send", peers: "scoped", bots: [] },
       },
       approvedName: null,
       approvedScope: null,
@@ -173,6 +174,7 @@ describe("bot-access signup flow", () => {
       projects: [],
       actions: [],
       inboxOnly: true,
+      messaging: { mode: "send", peers: "scoped", bots: [] },
     });
     // Raw key is never stored in DB
     const row = db
@@ -204,6 +206,7 @@ describe("bot-access signup flow", () => {
         projects: [],
         actions: [],
         inboxOnly: true,
+        messaging: { mode: "send", peers: "scoped", bots: [] },
       },
     });
     if (claimed.status !== "approved" || !claimed.key) {
@@ -214,6 +217,7 @@ describe("bot-access signup flow", () => {
       projects: [],
       actions: [],
       inboxOnly: true,
+      messaging: { mode: "send", peers: "scoped", bots: [] },
     });
 
     // Second poll throws GoneError (already_claimed)
@@ -257,12 +261,14 @@ describe("bot-access signup flow", () => {
         projects: [],
         actions: [],
         inboxOnly: true,
+        messaging: { mode: "send", peers: "all", bots: [] },
       },
     });
     expect(ownerView.requestedScope).toEqual({
       products: ["BGP"],
       projects: [],
       actions: ["read", "issues"],
+      messaging: { mode: "send", peers: "all", bots: [] },
     });
 
     const approved = approveBotAccessRequest(
@@ -282,6 +288,7 @@ describe("bot-access signup flow", () => {
       products: ["BGP", "TRL"],
       projects: [],
       actions: ["read", "issues", "comments"],
+      messaging: { mode: "send", peers: "all", bots: [] },
     });
     expect(authenticateKey(db, key)?.scope).toMatchObject({
       products: [{ key: "BGP" }, { key: "TRL" }],
@@ -307,6 +314,7 @@ describe("bot-access signup flow", () => {
         products: ["BGP", "TRL"],
         projects: [],
         actions: ["read", "issues", "comments"],
+        messaging: { mode: "send", peers: "all", bots: [] },
       },
     });
     expect("key" in polled).toBe(false);

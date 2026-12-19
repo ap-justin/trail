@@ -112,6 +112,7 @@ describe("POST /api/v1/bot-access/requests and /poll", () => {
         projects: [],
         actions: [],
         inboxOnly: true,
+        messaging: { mode: "send", peers: "scoped", bots: [] },
       },
     });
 
@@ -398,6 +399,7 @@ describe("E2E signup -> inbox webhook -> scope_edit -> BGP access", () => {
       projects: [],
       actions: [],
       inboxOnly: true,
+      messaging: { mode: "send", peers: "scoped", bots: [] },
     });
 
     const secondClaim = await request("POST", "/api/v1/bot-access/poll", {
@@ -542,6 +544,7 @@ describe("E2E signup -> inbox webhook -> scope_edit -> BGP access", () => {
         products: ["BGP"],
         projects: [],
         actions: ["read", "issues", "comments"],
+        messaging: { mode: "send", peers: "scoped", bots: [] },
       },
     });
 

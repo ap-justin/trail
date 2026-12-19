@@ -190,17 +190,30 @@ function verifyPollToken(token: string, expectedHashHex: string): boolean {
 }
 
 function scopeSpecToKeyInput(spec: BotAccessScopeSpec): KeyScopeInput {
-  if (spec.inboxOnly) return { inboxOnly: true };
+  const messaging = spec.messaging ? { messaging: spec.messaging } : {};
+  if (spec.inboxOnly) return { inboxOnly: true, ...messaging };
   return {
     ...(spec.products?.length ? { products: spec.products } : {}),
     ...(spec.projects?.length ? { projects: spec.projects } : {}),
     ...(spec.actions != null ? { actions: spec.actions } : {}),
+    ...messaging,
   };
 }
 
 function scopeSpecToView(spec: BotAccessScopeSpec): BotAccessScopeView {
+  const messaging = {
+    mode: spec.messaging?.mode ?? "send",
+    peers: spec.messaging?.peers ?? "all",
+    bots: spec.messaging?.bots ?? [],
+  };
   if (spec.inboxOnly) {
-    return { products: [], projects: [], actions: [], inboxOnly: true };
+    return {
+      products: [],
+      projects: [],
+      actions: [],
+      inboxOnly: true,
+      messaging,
+    };
   }
   const products = spec.products === undefined ? null : spec.products;
   const projects = products === null ? null : (spec.projects ?? []);
@@ -208,6 +221,41 @@ function scopeSpecToView(spec: BotAccessScopeSpec): BotAccessScopeView {
     products,
     projects,
     actions: spec.actions ?? null,
+    messaging,
+  };
+}
+
+/** A scope edit that named no messaging keeps the key's, spelled out so views show the whole scope. */
+function withCurrentMessaging(
+  tx: Tx,
+  keyId: string,
+  spec: BotAccessScopeSpec,
+): BotAccessScopeSpec {
+  if (spec.messaging) return spec;
+  const live = liveKeyScope(tx, keyId);
+  if (!live?.messaging) return spec;
+  return {
+    ...spec,
+    messaging: {
+      mode: live.messaging.mode,
+      peers: live.messaging.peers,
+      bots: live.messaging.bots.map((b) => b.name),
+    },
+  };
+}
+
+/** A signup that named no messaging sends to scoped peers only, unless its scope is unrestricted. */
+function withSignupMessagingDefault(
+  spec: BotAccessScopeSpec,
+): BotAccessScopeSpec {
+  if (spec.messaging) return spec;
+  return {
+    ...spec,
+    messaging: {
+      mode: "send",
+      peers: !spec.inboxOnly && spec.products === null ? "all" : "scoped",
+      bots: [],
+    },
   };
 }
 
@@ -215,6 +263,17 @@ function canonicalScopeSpec(
   tx: Tx | Db,
   input: BotAccessScopeInput | BotAccessScopeSpec,
 ): BotAccessScopeSpec {
+  const messaging = input.messaging
+    ? {
+        ...(input.messaging.mode ? { mode: input.messaging.mode } : {}),
+        ...(input.messaging.peers ? { peers: input.messaging.peers } : {}),
+        ...(input.messaging.bots
+          ? {
+              bots: [...new Set(input.messaging.bots.map((b) => b.trim()))],
+            }
+          : {}),
+      }
+    : undefined;
   if (input.inboxOnly) {
     if (
       (input.products?.length ?? 0) > 0 ||
@@ -225,7 +284,8 @@ function canonicalScopeSpec(
         "an inbox-only key takes no products, projects or actions: leave them out or pass them empty",
       );
     }
-    return { inboxOnly: true };
+    validateKeyScope(tx, { inboxOnly: true, messaging });
+    return { inboxOnly: true, ...(messaging ? { messaging } : {}) };
   }
 
   const hasProductsList = Array.isArray(input.products);
@@ -257,6 +317,7 @@ function canonicalScopeSpec(
     products: input.products ?? null,
     projects: input.projects ?? null,
     actions: (input.actions ?? null) as ApiKeyAction[] | null,
+    messaging,
   });
   validateKeyScope(tx, keyInput);
 
@@ -283,7 +344,7 @@ function canonicalScopeSpec(
   const actions =
     actionSet === null ? null : apiKeyActions.filter((a) => actionSet.has(a));
 
-  return { products, projects, actions };
+  return { products, projects, actions, ...(messaging ? { messaging } : {}) };
 }
 
 function isPendingCodeCollision(err: unknown): boolean {
@@ -463,9 +524,8 @@ export function createBotAccessSignupRequest(
 
   const created = db.transaction(
     (tx) => {
-      const requestedScope = canonicalScopeSpec(
-        tx,
-        input.scope ?? { inboxOnly: true },
+      const requestedScope = withSignupMessagingDefault(
+        canonicalScopeSpec(tx, input.scope ?? { inboxOnly: true }),
       );
       return insertRequestWithCode(tx, options, (userCode, pollTokenHash) => ({
         kind: "signup",
@@ -513,7 +573,11 @@ export function createBotAccessScopeEditRequest(
       if (!liveKey || liveKey.revokedAt) {
         throw new ConflictError("this API key has been revoked");
       }
-      const requestedScope = canonicalScopeSpec(tx, input.scope);
+      const requestedScope = withCurrentMessaging(
+        tx,
+        caller.keyId,
+        canonicalScopeSpec(tx, input.scope),
+      );
       return insertRequestWithCode(tx, options, (userCode, pollTokenHash) => ({
         kind: "scope_edit",
         status: "pending",
@@ -585,10 +649,14 @@ export function approveBotAccessRequest(
 
       verifyUserCode(input.userCode, row.userCode);
 
-      const approvedScope = canonicalScopeSpec(
+      const canonical = canonicalScopeSpec(
         tx,
         input.scope ?? row.requestedScope,
       );
+      const approvedScope =
+        row.kind === "signup"
+          ? withSignupMessagingDefault(canonical)
+          : withCurrentMessaging(tx, row.apiKeyId as string, canonical);
 
       let approvedName: string | null = null;
       if (row.kind === "signup") {

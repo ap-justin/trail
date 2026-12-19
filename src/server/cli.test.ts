@@ -429,6 +429,9 @@ const scopeOf = (key: string) =>
   withDb((db) => listKeys(db).find((k) => k.prefix === key.slice(6, 14)))
     ?.scope;
 
+/** Every CLI-minted key's messaging scope. */
+const messagingAll = { mode: "send", peers: "all", bots: [] };
+
 test("key create --products --actions mints a key with that scope, product keys in any case", () => {
   const first = createdKey(run("bot", "create", "scoped later").stdout);
   const bot = withDb((db) => resolveKey(db, first));
@@ -449,11 +452,13 @@ test("key create --products --actions mints a key with that scope, product keys 
     products: ["ATL", "BTA"],
     projects: [],
     actions: ["read", "issues", "comments"],
+    messaging: messagingAll,
   });
   expect(scopeOf(first)).toEqual({
     products: null,
     projects: null,
     actions: null,
+    messaging: messagingAll,
   });
   expect(stdout).toMatch(
     /^actor {2}\S+\nkey {4}\S+\nscope {2}products ATL,BTA; actions read,issues,comments\n$/,
@@ -478,6 +483,7 @@ test("bot create --products --key-only prints the key alone on stdout, its scope
     products: ["BTA"],
     projects: [],
     actions: null,
+    messaging: messagingAll,
   });
   expect(stderr).toMatch(
     /^actor {2}\S+\nscope {2}products BTA; all actions\n/m,
@@ -491,6 +497,7 @@ test("bot create --actions alone limits only the actions", () => {
     products: null,
     projects: null,
     actions: ["read"],
+    messaging: messagingAll,
   });
   expect(stdout).toMatch(/^scope {2}all products; actions read$/m);
 });
@@ -566,6 +573,7 @@ test("bot create --projects alone mints a project-only key and prints its scope"
     products: [],
     projects: ["recon"],
     actions: null,
+    messaging: messagingAll,
   });
   expect(stdout).toMatch(/\nscope {2}projects recon; all actions\n$/);
 });
@@ -587,6 +595,7 @@ test("key create --products --projects --actions mints a key reaching both, prin
     products: ["ATL"],
     projects: ["recon"],
     actions: ["read", "comments"],
+    messaging: messagingAll,
   });
   expect(stdout).toMatch(
     /\nscope {2}products ATL; projects recon; actions read,comments\n$/,
@@ -883,6 +892,7 @@ test("key scope adds a project and products, the flags repeated and combined, an
     products: ["ATL", "BTA"],
     projects: ["recon"],
     actions: null,
+    messaging: messagingAll,
   });
 });
 
@@ -921,6 +931,7 @@ test("key scope by the full key removes products and projects, leaving a project
     products: ["BTA"],
     projects: [],
     actions: ["read"],
+    messaging: messagingAll,
   });
 });
 
