@@ -1052,6 +1052,29 @@ describe("messaging scope", () => {
     ).toMatchObject([{ botId: peer.id }]);
   });
 
+  test("messaging bots resolve by label, id and name in any case, and a ref matching two bots is refused", () => {
+    const labelled = createBot(db, "Labelled Peer", {
+      label: "labelled-peer",
+    }).actor;
+    const minted = createKey(db, peer.id, {
+      messaging: {
+        peers: "scoped",
+        bots: ["labelled-peer", peer.id, "MSG OWNER"],
+      },
+    });
+    expect(authenticateKey(db, minted.key)?.scope.messaging?.bots).toEqual([
+      { id: labelled.id, name: "Labelled Peer" },
+      { id: productOwner.id, name: "msg owner" },
+      { id: peer.id, name: "msg peer" },
+    ]);
+
+    createBot(db, "Shared Ref");
+    createBot(db, "Shared Ref Holder", { label: "Shared Ref" });
+    expect(() =>
+      createKey(db, peer.id, { messaging: { bots: ["Shared Ref"] } }),
+    ).toThrow(/matches more than one bot/);
+  });
+
   test("an unknown mode, peers or bot, and a person, are refused", () => {
     expect(() => createKey(db, peer.id, { messaging: { mode: "dm" } })).toThrow(
       /unknown messaging mode "dm"/,

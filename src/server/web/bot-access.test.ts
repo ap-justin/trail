@@ -123,6 +123,15 @@ describe("web /api/web/bot-access routes", () => {
     expect("userCode" in ownerView).toBe(false);
     expect("pollTokenHash" in ownerView).toBe(false);
 
+    // No userCode at all -> 422, and the request is still there to decide
+    const noCode = await request(
+      "POST",
+      `/api/web/bot-access/requests/${created.id}/approve`,
+      { key: null, cookie: ownerCookie, json: {} },
+    );
+    expect(noCode.status).toBe(422);
+    expect(noCode.headers.get("cache-control")).toBe("no-store");
+
     // Unknown body field -> 422
     const unknownField = await request(
       "POST",
@@ -186,7 +195,7 @@ describe("web /api/web/bot-access routes", () => {
     expect(doubleDeny.headers.get("cache-control")).toBe("no-store");
   });
 
-  test("the fifth wrong userCode auto-denies its request, and wrong codes are rate-limited at 10 failures / 10 min per owner+IP (429 + Retry-After), while valid approvals do not consume attempts", async () => {
+  test("the fifth wrong userCode auto-denies its request, and wrong codes are rate-limited at 10 failures / 10 min per owner+IP (429 + Retry-After)", async () => {
     const reqA = await startSignup("Rate Target A");
     const reqB = await startSignup("Rate Target B");
     const reqC = await startSignup("Rate Target C");
@@ -249,6 +258,45 @@ describe("web /api/web/bot-access routes", () => {
       },
     );
     expect(afterWindow.status).toBe(200);
+  });
+
+  test("a valid approval does not consume wrong-code attempts from the same owner and IP", async () => {
+    const ip = "203.0.113.77";
+    const wrongFor = (userCode: string) =>
+      userCode === "ZZZZ-9999" ? "YYYY-8888" : "ZZZZ-9999";
+    const approveFrom = (req: Body, userCode: string) =>
+      request("POST", `/api/web/bot-access/requests/${req.id}/approve`, {
+        key: null,
+        cookie: ownerCookie,
+        headers: { "fly-client-ip": ip },
+        json: { userCode },
+      });
+
+    // Nine failures from this IP: five auto-deny one request, four on another
+    const spent = await startSignup("Budget Spent");
+    for (let i = 0; i < 5; i++) {
+      expect((await approveFrom(spent, wrongFor(spent.userCode))).status).toBe(
+        422,
+      );
+    }
+    const almost = await startSignup("Budget Almost");
+    for (let i = 0; i < 4; i++) {
+      expect(
+        (await approveFrom(almost, wrongFor(almost.userCode))).status,
+      ).toBe(422);
+    }
+
+    // The valid approval in between burns nothing
+    expect((await approveFrom(almost, almost.userCode)).status).toBe(200);
+
+    // So one more failure still answers 422 (it is the tenth), not 429
+    const last = await startSignup("Budget Last");
+    const tenth = await approveFrom(last, wrongFor(last.userCode));
+    expect(tenth.status).toBe(422);
+    expect(((await tenth.json()) as Body).error.code).toBe("invalid_user_code");
+
+    // And only now is the window full
+    expect((await approveFrom(last, last.userCode)).status).toBe(429);
   });
 
   test("deny, expired (410), missing (404), and scope_edit approval error cases", async () => {

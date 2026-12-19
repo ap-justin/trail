@@ -184,6 +184,37 @@ test("a scoped key starts messages to a reached product's owner and an allowed b
   );
 });
 
+test("a scoped key that reaches every product starts messages to any product's owner, and to no one else", () => {
+  const n = ++scopedRuns;
+  const ownerA = addBot(`wide-owner-a-${n}`).actor;
+  const ownerB = addBot(`wide-owner-b-${n}`).actor;
+  const stranger = addBot(`wide-stranger-${n}`).actor;
+  for (const [key, owner] of [
+    [`MWA${n}`, ownerA],
+    [`MWB${n}`, ownerB],
+  ] as const) {
+    db.insert(product)
+      .values({ key, name: key, ownerId: owner.id, createdBy: owner.id })
+      .run();
+  }
+  const { caller } = keyCaller(`wide-scoped-${n}`, {
+    messaging: { mode: "send", peers: "scoped", bots: [] },
+  });
+  for (const owner of [ownerA, ownerB]) {
+    expect(
+      service.sendMessage(caller, { to: owner.id, text: "for an owner" })
+        .message.to.id,
+    ).toBe(owner.id);
+  }
+  expect(() =>
+    service.sendMessage(caller, { to: stranger.id, text: "for a stranger" }),
+  ).toThrow(ForbiddenError);
+  const listed = listedBotIds(caller);
+  expect(listed).toContain(ownerA.id);
+  expect(listed).toContain(ownerB.id);
+  expect(listed).not.toContain(stranger.id);
+});
+
 test("an all-peers key still starts a message to any bot and lists every bot", () => {
   const n = ++scopedRuns;
   const stranger = addBot(`all-stranger-${n}`).actor;

@@ -41,6 +41,7 @@ const errorCode = (write: () => unknown) => {
 };
 
 let db: Db;
+afterAll(() => db.$client.close());
 const before: Record<string, unknown[]> = {};
 
 // a database as it stood at 0026: bots, keys with product/project allowlists, and a webhook
@@ -76,7 +77,6 @@ beforeAll(() => {
     before[table] = rows(db, `select * from ${table} order by 1`);
   }
   migrate(db);
-  return () => db.$client.close();
 });
 
 afterEach(() => {
