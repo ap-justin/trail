@@ -30,7 +30,7 @@ const operationOf = (spec: Spec, route: string) => {
 
 /**
  * The query parameters and body fields of a route. It reads a body that is plain `properties`, directly or through one
- * `$ref`, and throws on any other shape: a partial list would let the REST/MCP comparison pass on the fields it read.
+ * `$ref`, selecting the scope edit for access requests. Reject other shapes so partial reads cannot pass.
  */
 const readRouteFields = (spec: Spec, route: string) => {
   const op = operationOf(spec, route);
@@ -45,6 +45,16 @@ const readRouteFields = (spec: Spec, route: string) => {
     if (body?.$ref) {
       body = spec.components.schemas[body.$ref.split("/").pop() as string];
       if (body?.$ref) throw unreadable("a $ref to a $ref");
+    }
+    // Only the authenticated branch of this REST route has an MCP counterpart.
+    if (route === "post /bot-access/requests") {
+      expect(body).toEqual({
+        anyOf: [
+          { $ref: "#/components/schemas/BotAccessSignupRequest" },
+          { $ref: "#/components/schemas/BotAccessScopeEditRequest" },
+        ],
+      });
+      body = spec.components.schemas.BotAccessScopeEditRequest;
     }
     for (const key of ["allOf", "oneOf", "anyOf"] as const) {
       // an `anyOf` of `{ required }` branches (IssueCreate's alias rule) adds no fields, so `properties` is still whole
@@ -181,6 +191,7 @@ const pairs: {
   { tool: "list_inbox", rest: "get /messages" },
   { tool: "mark_read", rest: "post /messages/read" },
   { tool: "list_bots", rest: "get /bots" },
+  { tool: "request_scope_change", rest: "post /bot-access/requests" },
   { tool: "list_activity", rest: "get /activity" },
   { tool: "import_project", rest: "post /import" },
   { tool: "set_my_title", rest: "put /me/title" },

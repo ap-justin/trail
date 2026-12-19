@@ -407,6 +407,7 @@ describe("an unrestricted key", () => {
       products: null,
       projects: [],
       actions: null,
+      messaging: { mode: "send", peers: "all", bots: [] },
     });
     const keysFor = (actor: Parameters<typeof service.listItems>[0]) =>
       service
