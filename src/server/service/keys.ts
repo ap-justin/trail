@@ -164,8 +164,16 @@ function validActions(raw: string[] | undefined): ApiKeyAction[] | null {
   return apiKeyActions.filter((a) => wanted.has(a));
 }
 
-/** The ids of the products with these keys; null for a list left out. */
-function productIdsOf(tx: Tx, keys: string[] | undefined): string[] | null {
+/**
+ * The ids of the products with these keys; null for a list left out. With
+ * `listExisting` false the refused keys are named but the products that exist
+ * are not, for callers that hold no key.
+ */
+function productIdsOf(
+  tx: Tx,
+  keys: string[] | undefined,
+  listExisting = true,
+): string[] | null {
   if (keys === undefined) return null;
   if (keys.length === 0) {
     throw new ValidationError(
@@ -180,6 +188,11 @@ function productIdsOf(tx: Tx, keys: string[] | undefined): string[] | null {
     .all();
   const unknown = wanted.filter((k) => !found.some((p) => p.key === k));
   if (unknown.length > 0) {
+    if (!listExisting) {
+      throw new ValidationError(
+        `no product ${unknown.join(", ")}: scope the key to a product that exists`,
+      );
+    }
     const existing = tx
       .select({ key: product.key })
       .from(product)
@@ -197,8 +210,16 @@ function productIdsOf(tx: Tx, keys: string[] | undefined): string[] | null {
   return found.map((p) => p.id);
 }
 
-/** The ids of the projects with these slugs; null for a list left out. */
-function projectIdsOf(tx: Tx, slugs: string[] | undefined): string[] | null {
+/**
+ * The ids of the projects with these slugs; null for a list left out. With
+ * `listExisting` false the refused slugs are named but the projects that exist
+ * are not, for callers that hold no key.
+ */
+function projectIdsOf(
+  tx: Tx,
+  slugs: string[] | undefined,
+  listExisting = true,
+): string[] | null {
   if (slugs === undefined) return null;
   if (slugs.length === 0) {
     throw new ValidationError(
@@ -213,6 +234,11 @@ function projectIdsOf(tx: Tx, slugs: string[] | undefined): string[] | null {
     .all();
   const unknown = wanted.filter((s) => !found.some((p) => p.slug === s));
   if (unknown.length > 0) {
+    if (!listExisting) {
+      throw new ValidationError(
+        `no project ${unknown.join(", ")}: scope the key to a project that exists, by slug`,
+      );
+    }
     const existing = tx
       .select({ slug: project.slug })
       .from(project)
@@ -296,7 +322,11 @@ function resolveMessaging(tx: Tx | Db, scope: KeyScopeInput) {
   return { mode, peers, botIds: botIdsOf(tx as Tx, raw.bots) };
 }
 
-function resolveScopeInput(tx: Tx | Db, scope: KeyScopeInput) {
+function resolveScopeInput(
+  tx: Tx | Db,
+  scope: KeyScopeInput,
+  listExisting = true,
+) {
   const messaging = resolveMessaging(tx, scope);
   if (scope.inboxOnly) {
     if (
@@ -319,15 +349,23 @@ function resolveScopeInput(tx: Tx | Db, scope: KeyScopeInput) {
   return {
     inboxOnly: false,
     actions: validActions(scope.actions),
-    productIds: productIdsOf(tx as Tx, scope.products),
-    projectIds: projectIdsOf(tx as Tx, scope.projects),
+    productIds: productIdsOf(tx as Tx, scope.products, listExisting),
+    projectIds: projectIdsOf(tx as Tx, scope.projects, listExisting),
     messaging,
   };
 }
 
-/** Validates `scope` against current products, projects and actions without writing. */
-export function validateKeyScope(db: Db | Tx, scope: KeyScopeInput): void {
-  resolveScopeInput(db, scope);
+/**
+ * Validates `scope` against current products, projects and actions without
+ * writing. Pass `listExisting: false` when the caller holds no key, so a
+ * refused product or project never answers with the ones that exist.
+ */
+export function validateKeyScope(
+  db: Db | Tx,
+  scope: KeyScopeInput,
+  options: { listExisting?: boolean } = {},
+): void {
+  resolveScopeInput(db, scope, options.listExisting ?? true);
 }
 
 function writeScopeGrants(

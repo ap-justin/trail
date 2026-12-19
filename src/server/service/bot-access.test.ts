@@ -487,6 +487,24 @@ describe("bot-access signup flow", () => {
         createBotAccessSignupRequest(db, { name: "Bad Scope", scope }, { now }),
       ).toThrow(ValidationError);
     }
+
+    // A caller with no key learns only the ref it sent, never what exists
+    const refused = (
+      scope: { products: string[] } | { projects: string[] },
+    ) => {
+      try {
+        createBotAccessSignupRequest(db, { name: "Bad Scope", scope }, { now });
+      } catch (err) {
+        return (err as Error).message;
+      }
+      throw new Error("expected a refusal");
+    };
+    expect(refused({ products: ["NOPE"] })).toBe(
+      "no product NOPE: scope the key to a product that exists",
+    );
+    expect(refused({ projects: ["no-such-project"] })).toBe(
+      "no project no-such-project: scope the key to a project that exists, by slug",
+    );
   });
 
   describe("wrong verification codes", () => {

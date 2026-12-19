@@ -262,6 +262,11 @@ function withSignupMessagingDefault(
   };
 }
 
+/**
+ * The stored form of a requested scope. Validation never lists the products
+ * or projects that exist: a signup arrives with no key, and the owner reading
+ * a refusal while deciding already sees them on the request view.
+ */
 function canonicalScopeSpec(
   tx: Tx | Db,
   input: BotAccessScopeInput | BotAccessScopeSpec,
@@ -287,7 +292,11 @@ function canonicalScopeSpec(
         "an inbox-only key takes no products, projects or actions: leave them out or pass them empty",
       );
     }
-    validateKeyScope(tx, { inboxOnly: true, messaging });
+    validateKeyScope(
+      tx,
+      { inboxOnly: true, messaging },
+      { listExisting: false },
+    );
     return { inboxOnly: true, ...(messaging ? { messaging } : {}) };
   }
 
@@ -322,7 +331,7 @@ function canonicalScopeSpec(
     actions: (input.actions ?? null) as ApiKeyAction[] | null,
     messaging,
   });
-  validateKeyScope(tx, keyInput);
+  validateKeyScope(tx, keyInput, { listExisting: false });
 
   const products =
     productsCount > 0
