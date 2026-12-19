@@ -206,7 +206,7 @@ test("key revoke of a bot's last scoped key says to mint one with the same scope
 });
 
 test("key revoke of a bot's last messaging-narrowed key says to mint one with the same messaging flags, which mint a like-for-like key", () => {
-  run("bot", "create", "hintpeer");
+  const hintpeerId = actorOf(run("bot", "create", "hintpeer").stdout);
   const made = run(
     "bot",
     "create",
@@ -226,12 +226,78 @@ test("key revoke of a bot's last messaging-narrowed key says to mint one with th
   webhookOf(actorOf(made.stdout), key, "activity", "https://lm.example.com");
   const { code, stderr } = run("key", "revoke", key.slice(6, 14));
   expect(code).toBe(0);
-  const command =
-    "trail key create msg-scoped --products BTA --messaging-mode reply_only --messaging-peers scoped --messaging-bots hintpeer";
+  const command = `trail key create msg-scoped --products BTA --messaging-mode reply_only --messaging-peers scoped --messaging-bots ${hintpeerId}`;
   expect(stderr).toBe(mintFirst(command) + moveHint(true));
   const minted = run(...command.split(" ").slice(1));
   expect(minted.code).toBe(0);
   expect(scopeOf(createdKey(minted.stdout))).toEqual(scopeOf(key));
+});
+
+test("an inbox-only key mints from the CLI, reads as inbox only, and its revoke hint re-mints it like for like", () => {
+  const peerId = actorOf(run("bot", "create", "Silent Inbox Peer").stdout);
+  const made = run(
+    "bot",
+    "create",
+    "inbox only mint",
+    "--label",
+    "inbox-mint",
+    "--inbox-only",
+    "--messaging-peers",
+    "scoped",
+    "--messaging-bots",
+    "Silent Inbox Peer",
+  );
+  expect(made.code).toBe(0);
+  expect(made.stdout).toMatch(
+    /\nscope {2}inbox only; messaging send\/scoped\+Silent Inbox Peer\n$/,
+  );
+  const key = createdKey(made.stdout);
+  expect(scopeOf(key)).toEqual({
+    products: [],
+    projects: [],
+    actions: [],
+    inboxOnly: true,
+    messaging: { mode: "send", peers: "scoped", bots: ["Silent Inbox Peer"] },
+  });
+
+  const listed = run("key", "list");
+  expect(listed.code).toBe(0);
+  const row = listed.stdout
+    .split("\n")
+    .find((line) => line.startsWith(key.slice(6, 14)));
+  expect(row).toContain("inbox only");
+  expect(row).toContain("send/scoped+Silent Inbox Peer");
+
+  const mixed = run(
+    "key",
+    "create",
+    "inbox-mint",
+    "--inbox-only",
+    "--products",
+    "BTA",
+  );
+  expect(mixed.code).toBe(2);
+  expect(mixed.stderr).toMatch(
+    /^trail: an inbox-only key takes no products, projects or actions/,
+  );
+
+  webhookOf(actorOf(made.stdout), key, "inbox", "https://im.example.com");
+  const { code, stderr } = run("key", "revoke", key.slice(6, 14));
+  expect(code).toBe(0);
+  const command = `trail key create inbox-mint --inbox-only --messaging-peers scoped --messaging-bots ${peerId}`;
+  expect(stderr).toBe(mintFirst(command) + moveHint(false));
+  const minted = run(...command.split(" ").slice(1));
+  expect(minted.code).toBe(0);
+  const replacement = createdKey(minted.stdout);
+  expect(scopeOf(replacement)).toEqual(scopeOf(key));
+
+  // key scope on an inbox-only key is a plain failure, adds or not
+  for (const flag of ["--add-product", "--remove-product"]) {
+    const edit = run("key", "scope", replacement.slice(6, 14), flag, "BTA");
+    expect(edit.code).toBe(1);
+    expect(edit.stderr).toMatch(/^trail: this key is inbox-only/);
+    expect(edit.stderr).not.toMatch(/\nUsage:/);
+  }
 });
 
 test("key revoke leaving live keys none of which can read says an activity webhook needs a key with the read action, and not to mint first", () => {

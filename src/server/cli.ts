@@ -6,7 +6,7 @@ import { parseArgs } from "node:util";
 import { inArray } from "drizzle-orm";
 import { loadDatabaseConfig } from "./config.js";
 import { type Db, migrate, openDatabase } from "./db/client.js";
-import { project } from "./db/schema.js";
+import { actor, project } from "./db/schema.js";
 import { ValidationError } from "./service/errors.js";
 import {
   andList,
@@ -87,6 +87,8 @@ const usage = `Usage:
                                    https://github.com/<owner>/<name>
 
   --label <agent-id>  the bot's id in the system that runs it, unique among bots
+  --inbox-only        scope: messaging, the bot list and inbox webhooks only;
+                      takes no --products, --projects or --actions
   --products <keys>   scope: limit the key to these products, like ATL,BTA
   --projects <slugs>  scope: limit the key to these projects, like recon, and
                       their items in whichever product they live in
@@ -112,16 +114,17 @@ const usage = `Usage:
                       a key left with neither is refused, as is adding to a
                       key that reaches everything
 
-  <scope> is --products, --projects, --actions, --messaging-mode,
-  --messaging-peers and --messaging-bots, or any of them. A key with both
-  --products and --projects reaches what either names; with neither it
-  reaches every product; without --actions it has every action; without a
-  messaging flag it sends to any bot.
+  <scope> is --inbox-only, --products, --projects, --actions,
+  --messaging-mode, --messaging-peers and --messaging-bots, or any of them.
+  A key with both --products and --projects reaches what either names; with
+  neither it reaches every product; without --actions it has every action;
+  without a messaging flag it sends to any bot.
 `;
 
 const options = {
   help: { type: "boolean", short: "h" },
   label: { type: "string" },
+  "inbox-only": { type: "boolean" },
   products: { type: "string" },
   projects: { type: "string" },
   actions: { type: "string" },
@@ -138,6 +141,7 @@ const options = {
 
 type Flags = {
   label?: string;
+  "inbox-only"?: boolean;
   products?: string;
   projects?: string;
   actions?: string;
@@ -246,7 +250,7 @@ const productsCell = (scope: KeyScopeView) =>
   scope.products === null ? "all products" : scope.products.join(",") || "-";
 const projectsCell = (scope: KeyScopeView) => scope.projects?.join(",") || "-";
 const actionsCell = (scope: KeyScopeView) =>
-  scope.actions?.join(",") ?? "all actions";
+  scope.inboxOnly ? "inbox only" : (scope.actions?.join(",") ?? "all actions");
 /** `send/all`, `reply_only/scoped`, with any named bots after a `+`. */
 const messagingCell = (scope: KeyScopeView) =>
   `${scope.messaging.mode}/${scope.messaging.peers}${
@@ -259,6 +263,9 @@ const isDefaultMessaging = (scope: KeyScopeView) =>
 
 /** `scope  products ATL; projects recon; all actions; messaging send/all`, naming only the lists the key has. */
 function scopeLine(scope: KeyScopeView): string {
+  if (scope.inboxOnly) {
+    return `scope  inbox only; messaging ${messagingCell(scope)}\n`;
+  }
   const reach =
     scope.products === null
       ? ["all products"]
@@ -350,6 +357,7 @@ function scopeFlags(flags: Flags): KeyScopeInput {
         }
       : undefined;
   return {
+    ...(flags["inbox-only"] && { inboxOnly: true }),
     ...(products && { products }),
     ...(projects && { projects }),
     ...(actions && { actions }),
@@ -402,6 +410,7 @@ const botCreate: Command<{
 }> = {
   flags: [
     "label",
+    "inbox-only",
     "products",
     "projects",
     "actions",
@@ -428,6 +437,7 @@ const keyCreate: Command<{
   keyOnly: boolean;
 }> = {
   flags: [
+    "inbox-only",
     "products",
     "projects",
     "actions",
@@ -515,8 +525,21 @@ const keyRevoke: Command<string> = {
     }
     const activityStopped = stopped.some((hook) => hook.kind === "activity");
     if (!revoked.liveKeysLeft) {
+      // the hint names messaging peers by id: a display name can hold spaces or a comma
+      const peerNames = revoked.scope.messaging.bots;
+      const idByName = new Map(
+        (peerNames.length
+          ? db
+              .select({ id: actor.id, displayName: actor.displayName })
+              .from(actor)
+              .where(inArray(actor.displayName, peerNames))
+              .all()
+          : []
+        ).map((b) => [b.displayName, b.id] as const),
+      );
+      const peerIds = peerNames.map((name) => idByName.get(name) ?? name);
       io.stderr.write(
-        `trail: this bot has no live key left: mint one first with \`trail key create ${revoked.label ?? actorId}${scopeFlagsOf(revoked.scope)}\`\n`,
+        `trail: this bot has no live key left: mint one first with \`trail key create ${revoked.label ?? actorId}${scopeFlagsOf(revoked.scope, peerIds)}\`\n`,
       );
     } else if (!revoked.liveKeyCanRead && activityStopped) {
       // update_webhook and rotate_webhook_secret refuse every remaining key on an activity webhook
@@ -530,18 +553,26 @@ const keyRevoke: Command<string> = {
   },
 };
 
-/** `scope` as the `key create` flags that mint it, each led by a space; none for an unrestricted key with every action. */
-function scopeFlagsOf(scope: KeyScopeView): string {
+/**
+ * `scope` as the `key create` flags that mint it, each led by a space; none
+ * for an unrestricted key with every action. Messaging peers go by actor id
+ * (`peerIds`, in the view's name order), never by display name.
+ */
+function scopeFlagsOf(scope: KeyScopeView, peerIds: string[]): string {
+  const reach = scope.inboxOnly
+    ? ["--inbox-only"]
+    : [
+        scope.products?.length && `--products ${scope.products.join(",")}`,
+        scope.projects?.length && `--projects ${scope.projects.join(",")}`,
+        scope.actions?.length && `--actions ${scope.actions.join(",")}`,
+      ];
   return [
-    scope.products?.length && `--products ${scope.products.join(",")}`,
-    scope.projects?.length && `--projects ${scope.projects.join(",")}`,
-    scope.actions && `--actions ${scope.actions.join(",")}`,
+    ...reach,
     scope.messaging.mode !== "send" &&
       `--messaging-mode ${scope.messaging.mode}`,
     scope.messaging.peers !== "all" &&
       `--messaging-peers ${scope.messaging.peers}`,
-    scope.messaging.bots.length > 0 &&
-      `--messaging-bots ${scope.messaging.bots.join(",")}`,
+    peerIds.length > 0 && `--messaging-bots ${peerIds.join(",")}`,
   ]
     .filter(Boolean)
     .map((flag) => ` ${flag}`)
@@ -591,10 +622,12 @@ const keyScope: Command<{ prefix: string; edit: KeyScopeEdit }> = {
       after = editKeyScope(db, prefix, edit);
     } catch (e) {
       const adds = Boolean(edit.addProducts || edit.addProjects);
-      // with no adds, or on an unrestricted key, the refusal is the key's state, not the values sent: exit 1
+      // with no adds, or on an unrestricted or inbox-only key, the refusal is the key's state, not the values sent: exit 1
       if (
         e instanceof ValidationError &&
-        (!adds || (before !== undefined && before.products === null))
+        (!adds ||
+          (before !== undefined &&
+            (before.products === null || before.inboxOnly)))
       ) {
         throw new Error(e.message);
       }
