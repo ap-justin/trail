@@ -154,6 +154,26 @@ function nowDate(options: BotAccessOptions): Date {
   return options.now?.() ?? new Date();
 }
 
+/**
+ * Whether the ten-minute window closing ends this request's claim. A scope
+ * edit takes effect when it is decided and only its confirmation is claimed,
+ * so its claim never lapses; a signup mints its key at claim, so a lapsed
+ * window means no key.
+ */
+function claimHasLapsed(
+  row: {
+    status: BotAccessRequestStatus;
+    kind: BotAccessRequestKind;
+    expiresAt: Date;
+  },
+  now: Date,
+): boolean {
+  return (
+    row.expiresAt.getTime() <= now.getTime() &&
+    !(row.status === "approved" && row.kind === "scope_edit")
+  );
+}
+
 function approvalUrls(id: string, publicUrl?: string) {
   const approvalPath = `/bot-access/${id}`;
   const base = publicUrl?.trim().replace(/\/+$/, "");
@@ -509,7 +529,7 @@ function ownerViewFromRow(
 
   const expired =
     (row.status === "pending" || row.status === "approved") &&
-    row.expiresAt.getTime() <= now.getTime();
+    claimHasLapsed(row, now);
 
   return {
     id: row.id,
@@ -842,7 +862,7 @@ export function pollBotAccessRequest(
   if (initial.status === "denied") {
     return { status: "denied" };
   }
-  if (initial.expiresAt.getTime() <= now.getTime()) {
+  if (claimHasLapsed(initial, now)) {
     return { status: "expired" };
   }
   if (initial.status === "pending") {
@@ -868,7 +888,7 @@ export function pollBotAccessRequest(
       if (row.status === "denied") {
         return { status: "denied" as const };
       }
-      if (row.expiresAt.getTime() <= now.getTime()) {
+      if (claimHasLapsed(row, now)) {
         return { status: "expired" as const };
       }
       if (row.status === "pending") {

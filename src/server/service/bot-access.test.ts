@@ -498,6 +498,119 @@ describe("bot-access signup flow", () => {
     ).toThrow(ConflictError);
   });
 
+  test("after the window lapses an approved scope edit still claims (it already took effect), an approved signup mints nothing, and the owner view shows a claimed bot", () => {
+    let nowMs = Date.UTC(2026, 11, 17, 15, 0, 0);
+    const now = () => new Date(nowMs);
+
+    // Claimed signup: the owner view names the bot that was created
+    const joined = createBotAccessSignupRequest(
+      db,
+      { name: "Claimed Viewer", label: "claimed-viewer", title: "Viewer" },
+      { now },
+    );
+    approveBotAccessRequest(
+      db,
+      { id: joined.id, ownerActorId: ownerId, userCode: joined.userCode },
+      { now },
+    );
+    const joinedClaim = pollBotAccessRequest(
+      db,
+      { id: joined.id, pollToken: joined.pollToken },
+      { now },
+    );
+    if (joinedClaim.status !== "approved") {
+      throw new Error("expected approved claim");
+    }
+    const claimedView = getBotAccessRequestForOwner(db, joined.id, { now });
+    expect(claimedView.status).toBe("claimed");
+    expect(claimedView.expired).toBe(false);
+    expect(claimedView.bot).toEqual({
+      id: joinedClaim.bot.id,
+      name: "Claimed Viewer",
+      label: "claimed-viewer",
+      title: "Viewer",
+      keyPrefix: null,
+      currentScope: null,
+    });
+
+    // Scope edit decided inside the window, first poll after it lapses
+    const { actor: editorBot, key: editorKey } = createBot(
+      db,
+      "Late Poll Editor",
+      { scope: { inboxOnly: true } },
+    );
+    const editor = authenticateKey(db, editorKey);
+    if (!editor) throw new Error("expected authenticated key");
+    const editReq = createBotAccessScopeEditRequest(
+      db,
+      editor,
+      { scope: { products: ["TRL"], actions: ["read"] } },
+      { now },
+    );
+    approveBotAccessRequest(
+      db,
+      { id: editReq.id, ownerActorId: ownerId, userCode: editReq.userCode },
+      { now },
+    );
+    nowMs += 11 * 60_000;
+    const lateView = getBotAccessRequestForOwner(db, editReq.id, { now });
+    expect(lateView.status).toBe("approved");
+    expect(lateView.expired).toBe(false);
+    expect(
+      pollBotAccessRequest(
+        db,
+        { id: editReq.id, pollToken: editReq.pollToken },
+        { now },
+      ),
+    ).toEqual({
+      status: "approved",
+      kind: "scope_edit",
+      bot: {
+        id: editorBot.id,
+        name: "Late Poll Editor",
+        label: null,
+        title: null,
+      },
+      scope: {
+        products: ["TRL"],
+        projects: [],
+        actions: ["read"],
+        messaging: { mode: "send", peers: "all", bots: [] },
+      },
+    });
+
+    // Signup decided inside the window, first poll after it lapses: no mint
+    nowMs = Date.UTC(2026, 11, 17, 16, 0, 0);
+    const late = createBotAccessSignupRequest(
+      db,
+      { name: "Late Poll Joiner" },
+      { now },
+    );
+    approveBotAccessRequest(
+      db,
+      { id: late.id, ownerActorId: ownerId, userCode: late.userCode },
+      { now },
+    );
+    nowMs += 11 * 60_000;
+    const lapsedView = getBotAccessRequestForOwner(db, late.id, { now });
+    expect(lapsedView.status).toBe("approved");
+    expect(lapsedView.expired).toBe(true);
+    expect(
+      pollBotAccessRequest(
+        db,
+        { id: late.id, pollToken: late.pollToken },
+        { now },
+      ),
+    ).toEqual({ status: "expired" });
+    expect(
+      db
+        .select({ id: actor.id })
+        .from(actor)
+        .where(eq(actor.displayName, "Late Poll Joiner"))
+        .all(),
+    ).toEqual([]);
+  });
+
   test("handles code collision retry, name/label 409s, wrong userCode, denial, expiry, and invalid scope inputs", () => {
     let nowMs = Date.UTC(2026, 11, 17, 14, 0, 0);
     const now = () => new Date(nowMs);
