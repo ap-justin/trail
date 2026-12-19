@@ -612,7 +612,9 @@ function Form({
             className="text-xs text-destructive"
           >
             {!wrongCode && !duplicate && error?.message}
-            {retry ? ` Try approving again in ${retry} seconds.` : null}
+            {retry
+              ? ` Try approving again in ${retry} ${retry === 1 ? "second" : "seconds"}.`
+              : null}
           </p>
         </div>
       </form>
@@ -685,7 +687,7 @@ export function BotAccessView(props: Props) {
       >
         {request.deniedForWrongCodes
           ? "This approval request was automatically denied after 5 incorrect verification codes."
-          : `${bot.name} was not granted access.`}{" "}
+          : `This request didn’t change access for ${bot.name}.`}{" "}
         Ask {bot.name} to start a new request in OpenBot.
       </Terminal>
     );
@@ -698,7 +700,8 @@ export function BotAccessView(props: Props) {
   if (request.kind === "scope_edit" && !bot.currentScope)
     return (
       <Terminal icon={BanIcon} title="This key is no longer active">
-        Ask {bot.name} to start a new signup request.
+        If {bot.name} still needs access, ask the trail operator for a
+        replacement key.
       </Terminal>
     );
   if (status !== "pending" && !approvedScope)

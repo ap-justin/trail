@@ -798,7 +798,7 @@ export function approveBotAccessRequest(
             .get();
           if (holder) {
             throw new ConflictError(
-              `label "${holder.label}" is already on bot "${holder.displayName}" (${holder.id})`,
+              `label "${holder.label}" is already on bot "${holder.displayName}" (${holder.id}). Ask the bot to start a new request with a different agent ID or without one.`,
             );
           }
         }

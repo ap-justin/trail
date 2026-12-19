@@ -229,7 +229,9 @@ test("renaming fixes a display name conflict but not a duplicate agent label", a
         ? conflict(
             'a bot named "Pip" already exists (id): pick another name before approving',
           )
-        : conflict('label "pip" is already on bot "Pip" (id)');
+        : conflict(
+            'label "pip" is already on bot "Pip" (id). Ask the bot to start a new request with a different agent ID or without one.',
+          );
     }),
   );
   renderApp(path);
@@ -246,8 +248,10 @@ test("renaming fixes a display name conflict but not a duplicate agent label", a
   await user.type(name, " 2");
   await user.click(submit);
   await screen.findByText(/label "pip" is already on bot/);
+  await user.type(name, "a");
+  expect(screen.getByText(/different agent ID/)).toBeVisible();
   expect(name).toBeValid();
-  expect(name).toHaveValue("Pip 2");
+  expect(name).toHaveValue("Pip 2a");
 });
 
 test.each([
