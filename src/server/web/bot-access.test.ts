@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { project, projectProduct } from "../db/schema.js";
 import { createBot, revokeKey } from "../service/keys.js";
+import { setProductOwner } from "../service/product-admin.js";
 import { setupTestApp } from "../test-app.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: loose JSON bodies for assertions
@@ -104,6 +105,7 @@ describe("web /api/web/bot-access routes", () => {
       .returning()
       .get();
     const prodB = addProject("Beta Product");
+    setProductOwner(db, prodB.key, colliding.id);
     db.insert(projectProduct)
       .values([
         { projectId: linked.id, productId: prodB.id },
@@ -262,6 +264,12 @@ describe("web /api/web/bot-access routes", () => {
     expect(labelledView.availableProducts).toEqual(
       expect.arrayContaining([
         { key: prodA.key, name: prodA.name, kind: "product", ownerId: null },
+        {
+          key: prodB.key,
+          name: prodB.name,
+          kind: "product",
+          ownerId: colliding.id,
+        },
       ]),
     );
     expect(labelledView.availableProjects).toEqual(

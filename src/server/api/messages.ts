@@ -61,6 +61,10 @@ const sendMessage = createRoute({
   responses: {
     201: jsonContent(sentMessageSchema, "The message and its thread"),
     ...writeErrors,
+    403: jsonContent(
+      errorSchema,
+      "The key cannot send this message under its messaging mode or peer list.",
+    ),
     404: jsonContent(
       errorSchema,
       "to names no bot (GET /bots lists them), or replyTo is not one of your messages",

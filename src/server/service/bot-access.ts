@@ -301,7 +301,10 @@ function withSignupMessagingDefault(
     ...spec,
     messaging: {
       mode: "send",
-      peers: !spec.inboxOnly && spec.products === null ? "all" : "scoped",
+      peers:
+        !spec.inboxOnly && spec.products === null && spec.actions === null
+          ? "all"
+          : "scoped",
       bots: [],
     },
   };

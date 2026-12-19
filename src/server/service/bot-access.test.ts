@@ -139,8 +139,13 @@ describe("bot-access signup flow", () => {
       availableProjects: [
         { slug: "launch-q4", name: "Launch Q4", productKeys: [] },
       ],
-      availableBots: [{ id: seederId, name: "seeder", title: null }],
+      availableBots: expect.arrayContaining([
+        { id: seederId, name: "seeder", title: null },
+      ]),
     });
+    expect(ownerView.availableBots.some((bot) => bot.id === ownerId)).toBe(
+      false,
+    );
     expect("userCode" in ownerView).toBe(false);
     expect("pollTokenHash" in ownerView).toBe(false);
 
@@ -356,6 +361,20 @@ describe("bot-access signup flow", () => {
       mode: "off",
       peers: "scoped",
       bots: ["Peer One"],
+    });
+
+    const readOnly = createBotAccessSignupRequest(
+      db,
+      { name: "Read Only Joiner", scope: { actions: ["read"] } },
+      { now },
+    );
+    expect(
+      getBotAccessRequestForOwner(db, readOnly.id, { now }).requestedScope,
+    ).toEqual({
+      products: null,
+      projects: null,
+      actions: ["read"],
+      messaging: { mode: "send", peers: "scoped", bots: [] },
     });
 
     // An unrestricted signup defaults to messaging every bot

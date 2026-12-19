@@ -157,7 +157,7 @@ test("the spec lists the error statuses each operation can return", async () => 
       "429",
     ].sort(),
     "POST /messages": [
-      ...withConflict(withNotFound(write("201"))),
+      ...withForbidden(withConflict(withNotFound(write("201")))),
       "429",
     ].sort(),
     "GET /messages": list,

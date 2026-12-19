@@ -334,7 +334,7 @@ function listFlag(
   const items = value.split(",").map((item) => item.trim());
   if (items.some((item) => item === "")) {
     throw new UsageError(
-      `--${flag} takes a comma-separated list with no blank entries, like --${flag}=${listFlagExample[flag]}; leave it out for no limit`,
+      `--${flag} takes a comma-separated list with no blank entries, like --${flag}=${listFlagExample[flag]}`,
     );
   }
   return items;

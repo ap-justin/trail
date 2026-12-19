@@ -475,16 +475,20 @@ export function createMessaging({
                     expectsReply,
                   },
                 };
-          if (idem) {
-            const replay = replayOf<SentMessage>(tx, caller.id, idem);
-            if (replay !== undefined) return { sent: replay, committed: null };
-          }
           refuseOutsideMessaging(
             tx,
             caller,
             to,
             parent !== undefined && parent.from.id !== caller.id,
           );
+          if (idem) {
+            const replay = replayOf<SentMessage>(tx, caller.id, idem);
+            if (replay !== undefined) {
+              // Sends cached before handler names shipped have no handler field.
+              replay.message.from.handler ??= null;
+              return { sent: replay, committed: null };
+            }
+          }
           if (parent && parent.from.id !== caller.id && !parent.expectsReply) {
             throw new NoReplyWantedError(
               `${parent.from.name} sent message ${parent.id} with expectsReply false: the sender asked for no reply, so it can't be answered. If something really must be said, send a new message (leave replyTo out), not a reply`,
