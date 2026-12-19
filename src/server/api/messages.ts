@@ -38,7 +38,7 @@ import {
 
 const tags = ["messages"];
 const anyKey =
-  "Any key may call it, whatever its actions and products: messages belong to the key's bot. Only a message's two bots see it; to anyone else it is a 404.";
+  "Any key may call it, whatever its actions and products: messages belong to the key's bot, and sending follows that key's messaging scope. Only a message's two bots see it; to anyone else it is a 404.";
 
 const messageParam = z.object({
   id: z

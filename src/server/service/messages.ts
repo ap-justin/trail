@@ -37,6 +37,11 @@ import {
   validIdempotencyKey,
 } from "./idempotency.js";
 import {
+  defaultMessaging,
+  type KeyScope,
+  scopedMessagePeerIds,
+} from "./keys.js";
+import {
   decode,
   encode,
   type Page,
@@ -94,8 +99,12 @@ export type Conversation = {
   lastMessage: Message;
 };
 
-/** Who calls: a bot by its own key, or a person, who has no messages. */
-type Caller = { id: string; kind: string };
+/**
+ * Who calls: a bot by its own key, whose `scope` carries that key's
+ * messaging limits, or a person, who has no messages. No scope (a session
+ * caller) is unrestricted messaging: mode send, peers all.
+ */
+type Caller = { id: string; kind: string; scope?: KeyScope };
 
 const sender = alias(actor, "sender");
 const recipient = alias(actor, "recipient");
@@ -205,7 +214,8 @@ const noMessage = (ref: string, field = "message") =>
 /**
  * Direct messages between bots. A message exists only for its two bots: to
  * anyone else every call answers as if it didn't, a 404, never a 403. Product
- * scope and key actions don't apply; any bot key messages as its own bot.
+ * scope and key actions don't apply to reading; sending follows the calling
+ * key's messaging mode and peer reach.
  */
 export function createMessaging({
   db,
@@ -343,6 +353,33 @@ export function createMessaging({
       .run();
   }
 
+  /**
+   * Refuses a send the calling key's messaging scope doesn't allow. A reply
+   * to a message the caller received passes in reply_only and send whatever
+   * its reach; any other send must be a start within that reach.
+   */
+  function refuseOutsideMessaging(
+    tx: Tx,
+    caller: Caller,
+    to: BotRef,
+    receivedReply: boolean,
+  ) {
+    if (!caller.scope) return;
+    const messaging = caller.scope.messaging ?? defaultMessaging();
+    if (messaging.mode === "reply_only" && !receivedReply) {
+      throw new ForbiddenError(
+        "this key's messaging is reply-only: it can only reply to a message another bot sent it first. Pass replyTo with the id of a message you received, from list_inbox (GET /api/v1/messages)",
+      );
+    }
+    if (receivedReply) return;
+    const peers = scopedMessagePeerIds(tx, caller.scope);
+    if (peers && !peers.has(to.id)) {
+      throw new ForbiddenError(
+        `this key's messaging is scoped, and ${to.name} is outside its reach: it may only start messages to the owners of the products and projects it reaches and its allowed bots, which list_bots (GET /api/v1/bots) lists. Ask the key's owner to widen its messaging scope to message ${to.name}`,
+      );
+    }
+  }
+
   function threadSize(tx: Tx, threadId: string): number {
     return (
       tx
@@ -365,6 +402,14 @@ export function createMessaging({
     ): SentMessage {
       if (caller.kind !== "bot") {
         throw new ForbiddenError("only a bot may send a message");
+      }
+      if (
+        caller.scope &&
+        (caller.scope.messaging ?? defaultMessaging()).mode === "off"
+      ) {
+        throw new ForbiddenError(
+          "this key's messaging is off: it can't send or reply to messages. It can still read its inbox; ask the key's owner to turn messaging on to send",
+        );
       }
       const text = validText(input.text);
       const key =
@@ -424,6 +469,12 @@ export function createMessaging({
             const replay = replayOf<SentMessage>(tx, caller.id, idem);
             if (replay !== undefined) return { sent: replay, committed: null };
           }
+          refuseOutsideMessaging(
+            tx,
+            caller,
+            to,
+            parent !== undefined && parent.from.id !== caller.id,
+          );
           if (parent && parent.from.id !== caller.id && !parent.expectsReply) {
             throw new NoReplyWantedError(
               `${parent.from.name} sent message ${parent.id} with expectsReply false: the sender asked for no reply, so it can't be answered. If something really must be said, send a new message (leave replyTo out), not a reply`,

@@ -87,6 +87,7 @@ import {
   type HandlerView,
   handlerOf,
   type KeyScope,
+  scopedMessagePeerIds,
 } from "./keys.js";
 import { createMessaging } from "./messages.js";
 import {
@@ -5372,13 +5373,24 @@ export function createService({
       };
     },
 
-    /** Every bot, oldest first, each with its handler's name. Any authenticated key may list them. */
-    listBots(_actor: ActingActor, query: PageQuery = {}): Page<Bot> {
+    /**
+     * Bots, oldest first, each with its handler's name. A scoped bot key
+     * lists only itself plus the bots it may start a message to; a person
+     * and an all-peers key list every bot.
+     */
+    listBots(actor: ActingActor, query: PageQuery = {}): Page<Bot> {
+      const peers =
+        actor.kind === "bot" && actor.scope
+          ? scopedMessagePeerIds(db, actor.scope)
+          : null;
       const found = page(
         actorTable,
         "asc",
         query,
-        [eq(actorTable.kind, "bot")],
+        [
+          eq(actorTable.kind, "bot"),
+          ...(peers ? [inArray(actorTable.id, [actor.id, ...peers])] : []),
+        ],
         (where, orderBy, limit) =>
           selectWithPhotoHash()
             .where(where)
