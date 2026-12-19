@@ -94,7 +94,7 @@ describe("bot-access signup flow", () => {
       `https://trail.example.com/bot-access/${created.id}`,
     );
     expect(created.pollToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect(created.pollIntervalSeconds).toBe(3);
+    expect(created.pollIntervalSeconds).toBe(5);
     expect(created.expiresAt.getTime()).toBe(nowMs + 10 * 60_000);
 
     // Owner view hides userCode & pollTokenHash, shows inboxOnly requested scope and available choices

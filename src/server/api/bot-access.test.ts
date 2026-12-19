@@ -55,7 +55,7 @@ describe("POST /api/v1/bot-access/requests and /poll", () => {
       approvalUrl: `https://trail.example.com/bot-access/${created.id}`,
       pollToken: expect.any(String),
       expiresAt: expect.any(String),
-      pollIntervalSeconds: 3,
+      pollIntervalSeconds: 5,
     });
 
     // Pending poll
@@ -125,6 +125,43 @@ describe("POST /api/v1/bot-access/requests and /poll", () => {
     expect(secondPoll.headers.get("cache-control")).toBe("no-store");
     expect(await secondPoll.json()).toEqual({
       error: { code: "already_claimed", message: expect.any(String) },
+    });
+  });
+
+  test("the advertised poll interval lets a signup claim its key in the last minute", async () => {
+    const headers = { "fly-client-ip": "198.51.100.31" };
+    const result = await request("POST", "/api/v1/bot-access/requests", {
+      key: null,
+      headers,
+      json: { name: "Late Grant" },
+    });
+    expect(result.status).toBe(201);
+    const { id, pollToken, pollIntervalSeconds, userCode, expiresAt } =
+      (await result.json()) as Body;
+    const poll = () =>
+      request("POST", "/api/v1/bot-access/poll", {
+        key: null,
+        headers,
+        json: { id, pollToken },
+      });
+    const interval = pollIntervalSeconds * 1000;
+    expect(interval).toBeGreaterThan(0);
+    const expiry = Date.parse(expiresAt);
+    while (clockMs + interval < expiry) {
+      const pending = await poll();
+      expect(pending.status).toBe(200);
+      clockMs += interval;
+    }
+    approveBotAccessRequest(
+      db,
+      { id, ownerActorId: ownerActor.id, userCode },
+      { now: () => new Date(clockMs) },
+    );
+    const claim = await poll();
+    expect(claim.status).toBe(200);
+    expect(await claim.json()).toMatchObject({
+      status: "approved",
+      key: expect.any(String),
     });
   });
 

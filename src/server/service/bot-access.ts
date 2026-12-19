@@ -38,7 +38,8 @@ import type { Tx } from "./tx.js";
 import { validBotTitle } from "./validate.js";
 
 export const BOT_ACCESS_TTL_MS = 10 * 60_000;
-export const BOT_ACCESS_POLL_INTERVAL_SECONDS = 3;
+// One signup can poll for the full ten minutes within the 120-poll IP limit.
+export const BOT_ACCESS_POLL_INTERVAL_SECONDS = 5;
 /** Wrong verification codes on one request before it denies itself; the row's check caps the counter at this too. */
 export const BOT_ACCESS_MAX_FAILED_CODE_ATTEMPTS = 5;
 

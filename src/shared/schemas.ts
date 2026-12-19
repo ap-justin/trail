@@ -2884,7 +2884,7 @@ export const botAccessRequestCreatedSchema = z
       description: "Secret bearer token sent to POST /api/v1/bot-access/poll.",
     }),
     expiresAt: timestamp,
-    pollIntervalSeconds: z.int().meta({ example: 3 }),
+    pollIntervalSeconds: z.int().meta({ example: 5 }),
   })
   .openapi("BotAccessRequestCreated");
 

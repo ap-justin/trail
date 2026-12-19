@@ -115,7 +115,7 @@ const pollAccessRequest = createRoute({
   path: "/bot-access/poll",
   summary: "Poll an access request and claim an approved key once",
   description:
-    "Reuse the request id and pollToken while the status is pending. Stop on denial or expiry. The first poll after approval returns the new API key for signup or confirms the permission change for scope_edit. Later polls return 410 already_claimed.",
+    "Reuse the request id and pollToken while the status is pending. Stop on denial or expiry. For signup, claim the new API key after approval and before expiresAt. For scope_edit, you can confirm an approved change even after expiresAt. Polling again after a successful claim returns 410 already_claimed.",
   tags,
   security: [],
   request: { body: jsonBody(botAccessPollRequestSchema) },

@@ -580,7 +580,7 @@ test("inboxOnly MCP bot requests scope_edit via request_scope_change, gets owner
     approvalPath: expect.stringMatching(/^\/bot-access\//),
     approvalUrl: expect.any(String),
     pollToken: expect.any(String),
-    pollIntervalSeconds: 3,
+    pollIntervalSeconds: 5,
   });
 
   approveBotAccessRequest(db, {
