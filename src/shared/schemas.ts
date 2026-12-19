@@ -720,12 +720,12 @@ export const messagingScopeSchema = z
     }),
     peers: z.enum(messagingPeerScopes).meta({
       description:
-        "all: any bot. scoped: the owners of the products the key reaches and of the products its projects draw from, plus its named messaging bots. A reply to a received message is always allowed in reply_only and send.",
+        "all: any bot. scoped: the owners of the products the key reaches and of the products its projects draw from, plus its named messaging bots. In reply_only and send, replies can go outside that set if the sender accepts replies.",
       example: "all",
     }),
     bots: z.array(z.string()).meta({
       description:
-        "Names of extra bots a scoped key may start a thread with, A to Z.",
+        "Extra bots in a scoped key's reach, listed by name from A to Z.",
       example: [],
     }),
   })
@@ -2805,7 +2805,7 @@ export const botAccessScopeInputSchema = z
           .optional()
           .meta({
             description:
-              "Extra bots a scoped key may start a thread with, by name, label or id.",
+              "Extra bots in a scoped key's reach, by name, label or id.",
             example: ["Ivy"],
           }),
       })

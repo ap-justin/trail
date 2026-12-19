@@ -5374,9 +5374,9 @@ export function createService({
     },
 
     /**
-     * Bots, oldest first, each with its handler's name. A scoped bot key
-     * lists only itself plus the bots it may start a message to; a person
-     * and an all-peers key list every bot.
+     * Bots, oldest first, each with its handler's name. Scoped peers limit the list
+     * to the calling bot and the bots in reach, regardless of messaging mode.
+     * People and all-peers keys see every bot.
      */
     listBots(actor: ActingActor, query: PageQuery = {}): Page<Bot> {
       const peers =

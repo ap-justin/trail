@@ -917,7 +917,7 @@ function scopesOf(
 }
 
 /**
- * Bot ids a scoped key may start a message to: owners of the products it
+ * Bot ids in a scoped key's reach: owners of the products it
  * reaches and of the products its projects draw from, plus its named
  * messaging bots. Null when peers is "all".
  */

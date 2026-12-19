@@ -689,11 +689,15 @@ test("import_project advertises Linear's seven state types for statusType", asyn
   ]);
 });
 
-test("list_bots says an id that matches no bot is a person's", async () => {
+test("list_bots explains when a missing id can still belong to a bot", async () => {
   const client = await connect(bot.key);
   const { tools } = await client.listTools();
-  expect(tools.find((t) => t.name === "list_bots")?.description).toMatch(
-    /an id that matches no bot is a person's/,
+  const description = tools.find((t) => t.name === "list_bots")?.description;
+  expect(description).toMatch(
+    /scoped messaging peers.*another bot or a person/,
+  );
+  expect(description).toMatch(
+    /all peers.*all pages.*matches no bot is a person's/,
   );
 });
 
