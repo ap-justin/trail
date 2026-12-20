@@ -64,9 +64,20 @@ export function createApp({
       isLoopbackHost(c.req.raw) ? previewSignIn(c.req.raw) : c.notFound(),
     );
   }
-  app.route("/api/v1", createApi({ db, service }));
+  app.route(
+    "/api/v1",
+    createApi({
+      db,
+      service,
+      publicUrl: webhooks.publicUrl,
+      now: webhooks.now,
+    }),
+  );
   app.route("/mcp", mcpRoutes({ db, service }));
-  app.route("/api/web", createWeb({ db, service, bus, auth, streams }));
+  app.route(
+    "/api/web",
+    createWeb({ db, service, bus, auth, streams, now: webhooks.now }),
+  );
   app.route("/api/photos", photoRoutes({ db, auth }));
   if (slack) app.route("/api/slack", slack.routes);
   app.route("/", unsubscribeRoutes({ db, key: unsubscribeKey }));

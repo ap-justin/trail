@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { expect, test } from "vitest";
-import { message, webhookDelivery } from "../db/schema.js";
+import { idempotencyKey, message, webhookDelivery } from "../db/schema.js";
+import { authenticateKey, replaceKeyScope } from "../service/keys.js";
 import { setupTestApp } from "../test-app.js";
 
 let clock = Date.now();
@@ -195,6 +196,48 @@ test("an Idempotency-Key replays the first send", async () => {
   const again = await alpha.api("POST", "/messages", body, headers);
   expect(again.status).toBe(201);
   expect(again.body).toEqual(first.body);
+  expect((await beta.api("GET", "/messages")).body.items).toHaveLength(1);
+});
+
+test("a send cached before handler names still returns the full sender shape", async () => {
+  const { alpha, beta } = bots();
+  const headers = { "idempotency-key": "legacy-send" };
+  const body = { to: beta.actor.id, text: "Handoff" };
+  const first = await alpha.api("POST", "/messages", body, headers);
+  expect(first.status).toBe(201);
+  const bySender = eq(idempotencyKey.actorId, alpha.actor.id);
+  const stored = db.select().from(idempotencyKey).where(bySender).get();
+  const response = stored?.response as Body;
+  delete response.message.from.handler;
+  db.update(idempotencyKey).set({ response }).where(bySender).run();
+  const replay = await alpha.api("POST", "/messages", body, headers);
+  expect(replay.body.message.from).toEqual({
+    id: alpha.actor.id,
+    name: alpha.actor.displayName,
+    handler: null,
+  });
+});
+
+test("a retried send respects the key's current messaging permissions", async () => {
+  const { alpha, beta } = bots();
+  const key = authenticateKey(db, alpha.key);
+  if (!key) throw new Error("expected an active key");
+  const send = () =>
+    alpha.api(
+      "POST",
+      "/messages",
+      { to: beta.actor.id, text: "Hello" },
+      { "idempotency-key": "limited-retry" },
+    );
+  expect((await send()).status).toBe(201);
+  replaceKeyScope(db, key.keyId, {
+    messaging: { mode: "reply_only", peers: "all" },
+  });
+  expect((await send()).status).toBe(403);
+  replaceKeyScope(db, key.keyId, {
+    messaging: { mode: "send", peers: "scoped", bots: [] },
+  });
+  expect((await send()).status).toBe(403);
   expect((await beta.api("GET", "/messages")).body.items).toHaveLength(1);
 });
 

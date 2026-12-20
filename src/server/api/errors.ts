@@ -7,6 +7,7 @@ import {
   ForbiddenActionError,
   ForbiddenError,
   ForbiddenScopeError,
+  GoneError,
   IdempotencyKeyReusedError,
   InvalidImageError,
   NoReplyWantedError,
@@ -36,6 +37,7 @@ function statusOf(error: ServiceError): ContentfulStatusCode {
     return 403;
   }
   if (error instanceof NotFoundError) return 404;
+  if (error instanceof GoneError) return 410;
   if (error instanceof ValidationError) return 422;
   if (error instanceof ConflictError || error instanceof NoReplyWantedError) {
     return 409;

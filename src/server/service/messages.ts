@@ -37,6 +37,11 @@ import {
   validIdempotencyKey,
 } from "./idempotency.js";
 import {
+  defaultMessaging,
+  type KeyScope,
+  scopedMessagePeerIds,
+} from "./keys.js";
+import {
   decode,
   encode,
   type Page,
@@ -57,10 +62,12 @@ export const MARK_READ_MAX = 100;
 export const MESSAGE_RECEIVED = "trail.message.received";
 
 export type BotRef = { id: string; name: string };
+/** A message's sender: a BotRef with its handler by name alone (null when it has none, never the email), as list_bots shows one. */
+export type SenderRef = BotRef & { handler: { name: string } | null };
 export type Message = {
   id: string;
   seq: number;
-  from: BotRef;
+  from: SenderRef;
   to: BotRef;
   threadId: string;
   replyToId: string | null;
@@ -94,11 +101,16 @@ export type Conversation = {
   lastMessage: Message;
 };
 
-/** Who calls: a bot by its own key, or a person, who has no messages. */
-type Caller = { id: string; kind: string };
+/**
+ * Who calls: a bot by its own key, whose `scope` carries that key's
+ * messaging limits, or a person, who has no messages. No scope (a session
+ * caller) is unrestricted messaging: mode send, peers all.
+ */
+type Caller = { id: string; kind: string; scope?: KeyScope };
 
 const sender = alias(actor, "sender");
 const recipient = alias(actor, "recipient");
+const senderHandler = alias(actor, "senderHandler");
 
 const selectMessages = (db: Db | Tx) =>
   db
@@ -107,6 +119,7 @@ const selectMessages = (db: Db | Tx) =>
       seq: message.seq,
       fromId: sender.id,
       fromName: sender.displayName,
+      fromHandlerName: senderHandler.displayName,
       toId: recipient.id,
       toName: recipient.displayName,
       threadId: message.threadId,
@@ -118,7 +131,8 @@ const selectMessages = (db: Db | Tx) =>
     })
     .from(message)
     .innerJoin(sender, eq(sender.id, message.senderId))
-    .innerJoin(recipient, eq(recipient.id, message.recipientId));
+    .innerJoin(recipient, eq(recipient.id, message.recipientId))
+    .leftJoin(senderHandler, eq(senderHandler.id, sender.handlerId));
 
 type MessageRow = Awaited<
   ReturnType<ReturnType<typeof selectMessages>["all"]>
@@ -127,12 +141,17 @@ type MessageRow = Awaited<
 const toMessage = ({
   fromId,
   fromName,
+  fromHandlerName,
   toId,
   toName,
   ...row
 }: MessageRow): Message => ({
   ...row,
-  from: { id: fromId, name: fromName },
+  from: {
+    id: fromId,
+    name: fromName,
+    handler: fromHandlerName === null ? null : { name: fromHandlerName },
+  },
   to: { id: toId, name: toName },
 });
 
@@ -205,7 +224,8 @@ const noMessage = (ref: string, field = "message") =>
 /**
  * Direct messages between bots. A message exists only for its two bots: to
  * anyone else every call answers as if it didn't, a 404, never a 403. Product
- * scope and key actions don't apply; any bot key messages as its own bot.
+ * scope and key actions don't apply to reading; sending follows the calling
+ * key's messaging mode and peer reach.
  */
 export function createMessaging({
   db,
@@ -343,6 +363,33 @@ export function createMessaging({
       .run();
   }
 
+  /**
+   * Refuses a send the calling key's messaging scope doesn't allow. A reply
+   * to a message the caller received passes in reply_only and send whatever
+   * its reach; any other send must be a start within that reach.
+   */
+  function refuseOutsideMessaging(
+    tx: Tx,
+    caller: Caller,
+    to: BotRef,
+    receivedReply: boolean,
+  ) {
+    if (!caller.scope) return;
+    const messaging = caller.scope.messaging ?? defaultMessaging();
+    if (messaging.mode === "reply_only" && !receivedReply) {
+      throw new ForbiddenError(
+        "this key's messaging is reply-only: it can only reply to a message another bot sent it first. Pass replyTo with the id of a message you received, from list_inbox (GET /api/v1/messages)",
+      );
+    }
+    if (receivedReply) return;
+    const peers = scopedMessagePeerIds(tx, caller.scope);
+    if (peers && !peers.has(to.id)) {
+      throw new ForbiddenError(
+        `this key's messaging is scoped, and ${to.name} is outside its reach: it may only start messages to owners of products it reaches directly or through projects, plus its named messaging bots. See list_bots (GET /api/v1/bots) for the list. Ask the key's owner to widen its messaging scope to message ${to.name}`,
+      );
+    }
+  }
+
   function threadSize(tx: Tx, threadId: string): number {
     return (
       tx
@@ -365,6 +412,14 @@ export function createMessaging({
     ): SentMessage {
       if (caller.kind !== "bot") {
         throw new ForbiddenError("only a bot may send a message");
+      }
+      if (
+        caller.scope &&
+        (caller.scope.messaging ?? defaultMessaging()).mode === "off"
+      ) {
+        throw new ForbiddenError(
+          "this key's messaging is off: it can't send or reply to messages. It can still read its inbox; ask the key's owner to turn messaging on to send",
+        );
       }
       const text = validText(input.text);
       const key =
@@ -420,9 +475,19 @@ export function createMessaging({
                     expectsReply,
                   },
                 };
+          refuseOutsideMessaging(
+            tx,
+            caller,
+            to,
+            parent !== undefined && parent.from.id !== caller.id,
+          );
           if (idem) {
             const replay = replayOf<SentMessage>(tx, caller.id, idem);
-            if (replay !== undefined) return { sent: replay, committed: null };
+            if (replay !== undefined) {
+              // Sends cached before handler names shipped have no handler field.
+              replay.message.from.handler ??= null;
+              return { sent: replay, committed: null };
+            }
           }
           if (parent && parent.from.id !== caller.id && !parent.expectsReply) {
             throw new NoReplyWantedError(
@@ -521,7 +586,7 @@ export function createMessaging({
       const last = items.at(-1);
       return {
         threadId: found.threadId,
-        bots: [root.from, root.to],
+        bots: [{ id: root.from.id, name: root.from.name }, root.to],
         items,
         nextCursor:
           rows.length > limit && last ? encodeSeqCursor(last.seq, scope) : null,
@@ -623,8 +688,8 @@ export function createMessaging({
       );
       const items = page.map((p) => {
         const last = lasts.get(p.lastSeq) as Message;
-        const bots = [last.from, last.to].sort((a, b) =>
-          a.id < b.id ? -1 : 1,
+        const bots = [{ id: last.from.id, name: last.from.name }, last.to].sort(
+          (a, b) => (a.id < b.id ? -1 : 1),
         ) as [BotRef, BotRef];
         return { bots, messageCount: p.count, lastMessage: last };
       });

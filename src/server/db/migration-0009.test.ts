@@ -78,6 +78,7 @@ test("a database holding 0008 keys keeps every key, unscoped, and still authenti
     products: [{ id: "p1", key: "TRL" }],
     projects: [],
     actions: null,
+    messaging: { mode: "send", peers: "all", bots: [] },
   });
   expect(rows(db, "pragma foreign_key_check")).toEqual([]);
   db.$client.close();

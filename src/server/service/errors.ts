@@ -26,8 +26,24 @@ export class NotFoundError extends ServiceError {
 }
 
 export class ValidationError extends ServiceError {
-  readonly code = "validation_failed";
   override readonly name = "ValidationError";
+  constructor(
+    message: string,
+    readonly code: string = "validation_failed",
+  ) {
+    super(message);
+  }
+}
+
+/** The resource existed once, then expired or was already claimed. */
+export class GoneError extends ServiceError {
+  override readonly name = "GoneError";
+  constructor(
+    message: string,
+    readonly code: string = "gone",
+  ) {
+    super(message);
+  }
 }
 
 /** The write collides with what already exists: a row holding a unique value, or a count at its limit. */

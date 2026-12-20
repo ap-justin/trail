@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { beforeEach, expect, test } from "vitest";
 import {
   activityEvent,
+  apiKey,
   product,
   webhookDelivery,
   webhookSubscription,
@@ -9,6 +10,7 @@ import {
 import { projectKey, setupTestApp, testWebhookSettings } from "../test-app.js";
 import { buildEnvelope } from "../webhooks/payload.js";
 import { createWebhookWorker } from "../webhooks/worker.js";
+import { createBot, replaceKeyScope } from "./keys.js";
 
 // the app and the worker share one clock that stands still until a test moves it
 let clock = Date.now();
@@ -421,4 +423,58 @@ test("an event and its deliveries are written in one transaction: a failed queue
       .pluck()
       .get(key),
   ).toBe(0);
+});
+
+test("replacing a key with inboxOnly keeps its inbox webhook delivering and stops its activity webhook", async () => {
+  answer = 200;
+  const prod = await newProject();
+  const receiver = createBot(db, `inbox-receiver-${projectKey()}`);
+  const receiverKeyId = db
+    .select({ id: apiKey.id })
+    .from(apiKey)
+    .where(eq(apiKey.actorId, receiver.actor.id))
+    .get()?.id;
+  if (!receiverKeyId) throw new Error("expected receiver key");
+
+  const subInbox = await request("POST", "/api/v1/webhooks", {
+    key: receiver.key,
+    json: {
+      url: "https://bot.example.com/inbox-kept",
+      secret: "whsec_inbox_0123456789abcdef",
+      kind: "inbox",
+    },
+  });
+  expect(subInbox.status).toBe(201);
+  const inboxId = ((await subInbox.json()) as Body).id as string;
+
+  const subAct = await request("POST", "/api/v1/webhooks", {
+    key: receiver.key,
+    json: {
+      url: "https://bot.example.com/act-stopped",
+      secret: "whsec_activity_0123456789abcdef",
+      products: [prod],
+    },
+  });
+  expect(subAct.status).toBe(201);
+  const actId = ((await subAct.json()) as Body).id as string;
+
+  replaceKeyScope(db, receiverKeyId, { inboxOnly: true });
+
+  await addLabel(prod, "after-downgrade");
+  const msg = await request("POST", "/api/v1/messages", {
+    json: { to: receiver.actor.displayName, text: "ping after downgrade" },
+  });
+  expect(msg.status).toBe(201);
+
+  const w = worker();
+  await w.tick();
+  await w.tick();
+
+  const deliveries = db.select().from(webhookDelivery).all();
+  const inboxDelivery = deliveries.find((d) => d.subscriptionId === inboxId);
+  const actDelivery = deliveries.find((d) => d.subscriptionId === actId);
+  expect(inboxDelivery?.status).toBe("delivered");
+  expect(sent.some((s) => s.includes("trail.message.received"))).toBe(true);
+  expect(actDelivery?.status).toBe("failed");
+  expect(actDelivery?.lastError).toMatch(/lacks the read action/);
 });

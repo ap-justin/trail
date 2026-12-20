@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { beforeEach, expect, test } from "vitest";
 import {
   activityEvent,
+  actor,
   webhookDelivery,
   webhookSubscription,
 } from "../db/schema.js";
@@ -80,7 +81,11 @@ test("an inbox webhook gets each message to its bot, signed, with the whole mess
     data: {
       message: {
         id: message.id,
-        from: { id: alpha.actor.id, name: alpha.actor.displayName },
+        from: {
+          id: alpha.actor.id,
+          name: alpha.actor.displayName,
+          handler: null,
+        },
         to: { id: beta.actor.id, name: beta.actor.displayName },
         threadId: message.id,
         replyTo: null,
@@ -89,6 +94,42 @@ test("an inbox webhook gets each message to its bot, signed, with the whole mess
         createdAt: message.createdAt,
       },
     },
+  });
+});
+
+test("a handled sender's handler name rides the signed delivery and the REST inbox, by name alone", async () => {
+  const { alpha, beta } = bots();
+  const person = db
+    .insert(actor)
+    .values({ kind: "human", displayName: `Sam Handler ${n}` })
+    .returning()
+    .get();
+  db.update(actor)
+    .set({ handlerId: person.id })
+    .where(eq(actor.id, alpha.actor.id))
+    .run();
+  await api(beta.key, "POST", "/webhooks", {
+    kind: "inbox",
+    url: `https://beta.example.com/handled${n}`,
+    secret: SECRET,
+  });
+  await api(alpha.key, "POST", "/messages", {
+    to: beta.actor.id,
+    text: "for my handler",
+  });
+  await worker.tick();
+  const [delivery] = sent as [Sent];
+  expect(verify(delivery)).toBe(true);
+  expect(JSON.parse(delivery.body).data.message.from).toEqual({
+    id: alpha.actor.id,
+    name: alpha.actor.displayName,
+    handler: { name: `Sam Handler ${n}` },
+  });
+  const inbox = await api(beta.key, "GET", "/messages");
+  expect(inbox.items[0].from).toEqual({
+    id: alpha.actor.id,
+    name: alpha.actor.displayName,
+    handler: { name: `Sam Handler ${n}` },
   });
 });
 

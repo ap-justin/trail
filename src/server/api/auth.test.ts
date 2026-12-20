@@ -62,15 +62,21 @@ test("with a key, an unknown /api/v1 route is a 404 in the shared shape", async 
   });
 });
 
-test("every operation in the OpenAPI document, but the spec itself, is a 401 without a key", async () => {
+test("every authenticated operation in the OpenAPI document, but the spec and unauthenticated bot-access routes, is a 401 without a key", async () => {
   const spec = (await (
     await request("GET", "/api/v1/openapi.json", { key: null })
-  ).json()) as { paths: Record<string, Record<string, unknown>> };
+  ).json()) as {
+    paths: Record<string, Record<string, { security?: unknown[] }>>;
+  };
   const operations = Object.entries(spec.paths).flatMap(([path, methods]) =>
-    Object.keys(methods).map((method) => ({
-      method: method.toUpperCase(),
-      url: `/api/v1${path.replaceAll("{id}", "some-id")}`,
-    })),
+    Object.entries(methods)
+      .filter(
+        ([, op]) => !(Array.isArray(op.security) && op.security.length === 0),
+      )
+      .map(([method]) => ({
+        method: method.toUpperCase(),
+        url: `/api/v1${path.replaceAll("{id}", "some-id")}`,
+      })),
   );
   expect(operations.length).toBeGreaterThan(0);
   for (const { method, url } of operations) {

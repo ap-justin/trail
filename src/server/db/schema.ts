@@ -61,6 +61,43 @@ export const apiKeyActions = [
   "admin",
 ] as const;
 export type ApiKeyAction = (typeof apiKeyActions)[number];
+export const messagingModes = ["off", "reply_only", "send"] as const;
+export type MessagingMode = (typeof messagingModes)[number];
+export const messagingPeerScopes = ["all", "scoped"] as const;
+export type MessagingPeerScope = (typeof messagingPeerScopes)[number];
+export const botAccessRequestKinds = ["signup", "scope_edit"] as const;
+export type BotAccessRequestKind = (typeof botAccessRequestKinds)[number];
+export const botAccessRequestStatuses = [
+  "pending",
+  "approved",
+  "denied",
+  "claimed",
+] as const;
+export type BotAccessRequestStatus = (typeof botAccessRequestStatuses)[number];
+// All decisions have decided_at. Automatic denial leaves decided_by_actor_id null.
+const decidedBotAccessStatuses = [
+  "approved",
+  "denied",
+  "claimed",
+] as const satisfies readonly BotAccessRequestStatus[];
+// statuses that carry approved_scope (and approved_name on signup)
+const approvedBotAccessStatuses = [
+  "approved",
+  "claimed",
+] as const satisfies readonly BotAccessRequestStatus[];
+
+export type BotAccessScopeSpec = {
+  inboxOnly?: boolean;
+  products?: string[] | null;
+  projects?: string[] | null;
+  actions?: ApiKeyAction[] | null;
+  messaging?: {
+    mode?: MessagingMode;
+    peers?: MessagingPeerScope;
+    /** actor ids, resolved when the request is stored from the name, label or id sent at the edge */
+    bots?: string[];
+  };
+};
 export const actorPhotoContentTypes = [
   "image/png",
   "image/jpeg",
@@ -112,6 +149,13 @@ const githubLoginShape = (column: AnySQLiteColumn) =>
 // the unique index or never be an address
 const emailShape = (column: AnySQLiteColumn) =>
   sql`length(${c(column)}) between 3 and 254 and ${c(column)} = lower(${c(column)}) and ${c(column)} glob '?*@?*.?*' and ${c(column)} not glob '*@*@*' and ${c(column)} not glob ('*[' || char(9, 10, 13, 32) || ']*')`;
+
+const trimmed = (column: AnySQLiteColumn) =>
+  sql`${c(column)} = trim(${c(column)}, char(9, 10, 13, 32))`;
+
+// CASE, not AND: json_type raises on malformed JSON, and only CASE fixes the order
+const jsonObject = (column: AnySQLiteColumn) =>
+  sql`case when not json_valid(${c(column)}) then 0 else json_type(${c(column)}) = 'object' end`;
 
 const id = () =>
   text("id")
@@ -263,6 +307,16 @@ export const apiKey = sqliteTable(
     // what the key may do; null is every action. Adding an action rewrites the check,
     // a rebuild of this table
     actions: text("actions", { mode: "json" }).$type<ApiKeyAction[]>(),
+    // true when the key may only use inbox messaging, inbox webhooks, and identity tools
+    inboxOnly: integer("inbox_only", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    messagingMode: text("messaging_mode", { enum: messagingModes })
+      .notNull()
+      .default("send"),
+    messagingPeers: text("messaging_peers", { enum: messagingPeerScopes })
+      .notNull()
+      .default("all"),
   },
   (t) => [
     foreignKey({
@@ -272,6 +326,128 @@ export const apiKey = sqliteTable(
     check("api_key_actor_kind_check", sql`${c(t.actorKind)} = 'bot'`),
     check("api_key_hash_check", sql`length(${c(t.hash)}) = 64`),
     check("api_key_actions_check", jsonSetOf(t.actions, apiKeyActions)),
+    check(
+      "api_key_inbox_only_check",
+      sql`${c(t.inboxOnly)} in (0, 1) and (${c(t.inboxOnly)} = 0 or ${c(t.actions)} is null)`,
+    ),
+    check(
+      "api_key_messaging_mode_check",
+      oneOf(t.messagingMode, messagingModes),
+    ),
+    check(
+      "api_key_messaging_peers_check",
+      oneOf(t.messagingPeers, messagingPeerScopes),
+    ),
+  ],
+);
+
+/**
+ * The owner verifies user_code to grant signup or change an existing key.
+ * The bot polls with its private token. Only the token hash is stored.
+ * Expiry is evaluated against expires_at rather than swept into status.
+ */
+export const botAccessRequest = sqliteTable(
+  "bot_access_request",
+  {
+    id: id(),
+    kind: text("kind", { enum: botAccessRequestKinds }).notNull(),
+    status: text("status", { enum: botAccessRequestStatuses })
+      .notNull()
+      .default("pending"),
+    // human verification code, formatted XXXX-XXXX, e.g. ABCD-EFGH
+    userCode: text("user_code").notNull(),
+    // lowercase hex sha256 of the caller's poll token
+    pollTokenHash: text("poll_token_hash").notNull().unique(),
+    failedCodeAttempts: integer("failed_code_attempts").notNull().default(0),
+    requestedName: text("requested_name"),
+    requestedLabel: text("requested_label"),
+    requestedTitle: text("requested_title"),
+    approvedName: text("approved_name"),
+    actorId: text("actor_id").references(() => actor.id),
+    apiKeyId: text("api_key_id").references(() => apiKey.id, {
+      onDelete: "cascade",
+    }),
+    requestedScope: text("requested_scope", { mode: "json" })
+      .$type<BotAccessScopeSpec>()
+      .notNull(),
+    approvedScope: text("approved_scope", {
+      mode: "json",
+    }).$type<BotAccessScopeSpec>(),
+    decidedByActorId: text("decided_by_actor_id").references(() => actor.id),
+    decidedAt: integer("decided_at", { mode: "timestamp_ms" }),
+    claimedAt: integer("claimed_at", { mode: "timestamp_ms" }),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check(
+      "bot_access_request_kind_check",
+      oneOf(t.kind, botAccessRequestKinds),
+    ),
+    check(
+      "bot_access_request_status_check",
+      oneOf(t.status, botAccessRequestStatuses),
+    ),
+    check(
+      "bot_access_request_user_code_check",
+      sql`${c(t.userCode)} glob '[A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]-[A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]'`,
+    ),
+    check(
+      "bot_access_request_poll_token_hash_check",
+      sql`length(${c(t.pollTokenHash)}) = 64 and ${c(t.pollTokenHash)} not glob '*[^0-9a-f]*'`,
+    ),
+    check(
+      "bot_access_request_failed_code_attempts_check",
+      sql`${c(t.failedCodeAttempts)} between 0 and 5`,
+    ),
+    check(
+      "bot_access_request_requested_name_check",
+      sql`case when ${c(t.kind)} = 'signup' then ${c(t.requestedName)} is not null and length(${c(t.requestedName)}) > 0 and ${trimmed(t.requestedName)} else ${c(t.requestedName)} is null end`,
+    ),
+    check(
+      "bot_access_request_requested_label_check",
+      sql`${c(t.requestedLabel)} is null or (${c(t.kind)} = 'signup' and length(${c(t.requestedLabel)}) > 0 and ${trimmed(t.requestedLabel)})`,
+    ),
+    check(
+      "bot_access_request_requested_title_check",
+      sql`${c(t.requestedTitle)} is null or (${c(t.kind)} = 'signup' and length(${c(t.requestedTitle)}) between 1 and 40 and ${trimmed(t.requestedTitle)})`,
+    ),
+    check(
+      "bot_access_request_approved_name_check",
+      sql`case when ${c(t.kind)} = 'signup' and ${oneOf(t.status, approvedBotAccessStatuses)} then ${c(t.approvedName)} is not null and length(${c(t.approvedName)}) > 0 and ${trimmed(t.approvedName)} else ${c(t.approvedName)} is null end`,
+    ),
+    check(
+      "bot_access_request_actor_check",
+      sql`case when ${c(t.kind)} = 'scope_edit' then ${c(t.actorId)} is not null when ${c(t.status)} <> 'claimed' then ${c(t.actorId)} is null else 1 end`,
+    ),
+    check(
+      "bot_access_request_api_key_check",
+      sql`(${c(t.kind)} = 'scope_edit') = (${c(t.apiKeyId)} is not null)`,
+    ),
+    check(
+      "bot_access_request_requested_scope_check",
+      jsonObject(t.requestedScope),
+    ),
+    check(
+      "bot_access_request_approved_scope_check",
+      sql`(${oneOf(t.status, approvedBotAccessStatuses)}) = (${c(t.approvedScope)} is not null) and (${c(t.approvedScope)} is null or ${jsonObject(t.approvedScope)})`,
+    ),
+    check(
+      "bot_access_request_decision_check",
+      sql`(${oneOf(t.status, decidedBotAccessStatuses)}) = (${c(t.decidedAt)} is not null) and case when ${c(t.status)} = 'pending' then ${c(t.decidedByActorId)} is null when ${c(t.status)} = 'denied' and ${c(t.failedCodeAttempts)} = 5 then 1 else ${c(t.decidedByActorId)} is not null end`,
+    ),
+    check(
+      "bot_access_request_claimed_at_check",
+      sql`(${c(t.status)} = 'claimed') = (${c(t.claimedAt)} is not null)`,
+    ),
+    index("bot_access_request_status_expires_idx").on(t.status, t.expiresAt),
+    index("bot_access_request_api_key_idx")
+      .on(t.apiKeyId)
+      .where(sql`${c(t.apiKeyId)} is not null`),
+    index("bot_access_request_user_code_idx").on(t.userCode),
+    uniqueIndex("bot_access_request_pending_user_code_unique")
+      .on(t.userCode)
+      .where(sql`${c(t.status)} = 'pending'`),
   ],
 );
 
@@ -354,6 +530,30 @@ export const apiKeyProject = sqliteTable(
   (t) => [
     primaryKey({ columns: [t.apiKeyId, t.projectId] }),
     index("api_key_project_project_key_idx").on(t.projectId, t.apiKeyId),
+  ],
+);
+
+// bots a key with messaging_peers = 'scoped' may message (in addition to reached product owners);
+// bot_kind + composite FK pins bot_id to a bot
+export const apiKeyMessagePeer = sqliteTable(
+  "api_key_message_peer",
+  {
+    apiKeyId: text("api_key_id")
+      .notNull()
+      .references(() => apiKey.id, { onDelete: "cascade" }),
+    botId: text("bot_id").notNull(),
+    botKind: text("bot_kind", { enum: ["bot"] })
+      .notNull()
+      .default("bot"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.apiKeyId, t.botId] }),
+    foreignKey({
+      columns: [t.botId, t.botKind],
+      foreignColumns: [actor.id, actor.kind],
+    }),
+    check("api_key_message_peer_bot_kind_check", sql`${c(t.botKind)} = 'bot'`),
+    index("api_key_message_peer_bot_key_idx").on(t.botId, t.apiKeyId),
   ],
 );
 

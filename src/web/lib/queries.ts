@@ -57,6 +57,7 @@ export const keys = {
   workingNow: ["working-now"] as const,
   waitingOnYou: ["waiting-on-you"] as const,
   search: (q: string) => ["search", q] as const,
+  botAccess: (id: string) => ["bot-access", id] as const,
   people: ["people"] as const,
   conversations: ["conversations"] as const,
   conversation: (a: string, b: string) => ["conversation", a, b] as const,

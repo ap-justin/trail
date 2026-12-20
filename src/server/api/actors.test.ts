@@ -16,7 +16,12 @@ test("GET /whoami answers the key's bot: id, kind, name, label, photoUrl and tit
     kind: "bot",
     name: "rest whoami",
     label: "agent-7",
-    scope: { products: null, projects: null, actions: null },
+    scope: {
+      products: null,
+      projects: null,
+      actions: null,
+      messaging: { mode: "send", peers: "all", bots: [] },
+    },
     ownProducts: [],
     products: [],
     impliedProjects: [],

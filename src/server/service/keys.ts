@@ -6,11 +6,17 @@ import {
   actor,
   apiKey,
   apiKeyActions,
+  apiKeyMessagePeer,
   apiKeyProduct,
   apiKeyProject,
   invite,
+  type MessagingMode,
+  type MessagingPeerScope,
+  messagingModes,
+  messagingPeerScopes,
   product,
   project,
+  projectProduct,
   type WebhookSubscriptionKind,
   webhookSubscription,
 } from "../db/schema.js";
@@ -25,6 +31,19 @@ export type Actor = typeof actor.$inferSelect;
  * with neither products nor projects; a key limited to projects alone has
  * `products: []`. `actions` null is every action.
  */
+export type KeyMessaging = {
+  mode: MessagingMode;
+  peers: MessagingPeerScope;
+  /** by id and name, A to Z by name */
+  bots: { id: string; name: string }[];
+};
+
+export const defaultMessaging = (): KeyMessaging => ({
+  mode: "send",
+  peers: "all",
+  bots: [],
+});
+
 export type KeyScope = {
   /** by id and key, A to Z by key */
   products: { id: string; key: string }[] | null;
@@ -32,6 +51,9 @@ export type KeyScope = {
   projects: { id: string; slug: string }[];
   /** in `apiKeyActions` order */
   actions: ApiKeyAction[] | null;
+  /** true when limited to messaging, bots and inbox webhooks */
+  inboxOnly?: true;
+  messaging?: KeyMessaging;
 };
 
 /** A bot as one of its keys authenticates it: the bot, that key's id and its scope. */
@@ -42,6 +64,12 @@ export type KeyScopeView = {
   products: string[] | null;
   projects: string[] | null;
   actions: ApiKeyAction[] | null;
+  inboxOnly?: true;
+  messaging: {
+    mode: MessagingMode;
+    peers: MessagingPeerScope;
+    bots: string[];
+  };
 };
 
 /**
@@ -50,23 +78,50 @@ export type KeyScopeView = {
  * everything; actions left out is every action.
  */
 export type KeyScopeInput = {
+  inboxOnly?: boolean;
   products?: string[];
   projects?: string[];
   actions?: string[];
+  messaging?: {
+    mode?: string;
+    peers?: string;
+    bots?: string[];
+  };
 };
 
-/** True when a key with these actions has the read action; null actions is every action. */
-export const canRead = (key: { actions: ApiKeyAction[] | null }) =>
-  key.actions?.includes("read") ?? true;
+/** True when a key with these actions has the read action; null actions is every action. Inbox-only keys never read products or projects. */
+export const canRead = (key: {
+  actions: ApiKeyAction[] | null;
+  inboxOnly?: boolean;
+}) => (key.inboxOnly ? false : (key.actions?.includes("read") ?? true));
+
+const messagingView = (scope: KeyScope) => {
+  const m = scope.messaging ?? defaultMessaging();
+  return { mode: m.mode, peers: m.peers, bots: m.bots.map((b) => b.name) };
+};
 
 export const scopeView = (scope: KeyScope): KeyScopeView =>
-  scope.products === null
-    ? { products: null, projects: null, actions: scope.actions }
-    : {
-        products: scope.products.map((p) => p.key),
-        projects: scope.projects.map((p) => p.slug),
-        actions: scope.actions,
-      };
+  scope.inboxOnly
+    ? {
+        products: [],
+        projects: [],
+        actions: [],
+        inboxOnly: true,
+        messaging: messagingView(scope),
+      }
+    : scope.products === null
+      ? {
+          products: null,
+          projects: null,
+          actions: scope.actions,
+          messaging: messagingView(scope),
+        }
+      : {
+          products: scope.products.map((p) => p.key),
+          projects: scope.projects.map((p) => p.slug),
+          actions: scope.actions,
+          messaging: messagingView(scope),
+        };
 
 // trail_<8 hex prefix>_<43 base64url chars of 32 random bytes>; hex keeps `_` out of the prefix
 const keyPattern = /^trail_([0-9a-f]{8})_[A-Za-z0-9_-]{43}$/;
@@ -109,8 +164,16 @@ function validActions(raw: string[] | undefined): ApiKeyAction[] | null {
   return apiKeyActions.filter((a) => wanted.has(a));
 }
 
-/** The ids of the products with these keys; null for a list left out. */
-function productIdsOf(tx: Tx, keys: string[] | undefined): string[] | null {
+/**
+ * The ids of the products with these keys; null for a list left out. With
+ * `listExisting` false the refused keys are named but the products that exist
+ * are not, for callers that hold no key.
+ */
+function productIdsOf(
+  tx: Tx,
+  keys: string[] | undefined,
+  listExisting = true,
+): string[] | null {
   if (keys === undefined) return null;
   if (keys.length === 0) {
     throw new ValidationError(
@@ -125,6 +188,11 @@ function productIdsOf(tx: Tx, keys: string[] | undefined): string[] | null {
     .all();
   const unknown = wanted.filter((k) => !found.some((p) => p.key === k));
   if (unknown.length > 0) {
+    if (!listExisting) {
+      throw new ValidationError(
+        `no product ${unknown.join(", ")}: scope the key to a product that exists`,
+      );
+    }
     const existing = tx
       .select({ key: product.key })
       .from(product)
@@ -142,8 +210,16 @@ function productIdsOf(tx: Tx, keys: string[] | undefined): string[] | null {
   return found.map((p) => p.id);
 }
 
-/** The ids of the projects with these slugs; null for a list left out. */
-function projectIdsOf(tx: Tx, slugs: string[] | undefined): string[] | null {
+/**
+ * The ids of the projects with these slugs; null for a list left out. With
+ * `listExisting` false the refused slugs are named but the projects that exist
+ * are not, for callers that hold no key.
+ */
+function projectIdsOf(
+  tx: Tx,
+  slugs: string[] | undefined,
+  listExisting = true,
+): string[] | null {
   if (slugs === undefined) return null;
   if (slugs.length === 0) {
     throw new ValidationError(
@@ -158,6 +234,11 @@ function projectIdsOf(tx: Tx, slugs: string[] | undefined): string[] | null {
     .all();
   const unknown = wanted.filter((s) => !found.some((p) => p.slug === s));
   if (unknown.length > 0) {
+    if (!listExisting) {
+      throw new ValidationError(
+        `no project ${unknown.join(", ")}: scope the key to a project that exists, by slug`,
+      );
+    }
     const existing = tx
       .select({ slug: project.slug })
       .from(project)
@@ -175,27 +256,169 @@ function projectIdsOf(tx: Tx, slugs: string[] | undefined): string[] | null {
   return found.map((p) => p.id);
 }
 
+/** The bot ids these refs name, by id, label or name ignoring the case of A-Z. */
+function botIdsOf(tx: Tx, refs: string[] | undefined): string[] {
+  if (!refs?.length) return [];
+  const wanted = [...new Set(refs.map((r) => r.trim()).filter(Boolean))];
+  const ids: string[] = [];
+  for (const ref of wanted) {
+    const byId = tx
+      .select({ id: actor.id, kind: actor.kind })
+      .from(actor)
+      .where(eq(actor.id, ref))
+      .get();
+    if (byId) {
+      if (byId.kind !== "bot") {
+        throw new ValidationError(
+          `messaging bots names ${ref}, which is a person: name bots only`,
+        );
+      }
+      ids.push(byId.id);
+      continue;
+    }
+    const matches = tx
+      .select({ id: actor.id })
+      .from(actor)
+      .where(
+        and(
+          eq(actor.kind, "bot"),
+          or(
+            eq(actor.label, ref),
+            sql`lower(${actor.displayName}) = lower(${ref})`,
+          ),
+        ),
+      )
+      .all();
+    if (matches.length === 0) {
+      throw new ValidationError(
+        `no bot ${ref} for messaging bots: name an existing bot by name, label or id`,
+      );
+    }
+    if (matches.length > 1) {
+      throw new ValidationError(
+        `messaging bots ${ref} matches more than one bot: use a bot's id`,
+      );
+    }
+    ids.push(matches[0]?.id as string);
+  }
+  return [...new Set(ids)];
+}
+
+function resolveMessaging(tx: Tx | Db, scope: KeyScopeInput) {
+  const raw = scope.messaging;
+  if (raw === undefined) return undefined;
+  const mode = (raw.mode ?? "send") as MessagingMode;
+  if (!(messagingModes as readonly string[]).includes(mode)) {
+    throw new ValidationError(
+      `unknown messaging mode "${raw.mode}": a key's messaging mode is ${andList(messagingModes)}`,
+    );
+  }
+  const peers = (raw.peers ?? "all") as MessagingPeerScope;
+  if (!(messagingPeerScopes as readonly string[]).includes(peers)) {
+    throw new ValidationError(
+      `unknown messaging peers "${raw.peers}": messaging peers is ${andList(messagingPeerScopes)}`,
+    );
+  }
+  return { mode, peers, botIds: botIdsOf(tx as Tx, raw.bots) };
+}
+
+function resolveScopeInput(
+  tx: Tx | Db,
+  scope: KeyScopeInput,
+  listExisting = true,
+) {
+  const messaging = resolveMessaging(tx, scope);
+  if (scope.inboxOnly) {
+    if (
+      (scope.products?.length ?? 0) > 0 ||
+      (scope.projects?.length ?? 0) > 0 ||
+      (scope.actions?.length ?? 0) > 0
+    ) {
+      throw new ValidationError(
+        "an inbox-only key takes no products, projects or actions: leave them out or pass them empty",
+      );
+    }
+    return {
+      inboxOnly: true,
+      actions: null as ApiKeyAction[] | null,
+      productIds: null as string[] | null,
+      projectIds: null as string[] | null,
+      messaging,
+    };
+  }
+  return {
+    inboxOnly: false,
+    actions: validActions(scope.actions),
+    productIds: productIdsOf(tx as Tx, scope.products, listExisting),
+    projectIds: projectIdsOf(tx as Tx, scope.projects, listExisting),
+    messaging,
+  };
+}
+
+/** The ids of the bots these messaging refs name, by id, label or name ignoring the case of A-Z. */
+export function messagingBotIds(
+  tx: Tx | Db,
+  refs: string[] | undefined,
+): string[] {
+  return botIdsOf(tx as Tx, refs);
+}
+
+/**
+ * Validates `scope` against current products, projects and actions without
+ * writing. Pass `listExisting: false` when the caller holds no key, so a
+ * refused product or project never answers with the ones that exist.
+ */
+export function validateKeyScope(
+  db: Db | Tx,
+  scope: KeyScopeInput,
+  options: { listExisting?: boolean } = {},
+): void {
+  resolveScopeInput(db, scope, options.listExisting ?? true);
+}
+
+function writeScopeGrants(
+  tx: Tx,
+  keyId: string,
+  productIds: string[] | null,
+  projectIds: string[] | null,
+  messagingBotIds?: string[],
+) {
+  if (productIds?.length) {
+    tx.insert(apiKeyProduct)
+      .values(productIds.map((productId) => ({ apiKeyId: keyId, productId })))
+      .run();
+  }
+  if (projectIds?.length) {
+    tx.insert(apiKeyProject)
+      .values(projectIds.map((projectId) => ({ apiKeyId: keyId, projectId })))
+      .run();
+  }
+  if (messagingBotIds?.length) {
+    tx.insert(apiKeyMessagePeer)
+      .values(messagingBotIds.map((botId) => ({ apiKeyId: keyId, botId })))
+      .run();
+  }
+}
+
 function mintKey(tx: Tx, actorId: string, scope: KeyScopeInput): string {
-  const actions = validActions(scope.actions);
-  const productIds = productIdsOf(tx, scope.products);
-  const projectIds = projectIdsOf(tx, scope.projects);
+  const { inboxOnly, actions, productIds, projectIds, messaging } =
+    resolveScopeInput(tx, scope);
   const prefix = randomBytes(4).toString("hex");
   const key = `trail_${prefix}_${randomBytes(32).toString("base64url")}`;
   const { id } = tx
     .insert(apiKey)
-    .values({ actorId, prefix, hash: sha256(key).toString("hex"), actions })
+    .values({
+      actorId,
+      prefix,
+      hash: sha256(key).toString("hex"),
+      inboxOnly,
+      actions,
+      messagingMode: messaging?.mode ?? "send",
+      messagingPeers: messaging?.peers ?? "all",
+    })
     .returning({ id: apiKey.id })
     .get();
-  if (productIds !== null) {
-    tx.insert(apiKeyProduct)
-      .values(productIds.map((productId) => ({ apiKeyId: id, productId })))
-      .run();
-  }
-  if (projectIds !== null) {
-    tx.insert(apiKeyProject)
-      .values(projectIds.map((projectId) => ({ apiKeyId: id, projectId })))
-      .run();
-  }
+  writeScopeGrants(tx, id, productIds, projectIds, messaging?.botIds);
   return key;
 }
 
@@ -210,6 +433,48 @@ function botLabelled(tx: Tx, label: string): Actor | undefined {
 const labelTaken = (holder: Actor) =>
   `label "${holder.label}" is already on bot "${holder.displayName}" (${holder.id}): one label names one bot`;
 
+/** Transactional core of `createBot` for callers already inside an immediate write transaction. */
+export function createBotTx(
+  tx: Tx,
+  displayName: string,
+  options: { label?: string; title?: string; scope?: KeyScopeInput } = {},
+): { actor: Actor; key: string } {
+  const name = displayNameOf(displayName);
+  const label = options.label === undefined ? null : labelOf(options.label);
+  const title =
+    options.title === undefined ? null : validBotTitle(options.title);
+  const twin = tx
+    .select()
+    .from(actor)
+    .where(
+      and(
+        eq(actor.kind, "bot"),
+        sql`lower(${actor.displayName}) = lower(${name})`,
+      ),
+    )
+    .get();
+  if (twin) {
+    throw new ConflictError(
+      `a bot named "${twin.displayName}" already exists (${twin.id}), and bot names match ignoring the case of A-Z: pick another name than "${name}", or mint that bot another key with \`trail key create ${twin.label ?? twin.id}\``,
+    );
+  }
+  const holder = label === null ? undefined : botLabelled(tx, label);
+  if (holder) {
+    throw new ConflictError(
+      `${labelTaken(holder)}, so mint that bot another key with \`trail key create ${label}\``,
+    );
+  }
+  const created = tx
+    .insert(actor)
+    .values({ kind: "bot", displayName: name, label, title })
+    .returning()
+    .get();
+  return {
+    actor: created,
+    key: mintKey(tx, created.id, options.scope ?? {}),
+  };
+}
+
 /**
  * Creates a bot and its key, scoped to `options.scope`. The key is returned
  * once and never stored. A bot's name (ignoring the case of A-Z), and its
@@ -218,45 +483,11 @@ const labelTaken = (holder: Actor) =>
 export function createBot(
   db: Db,
   displayName: string,
-  options: { label?: string; scope?: KeyScopeInput } = {},
+  options: { label?: string; title?: string; scope?: KeyScopeInput } = {},
 ): { actor: Actor; key: string } {
-  const name = displayNameOf(displayName);
-  const label = options.label === undefined ? null : labelOf(options.label);
-  return db.transaction(
-    (tx) => {
-      const twin = tx
-        .select()
-        .from(actor)
-        .where(
-          and(
-            eq(actor.kind, "bot"),
-            sql`lower(${actor.displayName}) = lower(${name})`,
-          ),
-        )
-        .get();
-      if (twin) {
-        throw new ConflictError(
-          `a bot named "${twin.displayName}" already exists (${twin.id}), and bot names match ignoring the case of A-Z: pick another name than "${name}", or mint that bot another key with \`trail key create ${twin.label ?? twin.id}\``,
-        );
-      }
-      const holder = label === null ? undefined : botLabelled(tx, label);
-      if (holder) {
-        throw new ConflictError(
-          `${labelTaken(holder)}, so mint that bot another key with \`trail key create ${label}\``,
-        );
-      }
-      const created = tx
-        .insert(actor)
-        .values({ kind: "bot", displayName: name, label })
-        .returning()
-        .get();
-      return {
-        actor: created,
-        key: mintKey(tx, created.id, options.scope ?? {}),
-      };
-    },
-    { behavior: "immediate" },
-  );
+  return db.transaction((tx) => createBotTx(tx, displayName, options), {
+    behavior: "immediate",
+  });
 }
 
 /** The one bot whose label is `ref` or whose name is `ref` ignoring the case of A-Z; two is ambiguous. */
@@ -585,7 +816,50 @@ export type KeyListing = {
 function scopesOf(
   tx: Tx | Db,
   keyIds: string[],
-): Map<string, Pick<KeyScope, "products" | "projects">> {
+): Map<
+  string,
+  Pick<KeyScope, "products" | "projects" | "inboxOnly" | "messaging">
+> {
+  const keyRows =
+    keyIds.length === 0
+      ? []
+      : tx
+          .select({
+            id: apiKey.id,
+            inboxOnly: apiKey.inboxOnly,
+            messagingMode: apiKey.messagingMode,
+            messagingPeers: apiKey.messagingPeers,
+          })
+          .from(apiKey)
+          .where(inArray(apiKey.id, keyIds))
+          .all();
+  const inboxOnlyIds = new Set(
+    keyRows.filter((k) => k.inboxOnly).map((k) => k.id),
+  );
+  const peers =
+    keyIds.length === 0
+      ? []
+      : tx
+          .select({
+            keyId: apiKeyMessagePeer.apiKeyId,
+            id: actor.id,
+            name: actor.displayName,
+          })
+          .from(apiKeyMessagePeer)
+          .innerJoin(actor, eq(actor.id, apiKeyMessagePeer.botId))
+          .where(inArray(apiKeyMessagePeer.apiKeyId, keyIds))
+          .orderBy(asc(actor.displayName))
+          .all();
+  const messagingOf = (keyId: string): KeyMessaging => {
+    const row = keyRows.find((k) => k.id === keyId);
+    return {
+      mode: row?.messagingMode ?? "send",
+      peers: row?.messagingPeers ?? "all",
+      bots: peers
+        .filter((p) => p.keyId === keyId)
+        .map(({ id, name }) => ({ id, name })),
+    };
+  };
   const products =
     keyIds.length === 0
       ? []
@@ -614,8 +888,20 @@ function scopesOf(
           .where(inArray(apiKeyProject.apiKeyId, keyIds))
           .orderBy(asc(project.slug))
           .all();
-  const scopes = new Map<string, Pick<KeyScope, "products" | "projects">>();
+  const scopes = new Map<
+    string,
+    Pick<KeyScope, "products" | "projects" | "inboxOnly" | "messaging">
+  >();
   for (const keyId of keyIds) {
+    if (inboxOnlyIds.has(keyId)) {
+      scopes.set(keyId, {
+        products: [],
+        projects: [],
+        inboxOnly: true,
+        messaging: messagingOf(keyId),
+      });
+      continue;
+    }
     const own = products.filter((p) => p.keyId === keyId);
     const groups = projects.filter((p) => p.keyId === keyId);
     scopes.set(keyId, {
@@ -624,16 +910,67 @@ function scopesOf(
           ? null
           : own.map(({ id, key }) => ({ id, key })),
       projects: groups.map(({ id, slug }) => ({ id, slug })),
+      messaging: messagingOf(keyId),
     });
   }
   return scopes;
 }
 
+/**
+ * Bot ids in a scoped key's reach: owners of the products it
+ * reaches and of the products its projects draw from, plus its named
+ * messaging bots. Null when peers is "all".
+ */
+export function scopedMessagePeerIds(
+  tx: Tx | Db,
+  scope: KeyScope,
+): Set<string> | null {
+  const messaging = scope.messaging ?? defaultMessaging();
+  if (messaging.peers === "all") return null;
+  const owners =
+    scope.products === null
+      ? tx.select({ ownerId: product.ownerId }).from(product).all()
+      : scope.products.length === 0
+        ? []
+        : tx
+            .select({ ownerId: product.ownerId })
+            .from(product)
+            .where(
+              inArray(
+                product.id,
+                scope.products.map((p) => p.id),
+              ),
+            )
+            .all();
+  const projectOwners =
+    scope.projects.length === 0
+      ? []
+      : tx
+          .select({ ownerId: product.ownerId })
+          .from(projectProduct)
+          .innerJoin(product, eq(product.id, projectProduct.productId))
+          .where(
+            inArray(
+              projectProduct.projectId,
+              scope.projects.map((p) => p.id),
+            ),
+          )
+          .all();
+  const ids = new Set<string>();
+  for (const row of [...owners, ...projectOwners]) {
+    if (row.ownerId) ids.add(row.ownerId);
+  }
+  for (const bot of messaging.bots) ids.add(bot.id);
+  return ids;
+}
+
 /** The products and projects of the key with this id, as they are now; undefined for a revoked or missing key. */
 export function liveKeyScope(
-  db: Db,
+  db: Db | Tx,
   keyId: string,
-): Pick<KeyScope, "products" | "projects"> | undefined {
+):
+  | Pick<KeyScope, "products" | "projects" | "inboxOnly" | "messaging">
+  | undefined {
   const live = db
     .select({ id: apiKey.id })
     .from(apiKey)
@@ -666,7 +1003,10 @@ export function listKeys(db: Db): KeyListing[] {
   return rows.map(({ id, actions, ...listing }) => ({
     ...listing,
     scope: scopeView({
-      ...(scopes.get(id) as Pick<KeyScope, "products" | "projects">),
+      ...(scopes.get(id) as Pick<
+        KeyScope,
+        "products" | "projects" | "inboxOnly" | "messaging"
+      >),
       actions,
     }),
   }));
@@ -729,7 +1069,7 @@ export function revokeKey(db: Db, prefix: string): RevokedKey {
         tx.update(apiKey).set({ revokedAt }).where(eq(apiKey.id, key.id)).run();
       }
       const left = tx
-        .select({ actions: apiKey.actions })
+        .select({ actions: apiKey.actions, inboxOnly: apiKey.inboxOnly })
         .from(apiKey)
         .where(and(eq(apiKey.actorId, key.actorId), isNull(apiKey.revokedAt)))
         .all();
@@ -746,7 +1086,7 @@ export function revokeKey(db: Db, prefix: string): RevokedKey {
         scope: scopeView({
           ...(scopesOf(tx, [key.id]).get(key.id) as Pick<
             KeyScope,
-            "products" | "projects"
+            "products" | "projects" | "inboxOnly" | "messaging"
           >),
           actions: key.actions,
         }),
@@ -763,7 +1103,7 @@ export function revokeKey(db: Db, prefix: string): RevokedKey {
 function stoppedWebhooks(
   tx: Tx,
   key: { id: string; actorId: string },
-  left: { actions: ApiKeyAction[] | null }[],
+  left: { actions: ApiKeyAction[] | null; inboxOnly?: boolean }[],
 ): StoppedWebhook[] {
   const unrecorded = isNull(webhookSubscription.apiKeyId);
   const unrecordedStopped =
@@ -811,7 +1151,11 @@ export function editKeyScope(
   return db.transaction(
     (tx) => {
       const key = tx
-        .select({ id: apiKey.id, actions: apiKey.actions })
+        .select({
+          id: apiKey.id,
+          inboxOnly: apiKey.inboxOnly,
+          actions: apiKey.actions,
+        })
         .from(apiKey)
         .where(and(eq(apiKey.prefix, prefix), isNull(apiKey.revokedAt)))
         .get();
@@ -820,9 +1164,14 @@ export function editKeyScope(
           `no live key with prefix ${prefix}: \`trail key list\` shows each key's prefix`,
         );
       }
+      if (key.inboxOnly) {
+        throw new ValidationError(
+          "this key is inbox-only and reaches no products or projects: replace its scope instead of adding or removing product/project grants",
+        );
+      }
       const current = scopesOf(tx, [key.id]).get(key.id) as Pick<
         KeyScope,
-        "products" | "projects"
+        "products" | "projects" | "messaging"
       >;
       const adds =
         (edit.addProducts?.length ?? 0) + (edit.addProjects?.length ?? 0) > 0;
@@ -880,13 +1229,74 @@ export function editKeyScope(
       return scopeView({
         ...(scopesOf(tx, [key.id]).get(key.id) as Pick<
           KeyScope,
-          "products" | "projects"
+          "products" | "projects" | "inboxOnly" | "messaging"
         >),
         actions: key.actions,
       });
     },
     { behavior: "immediate" },
   );
+}
+
+/**
+ * Replaces a live key's scope inside an existing immediate transaction without
+ * rotating the secret or touching its webhook subscriptions.
+ */
+export function replaceKeyScopeTx(
+  tx: Tx,
+  keyId: string,
+  scope: KeyScopeInput,
+): KeyScopeView {
+  const row = tx
+    .select({ id: apiKey.id, revokedAt: apiKey.revokedAt })
+    .from(apiKey)
+    .where(eq(apiKey.id, keyId))
+    .get();
+  if (!row) throw new NotFoundError(`no key ${keyId}`);
+  if (row.revokedAt) {
+    throw new ConflictError(
+      "this API key has been revoked and its scope can no longer be changed",
+    );
+  }
+  const { inboxOnly, actions, productIds, projectIds, messaging } =
+    resolveScopeInput(tx, scope);
+  tx.update(apiKey)
+    .set({
+      inboxOnly,
+      actions,
+      // messaging left out keeps the key's mode, peers and allowlist
+      ...(messaging
+        ? { messagingMode: messaging.mode, messagingPeers: messaging.peers }
+        : {}),
+    })
+    .where(eq(apiKey.id, keyId))
+    .run();
+  tx.delete(apiKeyProduct).where(eq(apiKeyProduct.apiKeyId, keyId)).run();
+  tx.delete(apiKeyProject).where(eq(apiKeyProject.apiKeyId, keyId)).run();
+  if (messaging) {
+    tx.delete(apiKeyMessagePeer)
+      .where(eq(apiKeyMessagePeer.apiKeyId, keyId))
+      .run();
+  }
+  writeScopeGrants(tx, keyId, productIds, projectIds, messaging?.botIds);
+  return scopeView({
+    ...(scopesOf(tx, [keyId]).get(keyId) as Pick<
+      KeyScope,
+      "products" | "projects" | "inboxOnly" | "messaging"
+    >),
+    actions,
+  });
+}
+
+/** Atomically replaces a live key's scope without rotating the key or altering webhooks. */
+export function replaceKeyScope(
+  db: Db,
+  keyId: string,
+  scope: KeyScopeInput,
+): KeyScopeView {
+  return db.transaction((tx) => replaceKeyScopeTx(tx, keyId, scope), {
+    behavior: "immediate",
+  });
 }
 
 function verifiedKey(db: Db, token: string) {
@@ -896,6 +1306,7 @@ function verifiedKey(db: Db, token: string) {
     .select({
       actor,
       id: apiKey.id,
+      inboxOnly: apiKey.inboxOnly,
       actions: apiKey.actions,
       hash: apiKey.hash,
       revokedAt: apiKey.revokedAt,
@@ -919,15 +1330,15 @@ export function resolveKey(db: Db, token: string): Actor | null {
 export function authenticateKey(db: Db, token: string): KeyActor | null {
   const row = verifiedKey(db, token);
   if (!row) return null;
+  const scoped = scopesOf(db, [row.id]).get(row.id) as Pick<
+    KeyScope,
+    "products" | "projects" | "inboxOnly" | "messaging"
+  >;
   return {
     ...row.actor,
     keyId: row.id,
-    scope: {
-      ...(scopesOf(db, [row.id]).get(row.id) as Pick<
-        KeyScope,
-        "products" | "projects"
-      >),
-      actions: row.actions,
-    },
+    scope: row.inboxOnly
+      ? { ...scoped, actions: [] }
+      : { ...scoped, actions: row.actions },
   };
 }

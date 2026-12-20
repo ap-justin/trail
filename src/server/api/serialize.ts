@@ -1,6 +1,10 @@
 import type {
   ActivityEventView,
   ActorView,
+  BotAccessOwnerRequestView,
+  BotAccessPollResponseView,
+  BotAccessRequestCreatedView,
+  BotAccessScopeView,
   BotView,
   CommentView,
   CreatedCommentView,
@@ -19,6 +23,11 @@ import type {
   WebhookView,
   WhoamiView,
 } from "../../shared/schemas.js";
+import type {
+  BotAccessOwnerRequest,
+  BotAccessPollResult,
+  BotAccessRequestCreated,
+} from "../service/bot-access.js";
 import type {
   ActivityEntry,
   Actor,
@@ -336,7 +345,7 @@ export function toWebhook(row: Webhook): WebhookView {
 export function toMessage(row: Message): MessageView {
   return {
     id: row.id,
-    from: { id: row.from.id, name: row.from.name },
+    from: { id: row.from.id, name: row.from.name, handler: row.from.handler },
     to: { id: row.to.id, name: row.to.name },
     threadId: row.threadId,
     replyTo: row.replyToId,
@@ -367,7 +376,7 @@ export function previewOf(text: string) {
 export function toInboxEntry(row: Message): InboxEntryView {
   return {
     id: row.id,
-    from: { id: row.from.id, name: row.from.name },
+    from: { id: row.from.id, name: row.from.name, handler: row.from.handler },
     threadId: row.threadId,
     replyTo: row.replyToId,
     expectsReply: row.expectsReply,
@@ -385,5 +394,101 @@ export function toMarkReadResult(row: MarkReadResult): MarkReadResultView {
       readAt: r.readAt?.toISOString() ?? null,
     })),
     unreadMessages: row.unreadMessages,
+  };
+}
+
+const toBotAccessScope = (scope: BotAccessScopeView): BotAccessScopeView => ({
+  products: scope.products,
+  projects: scope.projects,
+  actions: scope.actions,
+  ...(scope.inboxOnly ? { inboxOnly: true as const } : {}),
+  messaging: {
+    mode: scope.messaging.mode,
+    peers: scope.messaging.peers,
+    bots: scope.messaging.bots,
+  },
+});
+
+export function toBotAccessCreated(
+  row: BotAccessRequestCreated,
+): BotAccessRequestCreatedView {
+  return {
+    id: row.id,
+    kind: row.kind,
+    userCode: row.userCode,
+    approvalPath: row.approvalPath,
+    approvalUrl: row.approvalUrl,
+    pollToken: row.pollToken,
+    expiresAt: row.expiresAt.toISOString(),
+    pollIntervalSeconds: row.pollIntervalSeconds,
+  };
+}
+
+export function toBotAccessPoll(
+  row: BotAccessPollResult,
+): BotAccessPollResponseView {
+  if (row.status === "pending") {
+    return { status: "pending", expiresAt: row.expiresAt.toISOString() };
+  }
+  if (row.status === "denied" || row.status === "expired") {
+    return { status: row.status };
+  }
+  return {
+    status: "approved",
+    kind: row.kind,
+    ...(row.key ? { key: row.key } : {}),
+    bot: {
+      id: row.bot.id,
+      name: row.bot.name,
+      label: row.bot.label,
+      title: row.bot.title,
+    },
+    scope: toBotAccessScope(row.scope),
+  };
+}
+
+export function toBotAccessOwnerRequest(
+  row: BotAccessOwnerRequest,
+): BotAccessOwnerRequestView {
+  return {
+    id: row.id,
+    kind: row.kind,
+    status: row.status,
+    expired: row.expired,
+    deniedForWrongCodes: row.deniedForWrongCodes,
+    expiresAt: row.expiresAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    decidedAt: row.decidedAt?.toISOString() ?? null,
+    bot: {
+      id: row.bot.id,
+      name: row.bot.name,
+      label: row.bot.label,
+      title: row.bot.title,
+      keyPrefix: row.bot.keyPrefix,
+      currentScope: row.bot.currentScope
+        ? toBotAccessScope(row.bot.currentScope)
+        : null,
+    },
+    requestedScope: toBotAccessScope(row.requestedScope),
+    approvedName: row.approvedName,
+    approvedScope: row.approvedScope
+      ? toBotAccessScope(row.approvedScope)
+      : null,
+    availableProducts: row.availableProducts.map((p) => ({
+      key: p.key,
+      name: p.name,
+      kind: p.kind,
+      ownerId: p.ownerId,
+    })),
+    availableProjects: row.availableProjects.map((p) => ({
+      slug: p.slug,
+      name: p.name,
+      productKeys: p.productKeys,
+    })),
+    availableBots: row.availableBots.map((b) => ({
+      id: b.id,
+      name: b.name,
+      title: b.title,
+    })),
   };
 }

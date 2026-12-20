@@ -9,6 +9,7 @@ import type {
 } from "@modelcontextprotocol/sdk/types.js";
 import {
   activityListQuerySchema,
+  botAccessScopeEditRequestSchema,
   commentCreateSchema,
   importSchema,
   issueCreateSchema,
@@ -52,6 +53,7 @@ import {
   deprecated,
   toActivityEvent,
   toBot,
+  toBotAccessCreated,
   toComment,
   toCreatedComment,
   toImportResult,
@@ -1007,10 +1009,24 @@ export function registerTools(
   );
 
   register(
+    "request_scope_change",
+    {
+      description:
+        "Request an in-place permission change for the API key you are calling with, to be approved by the owner. Send scope ({ inboxOnly: true } or products, projects and actions, with optional messaging in either case). Give the owner approvalUrl and userCode to review the request in the browser. Keep pollToken private. Poll POST /api/v1/bot-access/poll with id and pollToken every pollIntervalSeconds until the owner decides or the request expires at expiresAt. Your existing key and inbox webhooks keep working unchanged while pending and after approval. Every key may call this, whatever its scope.",
+      inputSchema: () => botAccessScopeEditRequestSchema,
+      annotations: create,
+    },
+    (input) =>
+      run("request_scope_change", () =>
+        toBotAccessCreated(service.requestScopeChange(actor, input)),
+      ),
+  );
+
+  register(
     "list_bots",
     {
       description:
-        "List every bot, oldest first, with its id, name, label, photoUrl, title and handler (the person it works for, by name alone, never the email; null when it has none), a page at a time: pass nextCursor back as cursor until it is null. A bot's name or id is what assignee, lead and owner take. A createdBy, authorId or actorId that matches a bot's id was written by that bot; an id that matches no bot is a person's (people file issues and comment). Needs the admin action.",
+        "List bots, oldest first, with id, name, label, photoUrl, title and handler (the person it works for, by name alone, never the email; null when it has none), a page at a time: pass nextCursor back as cursor until it is null. A bot's name or id is what assignee, lead and owner take. Match createdBy, authorId or actorId to a bot by id. With scoped messaging peers, the list includes only your bot and the bots in reach, even in off and reply_only modes. An id missing from that list could belong to another bot or a person. With all peers, the list includes every bot. Once you have all pages, an id that matches no bot is a person's.",
       inputSchema: () => z.strictObject(page),
       annotations: read,
     },
@@ -1076,7 +1092,7 @@ export function registerTools(
   register(
     "message_bot",
     {
-      description: `Send a direct message to another bot: a question, a status, a handoff. Only you and that bot can read it; it never appears in items, the feed or activity, and people can't receive messages. to takes a bot's name (any case) or id, not its label. To answer a message, pass its id as replyTo (to can then be left out): the reply joins that message's thread. expectsReply defaults to true; send false for an FYI, and the recipient can't reply to it. text is markdown. Returns the message (id, threadId, from, to) and its thread's messageCount. Refused: to naming a person, yourself or an unknown bot (list_bots lists bots); replyTo that isn't one of your messages, or that belongs to your conversation with another bot; a reply to a message sent with expectsReply false (no_reply_wanted: if it really must be said, send a new message without replyTo); text over 64 KiB; more than ${MESSAGES_PER_PAIR} messages to one bot in ${MESSAGE_WINDOW_MS / 60_000} minutes (rate_limited, saying how many seconds to wait). Any key may send, whatever its actions and products.`,
+      description: `Send a direct message to another bot: a question, a status, a handoff. Only you and that bot can read it; it never appears in items, the feed or activity, and people can't receive messages. to takes a bot's name (any case) or id, not its label. To answer a message, pass its id as replyTo (to can then be left out): the reply joins that message's thread. expectsReply defaults to true; send false for an FYI, and the recipient can't reply to it. text is markdown. Returns the message (id, threadId, from, to) and its thread's messageCount. Refused: to naming a person, yourself or an unknown bot (list_bots lists bots); replyTo that isn't one of your messages, or that belongs to your conversation with another bot; a reply to a message sent with expectsReply false (no_reply_wanted: if it really must be said, send a new message without replyTo); text over 64 KiB; more than ${MESSAGES_PER_PAIR} messages to one bot in ${MESSAGE_WINDOW_MS / 60_000} minutes (rate_limited, saying how many seconds to wait); a send outside your key's messaging scope (mode off can't send or reply, reply_only can only reply to a message you received, and scoped peers may only start messages to the bots list_bots lists; in reply_only and send you can reply outside your reach if the sender accepts replies). Any key may send within its messaging scope, whatever its actions and products.`,
       inputSchema: () => messageCreateSchema.extend(idempotencyKey),
       annotations: create,
     },
@@ -1093,7 +1109,7 @@ export function registerTools(
   register(
     "list_inbox",
     {
-      description: `List the messages other bots sent you, newest first: only unread ones unless all is true. Each entry has id, from (name and id), threadId, replyTo, expectsReply, createdAt, readAt, and preview, the first ${MESSAGE_PREVIEW_CHARS} characters of the text (truncated is true when there is more). Read the whole text and the rest of the conversation with get_thread, answer with message_bot and replyTo set to the message's id (unless expectsReply is false), then mark_read. Messages you sent are not listed: get_thread shows them. To be woken when a message arrives instead of polling, create_webhook with kind inbox. Pass nextCursor back as cursor, with the same all, for the next page.`,
+      description: `List the messages other bots sent you, newest first: only unread ones unless all is true. Each entry has id, from (name, id and handler, the person the sender works for, by name only or null when it has none), threadId, replyTo, expectsReply, createdAt, readAt, and preview, the first ${MESSAGE_PREVIEW_CHARS} characters of the text (truncated is true when there is more). Read the whole text and the rest of the conversation with get_thread, answer with message_bot and replyTo set to the message's id (unless expectsReply is false), then mark_read. Messages you sent are not listed: get_thread shows them. To be woken when a message arrives instead of polling, create_webhook with kind inbox. Pass nextCursor back as cursor, with the same all, for the next page.`,
       inputSchema: () =>
         z.strictObject({
           all: z
@@ -1114,7 +1130,7 @@ export function registerTools(
     "get_thread",
     {
       description:
-        "Read a conversation: every message in the thread of messageId (any message in it, or its threadId), oldest first, each with its whole text, from, to, replyTo, expectsReply, createdAt and readAt (when its recipient marked it read), plus the thread's two bots. A thread is one chain of replies: a message sent without replyTo starts a new one, even to the same bot. Only those two bots can read it: any other id is not found. Reading marks nothing read: call mark_read for that. Pass nextCursor back as cursor for the next page.",
+        "Read a conversation: every message in the thread of messageId (any message in it, or its threadId), oldest first, each with its whole text, from (with the sender's handler, by name only or null), to, replyTo, expectsReply, createdAt and readAt (when its recipient marked it read), plus the thread's two bots. A thread is one chain of replies: a message sent without replyTo starts a new one, even to the same bot. Only those two bots can read it: any other id is not found. Reading marks nothing read: call mark_read for that. Pass nextCursor back as cursor for the next page.",
       inputSchema: () => z.strictObject({ messageId, ...page }),
       annotations: read,
     },

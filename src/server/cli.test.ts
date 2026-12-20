@@ -205,6 +205,103 @@ test("key revoke of a bot's last scoped key says to mint one with the same scope
   expect(scopeOf(createdKey(minted.stdout))).toEqual(scopeOf(key));
 });
 
+test("key revoke of a bot's last messaging-narrowed key says to mint one with the same messaging flags, which mint a like-for-like key", () => {
+  const hintpeerId = actorOf(run("bot", "create", "hintpeer").stdout);
+  const made = run(
+    "bot",
+    "create",
+    "revoke last msg",
+    "--label",
+    "msg-scoped",
+    "--products",
+    "BTA",
+    "--messaging-mode",
+    "reply_only",
+    "--messaging-peers",
+    "scoped",
+    "--messaging-bots",
+    "hintpeer",
+  );
+  const key = createdKey(made.stdout);
+  webhookOf(actorOf(made.stdout), key, "activity", "https://lm.example.com");
+  const { code, stderr } = run("key", "revoke", key.slice(6, 14));
+  expect(code).toBe(0);
+  const command = `trail key create msg-scoped --products BTA --messaging-mode reply_only --messaging-peers scoped --messaging-bots ${hintpeerId}`;
+  expect(stderr).toBe(mintFirst(command) + moveHint(true));
+  const minted = run(...command.split(" ").slice(1));
+  expect(minted.code).toBe(0);
+  expect(scopeOf(createdKey(minted.stdout))).toEqual(scopeOf(key));
+});
+
+test("an inbox-only key mints from the CLI, reads as inbox only, and its revoke hint re-mints it like for like", () => {
+  const peerId = actorOf(run("bot", "create", "Silent Inbox Peer").stdout);
+  const made = run(
+    "bot",
+    "create",
+    "inbox only mint",
+    "--label",
+    "inbox-mint",
+    "--inbox-only",
+    "--messaging-peers",
+    "scoped",
+    "--messaging-bots",
+    "Silent Inbox Peer",
+  );
+  expect(made.code).toBe(0);
+  expect(made.stdout).toMatch(
+    /\nscope {2}inbox only; messaging send\/scoped\+Silent Inbox Peer\n$/,
+  );
+  const key = createdKey(made.stdout);
+  expect(scopeOf(key)).toEqual({
+    products: [],
+    projects: [],
+    actions: [],
+    inboxOnly: true,
+    messaging: { mode: "send", peers: "scoped", bots: ["Silent Inbox Peer"] },
+  });
+
+  const listed = run("key", "list");
+  expect(listed.code).toBe(0);
+  const row = listed.stdout
+    .split("\n")
+    .find((line) => line.startsWith(key.slice(6, 14)));
+  expect(row).toContain("inbox only");
+  expect(row).toContain("send/scoped+Silent Inbox Peer");
+
+  const mixed = run(
+    "key",
+    "create",
+    "inbox-mint",
+    "--inbox-only",
+    "--products",
+    "BTA",
+  );
+  expect(mixed.code).toBe(2);
+  expect(mixed.stderr).toMatch(
+    /^trail: an inbox-only key takes no products, projects or actions/,
+  );
+
+  // a person may share the peer's name; the hint must still name the bot
+  withDb((db) => createHuman(db, { displayName: "Silent Inbox Peer" }));
+  webhookOf(actorOf(made.stdout), key, "inbox", "https://im.example.com");
+  const { code, stderr } = run("key", "revoke", key.slice(6, 14));
+  expect(code).toBe(0);
+  const command = `trail key create inbox-mint --inbox-only --messaging-peers scoped --messaging-bots ${peerId}`;
+  expect(stderr).toBe(mintFirst(command) + moveHint(false));
+  const minted = run(...command.split(" ").slice(1));
+  expect(minted.code).toBe(0);
+  const replacement = createdKey(minted.stdout);
+  expect(scopeOf(replacement)).toEqual(scopeOf(key));
+
+  // key scope on an inbox-only key is a plain failure, adds or not
+  for (const flag of ["--add-product", "--remove-product"]) {
+    const edit = run("key", "scope", replacement.slice(6, 14), flag, "BTA");
+    expect(edit.code).toBe(1);
+    expect(edit.stderr).toMatch(/^trail: this key is inbox-only/);
+    expect(edit.stderr).not.toMatch(/\nUsage:/);
+  }
+});
+
 test("key revoke leaving live keys none of which can read says an activity webhook needs a key with the read action, and not to mint first", () => {
   const made = run("bot", "create", "revoke unread", "--label", "unread-left");
   const key = createdKey(made.stdout);
@@ -429,6 +526,9 @@ const scopeOf = (key: string) =>
   withDb((db) => listKeys(db).find((k) => k.prefix === key.slice(6, 14)))
     ?.scope;
 
+/** Every CLI-minted key's messaging scope. */
+const messagingAll = { mode: "send", peers: "all", bots: [] };
+
 test("key create --products --actions mints a key with that scope, product keys in any case", () => {
   const first = createdKey(run("bot", "create", "scoped later").stdout);
   const bot = withDb((db) => resolveKey(db, first));
@@ -449,14 +549,16 @@ test("key create --products --actions mints a key with that scope, product keys 
     products: ["ATL", "BTA"],
     projects: [],
     actions: ["read", "issues", "comments"],
+    messaging: messagingAll,
   });
   expect(scopeOf(first)).toEqual({
     products: null,
     projects: null,
     actions: null,
+    messaging: messagingAll,
   });
   expect(stdout).toMatch(
-    /^actor {2}\S+\nkey {4}\S+\nscope {2}products ATL,BTA; actions read,issues,comments\n$/,
+    /^actor {2}\S+\nkey {4}\S+\nscope {2}products ATL,BTA; actions read,issues,comments; messaging send\/all\n$/,
   );
 });
 
@@ -478,9 +580,10 @@ test("bot create --products --key-only prints the key alone on stdout, its scope
     products: ["BTA"],
     projects: [],
     actions: null,
+    messaging: messagingAll,
   });
   expect(stderr).toMatch(
-    /^actor {2}\S+\nscope {2}products BTA; all actions\n/m,
+    /^actor {2}\S+\nscope {2}products BTA; all actions; messaging send\/all\n/m,
   );
 });
 
@@ -491,8 +594,11 @@ test("bot create --actions alone limits only the actions", () => {
     products: null,
     projects: null,
     actions: ["read"],
+    messaging: messagingAll,
   });
-  expect(stdout).toMatch(/^scope {2}all products; actions read$/m);
+  expect(stdout).toMatch(
+    /^scope {2}all products; actions read; messaging send\/all$/m,
+  );
 });
 
 test.each([
@@ -505,6 +611,21 @@ test.each([
     "an unknown action",
     ["--actions", "read,delete"],
     /^trail: unknown action "delete": /,
+  ],
+  [
+    "an unknown messaging mode",
+    ["--messaging-mode", "dm"],
+    /^trail: unknown messaging mode "dm": /,
+  ],
+  [
+    "an unknown messaging peers",
+    ["--messaging-peers", "none"],
+    /^trail: unknown messaging peers "none": /,
+  ],
+  [
+    "an unknown messaging bot",
+    ["--messaging-peers", "scoped", "--messaging-bots", "no such bot"],
+    /^trail: no bot no such bot for messaging bots: /,
   ],
 ])(
   "a scope with %s is refused like other validation failures, minting nothing",
@@ -536,6 +657,7 @@ test.each([
   ["--projects with a blank entry", ["--projects=recon,"]],
   ["--actions ,", ["--actions", ","]],
   ["--actions with a blank entry", ["--actions=read,,issues"]],
+  ["--messaging-bots with a blank entry", ["--messaging-bots=ivy,,tara"]],
 ])("%s is a usage error before the database is opened", (_, flags) => {
   const missing = join(dir, "missing", "trail.db");
   const { code, stdout, stderr } = runAt(missing, [
@@ -547,7 +669,7 @@ test.each([
   expect(code).toBe(2);
   expect(stdout).toBe("");
   expect(stderr).toMatch(
-    /^trail: --(products|projects|actions) takes a comma-separated list/,
+    /^trail: --(products|projects|actions|messaging-bots) takes a comma-separated list/,
   );
 });
 
@@ -566,8 +688,11 @@ test("bot create --projects alone mints a project-only key and prints its scope"
     products: [],
     projects: ["recon"],
     actions: null,
+    messaging: messagingAll,
   });
-  expect(stdout).toMatch(/\nscope {2}projects recon; all actions\n$/);
+  expect(stdout).toMatch(
+    /\nscope {2}projects recon; all actions; messaging send\/all\n$/,
+  );
 });
 
 test("key create --products --projects --actions mints a key reaching both, printed on one scope line", () => {
@@ -587,9 +712,94 @@ test("key create --products --projects --actions mints a key reaching both, prin
     products: ["ATL"],
     projects: ["recon"],
     actions: ["read", "comments"],
+    messaging: messagingAll,
   });
   expect(stdout).toMatch(
-    /\nscope {2}products ATL; projects recon; actions read,comments\n$/,
+    /\nscope {2}products ATL; projects recon; actions read,comments; messaging send\/all\n$/,
+  );
+});
+
+test("key create with messaging flags mints a narrowed key, prints its messaging, and key list shows it", () => {
+  run("bot", "create", "peerone");
+  run("bot", "create", "peertwo");
+  const { code, stdout } = run(
+    "key",
+    "create",
+    "agent-quiet",
+    "--products",
+    "ATL",
+    "--messaging-mode",
+    "reply_only",
+    "--messaging-peers",
+    "scoped",
+    "--messaging-bots",
+    "peertwo,peerone",
+  );
+  expect(code).toBe(0);
+  const key = createdKey(stdout);
+  expect(scopeOf(key)).toEqual({
+    products: ["ATL"],
+    projects: [],
+    actions: null,
+    messaging: {
+      mode: "reply_only",
+      peers: "scoped",
+      bots: ["peerone", "peertwo"],
+    },
+  });
+  expect(stdout).toMatch(
+    /\nscope {2}products ATL; all actions; messaging reply_only\/scoped\+peerone,peertwo\n$/,
+  );
+  const line = run("key", "list")
+    .stdout.split("\n")
+    .find((l) => l.startsWith(key.slice(6, 14)));
+  expect(line).toMatch(/\s+reply_only\/scoped\+peerone,peertwo$/);
+});
+
+test.each([
+  ["north,south", '"north,south"'],
+  ['team "alpha"', '"team \\"alpha\\""'],
+])("mint and key list quote the single peer %s", (name, shown) => {
+  const peerId = actorOf(run("bot", "create", name).stdout);
+  const { code, stdout } = run(
+    "bot",
+    "create",
+    `sender for ${name}`,
+    "--inbox-only",
+    "--messaging-peers",
+    "scoped",
+    "--messaging-bots",
+    peerId,
+  );
+  expect(code).toBe(0);
+  const prefix = createdKey(stdout).slice(6, 14);
+  const row = run("key", "list")
+    .stdout.split("\n")
+    .find((line) => line.startsWith(prefix));
+  const cell = `send/scoped+${shown}`;
+  expect(stdout.split("\n").at(-2)).toBe(
+    `scope  inbox only; messaging ${cell}`,
+  );
+  expect(row?.endsWith(`  ${cell}`)).toBe(true);
+});
+
+test("bot create with only a messaging flag still prints a scope line", () => {
+  const { code, stdout } = run(
+    "bot",
+    "create",
+    "silent inbox",
+    "--messaging-mode",
+    "off",
+  );
+  expect(code).toBe(0);
+  expect(scopeOf(createdKey(stdout))).toEqual({
+    products: null,
+    projects: null,
+    actions: null,
+    messaging: { mode: "off", peers: "all", bots: [] },
+  });
+  expect(stdout).toMatch(
+    /\nscope {2}all products; all actions; messaging off\/all\n$/,
   );
 });
 
@@ -801,7 +1011,7 @@ test("key create for no such bot exits 1", () => {
   expect(stderr).toMatch(/^trail: no bot with id or label agent-nobody/);
 });
 
-test("key list shows each key's prefix, bot, label, times, products, projects and actions, never the key or its hash", () => {
+test("key list shows each key's prefix, bot, label, times, products, projects, actions and messaging, never the key or its hash", () => {
   const key = createdKey(
     run("bot", "create", "listed", "--label", "agent-listed").stdout,
   );
@@ -820,12 +1030,12 @@ test("key list shows each key's prefix, bot, label, times, products, projects an
   expect(stdout).not.toContain(hash);
   const header = stdout.split("\n")[0];
   expect(header).toMatch(
-    /^prefix\s+actor\s+name\s+label\s+created\s+revoked\s+products\s+projects\s+actions$/,
+    /^prefix\s+actor\s+name\s+label\s+created\s+revoked\s+products\s+projects\s+actions\s+messaging$/,
   );
   const line = stdout.split("\n").find((l) => l.startsWith(prefix));
   expect(line).toMatch(
     new RegExp(
-      `^${prefix}\\s+\\S+\\s+listed\\s+agent-listed\\s+\\d{4}-\\d\\d-\\d\\dT\\S+Z\\s+\\d{4}-\\d\\d-\\d\\dT\\S+Z\\s+all products\\s+-\\s+all actions$`,
+      `^${prefix}\\s+\\S+\\s+listed\\s+agent-listed\\s+\\d{4}-\\d\\d-\\d\\dT\\S+Z\\s+\\d{4}-\\d\\d-\\d\\dT\\S+Z\\s+all products\\s+-\\s+all actions\\s+send/all$`,
     ),
   );
 });
@@ -834,13 +1044,17 @@ test.each([
   [
     "products only",
     ["--products", "atl,bta", "--actions", "comments,read"],
-    /\s+-\s+ATL,BTA\s+-\s+read,comments$/,
+    /\s+-\s+ATL,BTA\s+-\s+read,comments\s+send\/all$/,
   ],
-  ["projects only", ["--projects", "recon"], /\s+-\s+-\s+recon\s+all actions$/],
+  [
+    "projects only",
+    ["--projects", "recon"],
+    /\s+-\s+-\s+recon\s+all actions\s+send\/all$/,
+  ],
   [
     "products and projects",
     ["--products", "BTA", "--projects", "recon"],
-    /\s+-\s+BTA\s+recon\s+all actions$/,
+    /\s+-\s+BTA\s+recon\s+all actions\s+send\/all$/,
   ],
 ])(
   "key list shows a key scoped to %s in its products and projects columns",
@@ -878,11 +1092,14 @@ test("key scope adds a project and products, the flags repeated and combined, an
   );
   expect(stderr).toBe("");
   expect(code).toBe(0);
-  expect(stdout).toBe("scope  products ATL,BTA; projects recon; all actions\n");
+  expect(stdout).toBe(
+    "scope  products ATL,BTA; projects recon; all actions; messaging send/all\n",
+  );
   expect(scopeOf(key)).toEqual({
     products: ["ATL", "BTA"],
     projects: ["recon"],
     actions: null,
+    messaging: messagingAll,
   });
 });
 
@@ -905,7 +1122,9 @@ test("key scope by the full key removes products and projects, leaving a project
     "bta",
   );
   expect(projectOnly.code).toBe(0);
-  expect(projectOnly.stdout).toBe("scope  projects recon; actions read\n");
+  expect(projectOnly.stdout).toBe(
+    "scope  projects recon; actions read; messaging send/all\n",
+  );
   const productOnly = run(
     "key",
     "scope",
@@ -916,11 +1135,14 @@ test("key scope by the full key removes products and projects, leaving a project
     "BTA",
   );
   expect(productOnly.code).toBe(0);
-  expect(productOnly.stdout).toBe("scope  products BTA; actions read\n");
+  expect(productOnly.stdout).toBe(
+    "scope  products BTA; actions read; messaging send/all\n",
+  );
   expect(scopeOf(key)).toEqual({
     products: ["BTA"],
     projects: [],
     actions: ["read"],
+    messaging: messagingAll,
   });
 });
 
@@ -936,7 +1158,9 @@ test("key scope that changes nothing prints the scope and a one-line note on std
     "ATL",
   );
   expect(code).toBe(0);
-  expect(stdout).toBe("scope  projects recon; all actions\n");
+  expect(stdout).toBe(
+    "scope  projects recon; all actions; messaging send/all\n",
+  );
   expect(stderr).toBe(
     "trail: nothing changed: the key already reaches what was added and not what was removed\n",
   );
@@ -1642,6 +1866,9 @@ test("--help prints usage on stdout and exits 0, naming key scope and --projects
   expect(stdout).toMatch(/^Usage:/);
   expect(stdout).toMatch(/^ {2}trail key scope <prefix> /m);
   expect(stdout).toMatch(/^ {2}--projects <slugs> /m);
+  expect(stdout).toMatch(/^ {2}--messaging-mode <mode>$/m);
+  expect(stdout).toMatch(/^ {2}--messaging-peers <peers>$/m);
+  expect(stdout).toMatch(/^ {2}--messaging-bots <bots>$/m);
   expect(stdout).not.toMatch(/old name/);
   expect(stderr).toBe("");
 });

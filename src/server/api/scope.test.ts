@@ -256,7 +256,6 @@ const gated = (): Gated[] => [
     json: () => ({ name: `label ${++made}` }),
   },
   { route: "POST /import", action: "admin", json: importBody },
-  { route: "GET /bots", action: "admin" },
   { route: "GET /products", action: "read" },
   { route: `GET /products/${a.key}`, action: "read" },
   { route: `GET /products/${a.key}/labels`, action: "read" },
@@ -560,6 +559,7 @@ test("whoami reports the calling key's scope, null where it is unrestricted", as
       products: [a.key],
       projects: [],
       actions: ["read", "issues", "comments"],
+      messaging: { mode: "send", peers: "all", bots: [] },
     },
     ownProducts: [],
     products: [{ key: a.key, name: "A" }],
@@ -579,6 +579,7 @@ test("whoami reports the calling key's scope, null where it is unrestricted", as
     products: null,
     projects: null,
     actions: null,
+    messaging: { mode: "send", peers: "all", bots: [] },
   });
 });
 
@@ -614,7 +615,7 @@ test("the spec documents each gated operation's 403 with the action it needs", a
   const ownerLabels = `${needs("admin")}, or another bot owns the product: only its owner creates its labels (code forbidden)`;
   expect(forbidden).toEqual({
     "GET /activity": needs("read"),
-    "GET /bots": needs("admin"),
+    "GET /bots": null,
     "GET /items": needs("read"),
     "GET /items/{key}": needs("read"),
     "GET /items/{key}/comments": needs("read"),
@@ -662,10 +663,13 @@ test("the spec documents each gated operation's 403 with the action it needs", a
     "DELETE /webhooks/{id}": needs("read"),
     "PUT /webhooks/{id}/secret": needs("read"),
     "POST /webhooks/{id}/ping": needs("read"),
-    "POST /messages": null,
+    "POST /messages":
+      "The key cannot send this message under its messaging mode or peer list.",
     "GET /messages": null,
     "GET /messages/{id}/thread": null,
     "POST /messages/read": null,
+    "POST /bot-access/requests": null,
+    "POST /bot-access/poll": null,
   });
 });
 

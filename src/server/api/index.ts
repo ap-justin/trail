@@ -3,6 +3,7 @@ import type { Service } from "../service/index.js";
 import { activityRoutes } from "./activity.js";
 import { actorRoutes } from "./actors.js";
 import { bearerKey } from "./auth.js";
+import { botAccessRoutes } from "./bot-access.js";
 import { commentRoutes } from "./comments.js";
 import { createRouter } from "./env.js";
 import { handleError } from "./errors.js";
@@ -17,8 +18,18 @@ import { jsonBodiesOnly, limitBody, MAX_BODY_BYTES } from "./routes.js";
 import { titleRoutes } from "./title.js";
 import { webhookRoutes } from "./webhooks.js";
 
-/** The `/api/v1` app: the spec is public, every other route needs a bot key. */
-export function createApi({ db, service }: { db: Db; service: Service }) {
+/** The `/api/v1` app: the spec and self-service bot access are public, every other route needs a bot key. */
+export function createApi({
+  db,
+  service,
+  publicUrl,
+  now,
+}: {
+  db: Db;
+  service: Service;
+  publicUrl?: string;
+  now?: () => number;
+}) {
   const api = createRouter();
   api.onError(handleError);
   api.openAPIRegistry.registerComponent("securitySchemes", "bearer", {
@@ -33,6 +44,7 @@ export function createApi({ db, service }: { db: Db; service: Service }) {
     servers: [{ url: "/api/v1" }],
     security: [{ bearer: [] }],
   });
+  api.route("/", botAccessRoutes({ db, publicUrl, now }));
   api.use(bearerKey(db));
   api.use(jsonBodiesOnly);
   // Body limits sit behind the key check, so an unauthenticated caller can't make
