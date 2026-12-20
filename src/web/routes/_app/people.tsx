@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { AppPage, useChrome } from "@/app/chrome";
 import { NotFoundPage } from "@/app/not-found-page";
 import { PeopleView } from "@/components/people";
+import { PeopleTabs } from "@/components/people-tabs";
 import { ApiError, api } from "@/lib/api";
 import { statusOf } from "@/lib/loadable";
 import { keys } from "@/lib/queries";
@@ -27,6 +28,11 @@ function PeoplePage() {
   const { session } = useChrome();
   const queryClient = useQueryClient();
   const people = useQuery({ queryKey: keys.people, queryFn: api.people });
+  // the Server invites tab's count
+  const invites = useQuery({
+    queryKey: keys.serverInvites,
+    queryFn: api.serverInvites,
+  });
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: keys.people });
 
@@ -44,6 +50,15 @@ function PeoplePage() {
   return (
     <AppPage section="people" heading="People">
       <PeopleView
+        tabs={
+          <PeopleTabs
+            current="people"
+            counts={{
+              people: people.data?.items.length,
+              invites: invites.data?.invites.length,
+            }}
+          />
+        }
         status={statusOf(people)}
         people={people.data?.items ?? []}
         products={session.products}

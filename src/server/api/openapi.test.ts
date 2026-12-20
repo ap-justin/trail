@@ -168,6 +168,7 @@ test("the spec lists the error statuses each operation can return", async () => 
       "400",
       "401",
       "409",
+      "410",
       "413",
       "415",
       "422",

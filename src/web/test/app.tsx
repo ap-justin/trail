@@ -5,6 +5,7 @@ import type {
   EntryView,
   FeedView,
   MeView,
+  ServerInviteView,
   WebWaitingOnYouView,
   WebWorkingNowView,
 } from "@/lib/api-types";
@@ -69,13 +70,24 @@ export function meView(state: MeView["state"]): MeView {
 }
 
 /**
- * Answers `/me` with `state`, and the feed's Working now and waiting-on-you reads with
- * nothing; `server.use` it again to change who is signed in.
+ * Answers `/me` with `state`, the feed's Working now and waiting-on-you reads with
+ * nothing, and the People tabs' server invite count with none; `server.use` it again to
+ * change who is signed in.
  */
 export function signedInAs(state: MeView["state"]) {
   serveInProgress();
   serveWaitingOnYou();
+  serveServerInvites();
   server.use(http.get("/api/web/me", () => HttpResponse.json(meView(state))));
+}
+
+/** Answers the owner's server invite list with `invites`, none by default. */
+export function serveServerInvites(invites: ServerInviteView[] = []) {
+  server.use(
+    http.get("/api/web/bot-access/invites", () =>
+      HttpResponse.json({ invites }),
+    ),
+  );
 }
 
 export const notFound = () =>

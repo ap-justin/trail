@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, or, sql } from "drizzle-orm";
 import type {
   BotAccessScopeInput,
   BotAccessScopeView,
@@ -14,15 +14,19 @@ import {
   type BotAccessRequestStatus,
   type BotAccessScopeSpec,
   botAccessRequest,
+  type MessagingMode,
+  type MessagingPeerScope,
   type ProductKind,
   product,
   project,
   projectProduct,
+  serverInvite,
 } from "../db/schema.js";
 import {
   ConflictError,
   GoneError,
   NotFoundError,
+  UnauthorizedError,
   ValidationError,
 } from "./errors.js";
 import {
@@ -43,6 +47,11 @@ export const BOT_ACCESS_TTL_MS = 10 * 60_000;
 export const BOT_ACCESS_POLL_INTERVAL_SECONDS = 5;
 /** Wrong verification codes on one request before it denies itself; the row's check caps the counter at this too. */
 export const BOT_ACCESS_MAX_FAILED_CODE_ATTEMPTS = 5;
+/** Days an invite lasts when its request names none. */
+export const SERVER_INVITE_DEFAULT_TTL_DAYS = 30;
+export const SERVER_INVITE_MAX_TTL_DAYS = 365;
+export const SERVER_INVITE_NAME_MAX = 80;
+const DAY_MS = 24 * 60 * 60_000;
 
 const USER_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -68,16 +77,27 @@ export function createClockLimiter({
       if (!w || w.count < max) return 0;
       return Math.ceil((w.opened + windowMs - current) / 1000);
     },
-    take(key: string): void {
+    /** Takes a slot; the returned function gives it back, once, while its window is still the open one. */
+    take(key: string): () => void {
       const current = now();
-      const w = open(key, current);
+      let w = open(key, current);
       if (w) w.count++;
-      else windows.set(key, { opened: current, count: 1 });
+      else {
+        w = { opened: current, count: 1 };
+        windows.set(key, w);
+      }
       if (windows.size > 10_000) {
         for (const [k, v] of windows) {
           if (current - v.opened >= windowMs) windows.delete(k);
         }
       }
+      const taken = w;
+      let returned = false;
+      return () => {
+        if (returned || windows.get(key) !== taken) return;
+        returned = true;
+        taken.count--;
+      };
     },
   };
 }
@@ -88,15 +108,41 @@ export type BotAccessOptions = {
   generateUserCode?: () => string;
 };
 
-export type BotAccessRequestCreated = {
+type BotAccessRequestCreatedBase = {
   id: string;
   kind: BotAccessRequestKind;
-  userCode: string;
-  approvalPath: string;
-  approvalUrl: string;
   pollToken: string;
   expiresAt: Date;
   pollIntervalSeconds: number;
+};
+
+/** A request waiting for the owner to approve it with its code. */
+export type BotAccessRequestPending = BotAccessRequestCreatedBase & {
+  status: "pending";
+  userCode: string;
+  approvalPath: string;
+  approvalUrl: string;
+  invite: null;
+};
+
+/** A request an invite approved at once: no code, nothing for the owner to open. */
+export type BotAccessRequestInvited = BotAccessRequestCreatedBase & {
+  status: "approved";
+  userCode: null;
+  approvalPath: null;
+  approvalUrl: null;
+  invite: { id: string; name: string };
+};
+
+export type BotAccessRequestCreated =
+  | BotAccessRequestPending
+  | BotAccessRequestInvited;
+
+/** The settings an invite request asks for, as the owner may edit them before approving. */
+export type ServerInviteSettings = {
+  name: string;
+  maxBots: number | null;
+  expiresInDays: number;
 };
 
 export type BotAccessOwnerRequest = {
@@ -127,6 +173,10 @@ export type BotAccessOwnerRequest = {
   }[];
   availableProjects: { slug: string; name: string; productKeys: string[] }[];
   availableBots: { id: string; name: string; title: string | null }[];
+  /** the invite that approved this request, or for an invite request, the one it minted */
+  invite: { id: string; name: string } | null;
+  /** for an invite request, the invite it asks for */
+  inviteSettings: ServerInviteSettings | null;
 };
 
 export type BotAccessPollResult =
@@ -135,7 +185,7 @@ export type BotAccessPollResult =
   | { status: "expired" }
   | {
       status: "approved";
-      kind: BotAccessRequestKind;
+      kind: "signup" | "scope_edit";
       key?: string;
       bot: {
         id: string;
@@ -144,7 +194,19 @@ export type BotAccessPollResult =
         title: string | null;
       };
       scope: BotAccessScopeView;
-    };
+    }
+  | { status: "approved"; kind: "invite"; invite: ClaimedServerInvite };
+
+/** An invite as its request's one claim returns it: the only time its token is shown. */
+export type ClaimedServerInvite = {
+  id: string;
+  name: string;
+  token: string;
+  tokenPrefix: string;
+  expiresAt: Date;
+  maxBots: number | null;
+  ceiling: BotAccessScopeView;
+};
 
 const sha256Bytes = (value: string) =>
   createHash("sha256").update(value).digest();
@@ -233,7 +295,7 @@ function scopeSpecToKeyInput(spec: BotAccessScopeSpec): KeyScopeInput {
   };
 }
 
-function scopeSpecToView(
+export function scopeSpecToView(
   db: Db | Tx,
   spec: BotAccessScopeSpec,
 ): BotAccessScopeView {
@@ -292,7 +354,7 @@ function withCurrentMessaging(
   };
 }
 
-/** A signup that named no messaging sends to scoped peers only, unless its scope is unrestricted. */
+/** A signup or invite ceiling that named no messaging sends to scoped peers only, unless its scope is unrestricted. */
 function withSignupMessagingDefault(
   spec: BotAccessScopeSpec,
 ): BotAccessScopeSpec {
@@ -308,6 +370,220 @@ function withSignupMessagingDefault(
       bots: [],
     },
   };
+}
+
+type NormalScope = {
+  inboxOnly: boolean;
+  products: string[] | null;
+  projects: string[] | null;
+  actions: ApiKeyAction[] | null;
+  messaging: { mode: MessagingMode; peers: MessagingPeerScope; bots: string[] };
+};
+
+/** A stored scope with its defaults spelled out: messaging send to all when left out, bots A to Z. */
+function normalScope(spec: BotAccessScopeSpec): NormalScope {
+  const products = spec.products ?? null;
+  return {
+    inboxOnly: spec.inboxOnly === true,
+    products,
+    projects: products === null ? null : (spec.projects ?? []),
+    actions: spec.actions ?? null,
+    messaging: {
+      mode: spec.messaging?.mode ?? "send",
+      peers: spec.messaging?.peers ?? "all",
+      bots: [...(spec.messaging?.bots ?? [])].sort(),
+    },
+  };
+}
+
+function specOf(scope: NormalScope): BotAccessScopeSpec {
+  return scope.inboxOnly
+    ? { inboxOnly: true, messaging: scope.messaging }
+    : {
+        products: scope.products,
+        projects: scope.projects,
+        actions: scope.actions,
+        messaging: scope.messaging,
+      };
+}
+
+const messagingModeRank: Record<MessagingMode, number> = {
+  off: 0,
+  reply_only: 1,
+  send: 2,
+};
+
+/**
+ * The part of `requested` inside `ceiling`, both stored scopes (products by
+ * key, projects by slug, messaging bots by actor id). A project is inside
+ * only when the ceiling lists its slug. A clip that leaves no product and no
+ * project, or no action, is inbox-only: never unrestricted. A request is
+ * inside the ceiling when it clips to itself (`sameScope`).
+ */
+export function clipScope(
+  requested: BotAccessScopeSpec,
+  ceiling: BotAccessScopeSpec,
+): BotAccessScopeSpec {
+  const want = normalScope(requested);
+  const cap = normalScope(ceiling);
+  const messaging: NormalScope["messaging"] =
+    cap.messaging.peers === "all"
+      ? { ...want.messaging }
+      : {
+          mode: want.messaging.mode,
+          peers: "scoped",
+          bots:
+            want.messaging.peers === "all"
+              ? cap.messaging.bots
+              : want.messaging.bots.filter((b) =>
+                  cap.messaging.bots.includes(b),
+                ),
+        };
+  if (
+    messagingModeRank[cap.messaging.mode] < messagingModeRank[messaging.mode]
+  ) {
+    messaging.mode = cap.messaging.mode;
+  }
+  const inboxOnly = specOf({ ...want, inboxOnly: true, messaging });
+  if (want.inboxOnly || cap.inboxOnly) return inboxOnly;
+
+  let products = want.products;
+  let projects = want.projects;
+  if (cap.products !== null) {
+    const capProjects = cap.projects ?? [];
+    if (want.products === null) {
+      products = cap.products;
+      projects = capProjects;
+    } else {
+      products = want.products.filter((p) => cap.products?.includes(p));
+      projects = (want.projects ?? []).filter((p) => capProjects.includes(p));
+    }
+    if (products.length === 0 && projects.length === 0) return inboxOnly;
+  }
+
+  const actions =
+    cap.actions === null
+      ? want.actions
+      : want.actions === null
+        ? cap.actions
+        : want.actions.filter((a) => cap.actions?.includes(a));
+  if (actions !== null && actions.length === 0) return inboxOnly;
+
+  return specOf({ inboxOnly: false, products, projects, actions, messaging });
+}
+
+/** Whether two stored scopes grant the same, defaults spelled out. */
+export function sameScope(a: BotAccessScopeSpec, b: BotAccessScopeSpec) {
+  const key = (spec: BotAccessScopeSpec) =>
+    JSON.stringify(specOf(normalScope(spec)));
+  return key(a) === key(b);
+}
+
+// trail_inv_<8 hex prefix>_<43 base64url chars of 32 random bytes>, like a key's shape
+const inviteTokenPattern = /^trail_inv_([0-9a-f]{8})_[A-Za-z0-9_-]{43}$/;
+
+function newInviteToken(): { token: string; prefix: string } {
+  const prefix = randomBytes(4).toString("hex");
+  return {
+    prefix,
+    token: `trail_inv_${prefix}_${randomBytes(32).toString("base64url")}`,
+  };
+}
+
+type ServerInviteRow = typeof serverInvite.$inferSelect;
+
+/** The invite this token is; unknown, malformed or mismatched is one 401. */
+function inviteByToken(tx: Tx, token: string): ServerInviteRow {
+  const prefix = inviteTokenPattern.exec(token.trim())?.[1];
+  const row =
+    prefix === undefined
+      ? undefined
+      : tx
+          .select()
+          .from(serverInvite)
+          .where(eq(serverInvite.tokenPrefix, prefix))
+          .get();
+  if (!row || !verifyPollToken(token.trim(), row.tokenHash)) {
+    throw new UnauthorizedError(
+      "this invite token is not valid: ask the owner for a new invite, or sign up without one",
+      "invalid_invite",
+    );
+  }
+  return row;
+}
+
+/** Revoked first, then expired: the reasons an invite approves nothing. */
+function inviteRefusal(invite: ServerInviteRow, now: Date): GoneError | null {
+  if (invite.revokedAt) {
+    return new GoneError(
+      `invite "${invite.name}" has been revoked: ask the owner for a new one, or sign up without one`,
+      "invite_revoked",
+    );
+  }
+  if (invite.expiresAt.getTime() <= now.getTime()) {
+    return new GoneError(
+      `invite "${invite.name}" has expired: ask the owner for a new one, or sign up without one`,
+      "invite_expired",
+    );
+  }
+  return null;
+}
+
+/**
+ * Joins that hold a place under an invite's bot limit: signups it approved
+ * that were claimed (a revoked bot still counts), or wait in their claim window.
+ */
+export function inviteJoinedCount(
+  db: Db | Tx,
+  inviteId: string,
+  now: Date,
+): number {
+  const counted = db
+    .select({ n: sql<number>`count(*)` })
+    .from(botAccessRequest)
+    .where(
+      and(
+        eq(botAccessRequest.inviteId, inviteId),
+        eq(botAccessRequest.kind, "signup"),
+        or(
+          eq(botAccessRequest.status, "claimed"),
+          and(
+            eq(botAccessRequest.status, "approved"),
+            gt(botAccessRequest.expiresAt, now),
+          ),
+        ),
+      ),
+    )
+    .get();
+  return counted?.n ?? 0;
+}
+
+function inviteName(raw: string): string {
+  const name = nonEmptyTrimmed(raw, "invite name");
+  if (name.length > SERVER_INVITE_NAME_MAX) {
+    throw new ValidationError(
+      `invite name must be at most ${SERVER_INVITE_NAME_MAX} characters`,
+    );
+  }
+  return name;
+}
+
+export function validInviteMaxBots(raw: number | null): number | null {
+  if (raw !== null && (!Number.isInteger(raw) || raw < 1)) {
+    throw new ValidationError(
+      "maxBots must be a whole number of at least 1, or null for no limit",
+    );
+  }
+  return raw;
+}
+
+function inviteTtlDays(raw: number): number {
+  if (!Number.isInteger(raw) || raw < 1 || raw > SERVER_INVITE_MAX_TTL_DAYS) {
+    throw new ValidationError(
+      `expiresInDays must be a whole number from 1 to ${SERVER_INVITE_MAX_TTL_DAYS}`,
+    );
+  }
+  return raw;
 }
 
 /**
@@ -490,6 +766,16 @@ function ownerViewFromRow(
           keyPrefix: null,
           currentScope: null,
         };
+  } else if (row.kind === "invite") {
+    // an invite request names the invite, not a bot
+    bot = {
+      id: null,
+      name: row.approvedName ?? (row.requestedName as string),
+      label: null,
+      title: null,
+      keyPrefix: null,
+      currentScope: null,
+    };
   } else {
     const targetActor = db
       .select({
@@ -565,6 +851,14 @@ function ownerViewFromRow(
     (row.status === "pending" || row.status === "approved") &&
     claimHasLapsed(row, now);
 
+  const invite = row.inviteId
+    ? (db
+        .select({ id: serverInvite.id, name: serverInvite.name })
+        .from(serverInvite)
+        .where(eq(serverInvite.id, row.inviteId))
+        .get() ?? null)
+    : null;
+
   return {
     id: row.id,
     kind: row.kind,
@@ -585,17 +879,109 @@ function ownerViewFromRow(
     availableProducts,
     availableProjects,
     availableBots,
+    invite,
+    inviteSettings:
+      row.kind === "invite"
+        ? {
+            name: row.approvedName ?? (row.requestedName as string),
+            maxBots: row.inviteMaxBots,
+            expiresInDays: row.inviteTtlDays as number,
+          }
+        : null,
   };
 }
 
+/**
+ * A name or label a new bot cannot take: one a bot holds, or one a signup
+ * holds while it waits, decided, for its claim.
+ */
+function assertBotNameFree(
+  tx: Tx,
+  name: string,
+  label: string | null,
+  now: Date,
+): void {
+  const twin = tx
+    .select({ id: actor.id, displayName: actor.displayName })
+    .from(actor)
+    .where(
+      and(
+        eq(actor.kind, "bot"),
+        sql`lower(${actor.displayName}) = lower(${name})`,
+      ),
+    )
+    .get();
+  if (twin) {
+    throw new ConflictError(
+      `a bot named "${twin.displayName}" already exists, and bot names match ignoring the case of A-Z: pick another name`,
+    );
+  }
+  if (label !== null) {
+    const holder = tx
+      .select({ displayName: actor.displayName })
+      .from(actor)
+      .where(and(eq(actor.kind, "bot"), eq(actor.label, label)))
+      .get();
+    if (holder) {
+      throw new ConflictError(
+        `label "${label}" is already on bot "${holder.displayName}": pick another agent ID or leave it out`,
+      );
+    }
+  }
+  const waiting = tx
+    .select({
+      approvedName: botAccessRequest.approvedName,
+      requestedLabel: botAccessRequest.requestedLabel,
+    })
+    .from(botAccessRequest)
+    .where(
+      and(
+        eq(botAccessRequest.kind, "signup"),
+        eq(botAccessRequest.status, "approved"),
+        gt(botAccessRequest.expiresAt, now),
+        or(
+          sql`lower(${botAccessRequest.approvedName}) = lower(${name})`,
+          label === null ? sql`0` : eq(botAccessRequest.requestedLabel, label),
+        ),
+      ),
+    )
+    .get();
+  if (waiting) {
+    throw new ConflictError(
+      waiting.approvedName?.toLowerCase() === name.toLowerCase()
+        ? `a bot named "${waiting.approvedName}" is about to join: pick another name`
+        : `label "${label}" is taken by a bot about to join: pick another agent ID or leave it out`,
+    );
+  }
+}
+
+function newPollToken() {
+  const pollToken = randomBytes(32).toString("base64url");
+  return { pollToken, pollTokenHash: sha256Hex(pollToken) };
+}
+
+type BotAccessSignupInput = {
+  name: string;
+  label?: string;
+  title?: string;
+  scope?: BotAccessScopeInput;
+  /** a server invite's token: the request is approved at once, clipped to the invite */
+  inviteToken?: string;
+};
+
 export function createBotAccessSignupRequest(
   db: Db,
-  input: {
-    name: string;
-    label?: string;
-    title?: string;
-    scope?: BotAccessScopeInput;
-  },
+  input: BotAccessSignupInput & { inviteToken?: undefined },
+  options?: BotAccessOptions,
+): BotAccessRequestPending;
+export function createBotAccessSignupRequest(
+  db: Db,
+  input: BotAccessSignupInput,
+  options?: BotAccessOptions,
+): BotAccessRequestCreated;
+export function createBotAccessSignupRequest(
+  db: Db,
+  input: BotAccessSignupInput,
   options: BotAccessOptions = {},
 ): BotAccessRequestCreated {
   const requestedName = nonEmptyTrimmed(input.name, "name");
@@ -605,6 +991,70 @@ export function createBotAccessSignupRequest(
     input.title === undefined ? null : validBotTitle(input.title);
   const createdAt = nowDate(options);
   const expiresAt = new Date(createdAt.getTime() + BOT_ACCESS_TTL_MS);
+  const inviteToken = input.inviteToken;
+
+  if (inviteToken !== undefined) {
+    const joined = db.transaction(
+      (tx) => {
+        const invite = inviteByToken(tx, inviteToken);
+        const refusal = inviteRefusal(invite, createdAt);
+        if (refusal) throw refusal;
+        if (
+          invite.maxBots !== null &&
+          inviteJoinedCount(tx, invite.id, createdAt) >= invite.maxBots
+        ) {
+          throw new ConflictError(
+            `invite "${invite.name}" is full: ask the owner to raise its bot limit, or sign up without it`,
+            "invite_full",
+          );
+        }
+        const requestedScope = withSignupMessagingDefault(
+          canonicalScopeSpec(tx, input.scope ?? { inboxOnly: true }),
+        );
+        assertBotNameFree(tx, requestedName, requestedLabel, createdAt);
+        const { pollToken, pollTokenHash } = newPollToken();
+        const inserted = tx
+          .insert(botAccessRequest)
+          .values({
+            kind: "signup",
+            status: "approved",
+            userCode: null,
+            pollTokenHash,
+            requestedName,
+            requestedLabel,
+            requestedTitle,
+            requestedScope,
+            approvedName: requestedName,
+            approvedScope: clipScope(requestedScope, invite.ceiling),
+            decidedByActorId: null,
+            decidedAt: createdAt,
+            inviteId: invite.id,
+            expiresAt,
+            createdAt,
+          })
+          .returning({ id: botAccessRequest.id })
+          .get();
+        return {
+          id: inserted.id,
+          pollToken,
+          invite: { id: invite.id, name: invite.name },
+        };
+      },
+      { behavior: "immediate" },
+    );
+    return {
+      id: joined.id,
+      kind: "signup",
+      status: "approved",
+      userCode: null,
+      approvalPath: null,
+      approvalUrl: null,
+      pollToken: joined.pollToken,
+      expiresAt,
+      pollIntervalSeconds: BOT_ACCESS_POLL_INTERVAL_SECONDS,
+      invite: joined.invite,
+    };
+  }
 
   const created = db.transaction(
     (tx) => {
@@ -630,11 +1080,13 @@ export function createBotAccessSignupRequest(
   return {
     id: created.id,
     kind: "signup",
+    status: "pending",
     userCode: created.userCode,
     ...approvalUrls(created.id, options.publicUrl),
     pollToken: created.pollToken,
     expiresAt,
     pollIntervalSeconds: BOT_ACCESS_POLL_INTERVAL_SECONDS,
+    invite: null,
   };
 }
 
@@ -650,7 +1102,11 @@ export function createBotAccessScopeEditRequest(
   const created = db.transaction(
     (tx) => {
       const liveKey = tx
-        .select({ id: apiKey.id, revokedAt: apiKey.revokedAt })
+        .select({
+          id: apiKey.id,
+          revokedAt: apiKey.revokedAt,
+          inviteId: apiKey.inviteId,
+        })
         .from(apiKey)
         .where(eq(apiKey.id, caller.keyId))
         .get();
@@ -662,14 +1118,136 @@ export function createBotAccessScopeEditRequest(
         caller.keyId,
         canonicalScopeSpec(tx, input.scope),
       );
+
+      // a key that joined through a live invite moves freely inside its
+      // ceiling; the invite's bot limit counts joins, not edits
+      const invite = liveKey.inviteId
+        ? tx
+            .select()
+            .from(serverInvite)
+            .where(eq(serverInvite.id, liveKey.inviteId))
+            .get()
+        : undefined;
+      if (
+        invite &&
+        !inviteRefusal(invite, createdAt) &&
+        sameScope(requestedScope, clipScope(requestedScope, invite.ceiling))
+      ) {
+        replaceKeyScopeTx(
+          tx,
+          caller.keyId,
+          scopeSpecToKeyInput(requestedScope),
+        );
+        const { pollToken, pollTokenHash } = newPollToken();
+        const inserted = tx
+          .insert(botAccessRequest)
+          .values({
+            kind: "scope_edit",
+            status: "approved",
+            userCode: null,
+            pollTokenHash,
+            actorId: caller.id,
+            apiKeyId: caller.keyId,
+            requestedScope,
+            approvedScope: requestedScope,
+            decidedByActorId: null,
+            decidedAt: createdAt,
+            inviteId: invite.id,
+            expiresAt,
+            createdAt,
+          })
+          .returning({ id: botAccessRequest.id })
+          .get();
+        return {
+          id: inserted.id,
+          userCode: null,
+          pollToken,
+          invite: { id: invite.id, name: invite.name },
+        };
+      }
+
+      const pending = insertRequestWithCode(
+        tx,
+        options,
+        (userCode, pollTokenHash) => ({
+          kind: "scope_edit",
+          status: "pending",
+          userCode,
+          pollTokenHash,
+          actorId: caller.id,
+          apiKeyId: caller.keyId,
+          requestedScope,
+          expiresAt,
+          createdAt,
+        }),
+      );
+      return { ...pending, invite: null };
+    },
+    { behavior: "immediate" },
+  );
+
+  if (created.userCode === null) {
+    return {
+      id: created.id,
+      kind: "scope_edit",
+      status: "approved",
+      userCode: null,
+      approvalPath: null,
+      approvalUrl: null,
+      pollToken: created.pollToken,
+      expiresAt,
+      pollIntervalSeconds: BOT_ACCESS_POLL_INTERVAL_SECONDS,
+      invite: created.invite,
+    };
+  }
+  return {
+    id: created.id,
+    kind: "scope_edit",
+    status: "pending",
+    userCode: created.userCode,
+    ...approvalUrls(created.id, options.publicUrl),
+    pollToken: created.pollToken,
+    expiresAt,
+    pollIntervalSeconds: BOT_ACCESS_POLL_INTERVAL_SECONDS,
+    invite: null,
+  };
+}
+
+/**
+ * Asks the owner for a server invite: the same code flow as a signup, and
+ * the claim returns the invite's token once instead of a key. The scope is
+ * the ceiling every key that joins through the invite is clipped to.
+ */
+export function createServerInviteRequest(
+  db: Db,
+  input: {
+    invite: { name: string; maxBots?: number | null; expiresInDays?: number };
+    scope: BotAccessScopeInput;
+  },
+  options: BotAccessOptions = {},
+): BotAccessRequestPending {
+  const requestedName = inviteName(input.invite.name);
+  const inviteMaxBots = validInviteMaxBots(input.invite.maxBots ?? null);
+  const ttlDays = inviteTtlDays(
+    input.invite.expiresInDays ?? SERVER_INVITE_DEFAULT_TTL_DAYS,
+  );
+  const createdAt = nowDate(options);
+  const expiresAt = new Date(createdAt.getTime() + BOT_ACCESS_TTL_MS);
+
+  const created = db.transaction(
+    (tx) => {
+      const requestedScope = withSignupMessagingDefault(
+        canonicalScopeSpec(tx, input.scope),
+      );
       return insertRequestWithCode(tx, options, (userCode, pollTokenHash) => ({
-        kind: "scope_edit",
+        kind: "invite",
         status: "pending",
         userCode,
         pollTokenHash,
-        actorId: caller.id,
-        apiKeyId: caller.keyId,
+        requestedName,
         requestedScope,
+        inviteMaxBots,
+        inviteTtlDays: ttlDays,
         expiresAt,
         createdAt,
       }));
@@ -679,12 +1257,14 @@ export function createBotAccessScopeEditRequest(
 
   return {
     id: created.id,
-    kind: "scope_edit",
+    kind: "invite",
+    status: "pending",
     userCode: created.userCode,
     ...approvalUrls(created.id, options.publicUrl),
     pollToken: created.pollToken,
     expiresAt,
     pollIntervalSeconds: BOT_ACCESS_POLL_INTERVAL_SECONDS,
+    invite: null,
   };
 }
 
@@ -710,6 +1290,8 @@ export function approveBotAccessRequest(
     userCode: string;
     name?: string;
     scope?: BotAccessScopeInput;
+    /** for an invite request: the invite's settings, each one left out kept as asked */
+    invite?: { name?: string; maxBots?: number | null; expiresInDays?: number };
   },
   options: BotAccessOptions = {},
 ): BotAccessOwnerRequest {
@@ -733,7 +1315,8 @@ export function approveBotAccessRequest(
         throw new GoneError("bot access request has expired", "expired");
       }
 
-      if (!userCodeMatches(input.userCode, row.userCode)) {
+      // only a request an invite approved has no code, and it is never pending
+      if (!userCodeMatches(input.userCode, row.userCode as string)) {
         const attempts = Math.min(
           row.failedCodeAttempts + 1,
           BOT_ACCESS_MAX_FAILED_CODE_ATTEMPTS,
@@ -754,17 +1337,24 @@ export function approveBotAccessRequest(
         return null;
       }
 
+      if (input.invite !== undefined && row.kind !== "invite") {
+        throw new ValidationError(
+          `invite settings apply only to an invite request, not a ${row.kind}`,
+        );
+      }
+
       const canonical = canonicalScopeSpec(
         tx,
         input.scope ?? row.requestedScope,
       );
-      const approvedScope =
-        row.kind === "signup"
-          ? withSignupMessagingDefault(canonical)
-          : withCurrentMessaging(tx, row.apiKeyId as string, canonical);
-
+      let approvedScope = canonical;
       let approvedName: string | null = null;
+      let inviteSettings: {
+        inviteMaxBots?: number | null;
+        inviteTtlDays?: number;
+      } = {};
       if (row.kind === "signup") {
+        approvedScope = withSignupMessagingDefault(canonical);
         const candidateName = nonEmptyTrimmed(
           input.name ?? (row.requestedName as string),
           "name",
@@ -803,12 +1393,35 @@ export function approveBotAccessRequest(
           }
         }
         approvedName = candidateName;
+      } else if (row.kind === "invite") {
+        approvedScope = withSignupMessagingDefault(canonical);
+        if (input.name !== undefined) {
+          throw new ValidationError(
+            "an invite request has no bot name: rename the invite with invite.name",
+          );
+        }
+        approvedName = inviteName(
+          input.invite?.name ?? (row.requestedName as string),
+        );
+        inviteSettings = {
+          ...(input.invite?.maxBots !== undefined
+            ? { inviteMaxBots: validInviteMaxBots(input.invite.maxBots) }
+            : {}),
+          ...(input.invite?.expiresInDays !== undefined
+            ? { inviteTtlDays: inviteTtlDays(input.invite.expiresInDays) }
+            : {}),
+        };
       } else {
         if (input.name !== undefined) {
           throw new ValidationError(
             "name cannot be changed when approving a scope_edit request",
           );
         }
+        approvedScope = withCurrentMessaging(
+          tx,
+          row.apiKeyId as string,
+          canonical,
+        );
         replaceKeyScopeTx(
           tx,
           row.apiKeyId as string,
@@ -824,6 +1437,7 @@ export function approveBotAccessRequest(
           approvedScope,
           decidedByActorId: input.ownerActorId,
           decidedAt: now,
+          ...inviteSettings,
         })
         .where(eq(botAccessRequest.id, row.id))
         .returning()
@@ -877,6 +1491,59 @@ export function denyBotAccessRequest(
   );
 }
 
+function isInvitePrefixCollision(err: unknown): boolean {
+  return (
+    err instanceof Error &&
+    "code" in err &&
+    err.code === "SQLITE_CONSTRAINT_UNIQUE" &&
+    err.message.includes("token_prefix")
+  );
+}
+
+/** Mints the invite an invite request asked for; its token leaves here once and only its hash stays. */
+function mintServerInviteTx(
+  tx: Tx,
+  row: typeof botAccessRequest.$inferSelect,
+  now: Date,
+): ClaimedServerInvite {
+  const ceiling = row.approvedScope as BotAccessScopeSpec;
+  const expiresAt = new Date(
+    now.getTime() + (row.inviteTtlDays as number) * DAY_MS,
+  );
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const { token, prefix } = newInviteToken();
+    try {
+      const created = tx
+        .insert(serverInvite)
+        .values({
+          name: row.approvedName as string,
+          tokenPrefix: prefix,
+          tokenHash: sha256Hex(token),
+          ceiling,
+          maxBots: row.inviteMaxBots,
+          expiresAt,
+          createdByActorId: row.decidedByActorId as string,
+          createdAt: now,
+        })
+        .returning({ id: serverInvite.id, name: serverInvite.name })
+        .get();
+      return {
+        id: created.id,
+        name: created.name,
+        token,
+        tokenPrefix: prefix,
+        expiresAt,
+        maxBots: row.inviteMaxBots,
+        ceiling: scopeSpecToView(tx, ceiling),
+      };
+    } catch (err) {
+      if (isInvitePrefixCollision(err)) continue;
+      throw err;
+    }
+  }
+  throw new ConflictError("could not allocate a unique invite token");
+}
+
 export function pollBotAccessRequest(
   db: Db,
   input: { id: string; pollToken: string },
@@ -908,7 +1575,7 @@ export function pollBotAccessRequest(
   }
 
   return db.transaction(
-    (tx) => {
+    (tx): BotAccessPollResult => {
       const row = tx
         .select()
         .from(botAccessRequest)
@@ -924,24 +1591,50 @@ export function pollBotAccessRequest(
         );
       }
       if (row.status === "denied") {
-        return { status: "denied" as const };
+        return { status: "denied" };
       }
       if (claimHasLapsed(row, now)) {
-        return { status: "expired" as const };
+        return { status: "expired" };
       }
       if (row.status === "pending") {
-        return { status: "pending" as const, expiresAt: row.expiresAt };
+        return { status: "pending", expiresAt: row.expiresAt };
+      }
+
+      if (row.kind === "invite") {
+        const invite = mintServerInviteTx(tx, row, now);
+        tx.update(botAccessRequest)
+          .set({ status: "claimed", claimedAt: now, inviteId: invite.id })
+          .where(eq(botAccessRequest.id, row.id))
+          .run();
+        return { status: "approved", kind: "invite", invite };
       }
 
       const approvedScope = row.approvedScope as BotAccessScopeSpec;
       const scope = scopeSpecToView(tx, approvedScope);
 
       if (row.kind === "signup") {
+        // an invite revoked or expired since the join approves nothing more
+        const invite =
+          row.inviteId === null
+            ? undefined
+            : tx
+                .select()
+                .from(serverInvite)
+                .where(eq(serverInvite.id, row.inviteId))
+                .get();
+        const refusal = invite && inviteRefusal(invite, now);
+        if (refusal) throw refusal;
         const created = createBotTx(tx, row.approvedName as string, {
           label: row.requestedLabel ?? undefined,
           title: row.requestedTitle ?? undefined,
           scope: scopeSpecToKeyInput(approvedScope),
         });
+        if (invite) {
+          tx.update(apiKey)
+            .set({ inviteId: invite.id })
+            .where(eq(apiKey.actorId, created.actor.id))
+            .run();
+        }
         tx.update(botAccessRequest)
           .set({
             status: "claimed",
@@ -951,8 +1644,8 @@ export function pollBotAccessRequest(
           .where(eq(botAccessRequest.id, row.id))
           .run();
         return {
-          status: "approved" as const,
-          kind: "signup" as const,
+          status: "approved",
+          kind: "signup",
           key: created.key,
           bot: {
             id: created.actor.id,
@@ -977,8 +1670,8 @@ export function pollBotAccessRequest(
         throw new NotFoundError("bot actor not found");
       }
       return {
-        status: "approved" as const,
-        kind: "scope_edit" as const,
+        status: "approved",
+        kind: "scope_edit",
         bot: {
           id: existingBot.id,
           name: existingBot.displayName,

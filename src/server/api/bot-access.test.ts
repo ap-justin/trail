@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
-import { actor } from "../db/schema.js";
+import { actor, apiKey, botAccessRequest } from "../db/schema.js";
 import { createPullRequests } from "../github/pull-requests.js";
 import {
   approveBotAccessRequest,
@@ -8,6 +8,10 @@ import {
 } from "../service/bot-access.js";
 import { createService } from "../service/index.js";
 import { createBot, revokeKey } from "../service/keys.js";
+import {
+  revokeServerInvite,
+  updateServerInvite,
+} from "../service/server-invites.js";
 import { setupTestApp, testWebhookSettings } from "../test-app.js";
 import { createWebhookWorker } from "../webhooks/worker.js";
 import { createApi } from "./index.js";
@@ -50,6 +54,8 @@ describe("POST /api/v1/bot-access/requests and /poll", () => {
     expect(created).toEqual({
       id: expect.any(String),
       kind: "signup",
+      status: "pending",
+      invite: null,
       userCode: expect.stringMatching(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/),
       approvalPath: `/bot-access/${created.id}`,
       approvalUrl: `https://trail.example.com/bot-access/${created.id}`,
@@ -351,6 +357,354 @@ describe("POST /api/v1/bot-access/requests and /poll", () => {
     const body = (await res.json()) as Body;
     expect(body.approvalUrl).toBe(`/bot-access/${body.id}`);
     expect(body.approvalPath).toBe(`/bot-access/${body.id}`);
+  });
+});
+
+describe("server invites over REST", () => {
+  const inviteTokenShape = /^trail_inv_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/;
+  const keyShape = /^trail_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/;
+  const serviceNow = () => ({ now: () => new Date(clockMs) });
+
+  const create = (ip: string, json: unknown, key: string | null = null) =>
+    request("POST", "/api/v1/bot-access/requests", {
+      key,
+      headers: { "fly-client-ip": ip },
+      json,
+    });
+  const poll = (ip: string, id: string, pollToken: string) =>
+    request("POST", "/api/v1/bot-access/poll", {
+      key: null,
+      headers: { "fly-client-ip": ip },
+      json: { id, pollToken },
+    });
+
+  // asks for an invite, accepts it and claims its token
+  async function mintInvite(
+    ip: string,
+    name: string,
+    ceiling: Body,
+    settings: { maxBots?: number | null } = {},
+  ) {
+    const res = await create(ip, {
+      invite: { name, ...settings },
+      scope: ceiling,
+    });
+    expect(res.status).toBe(201);
+    const created = (await res.json()) as Body;
+    approveBotAccessRequest(
+      db,
+      {
+        id: created.id,
+        ownerActorId: ownerActor?.id as string,
+        userCode: created.userCode,
+      },
+      serviceNow(),
+    );
+    const claim = await poll(ip, created.id, created.pollToken);
+    expect(claim.status).toBe(200);
+    const claimed = (await claim.json()) as Body;
+    return claimed.invite as Body;
+  }
+
+  test("an invite request without a key waits for a code, then its poll hands over the token once", async () => {
+    const ip = "198.51.100.60";
+    const res = await create(ip, {
+      invite: { name: "Build server", maxBots: 5, expiresInDays: 7 },
+      scope: { actions: ["read"] },
+    });
+    expect(res.status).toBe(201);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const created = (await res.json()) as Body;
+    expect(created).toMatchObject({
+      kind: "invite",
+      status: "pending",
+      invite: null,
+      userCode: expect.stringMatching(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/),
+      approvalPath: `/bot-access/${created.id}`,
+    });
+
+    const pending = await poll(ip, created.id, created.pollToken);
+    expect(await pending.json()).toMatchObject({ status: "pending" });
+
+    approveBotAccessRequest(
+      db,
+      {
+        id: created.id,
+        ownerActorId: ownerActor?.id as string,
+        userCode: created.userCode,
+      },
+      serviceNow(),
+    );
+    const claim = await poll(ip, created.id, created.pollToken);
+    expect(claim.status).toBe(200);
+    expect(claim.headers.get("cache-control")).toBe("no-store");
+    const { invite, ...rest } = (await claim.json()) as Body;
+    expect(rest).toEqual({ status: "approved", kind: "invite" });
+    // a token is a secret even in a test database: assert on it without printing it
+    const { token, ...shown } = invite;
+    expect(inviteTokenShape.test(token)).toBe(true);
+    expect(token.startsWith(`trail_inv_${shown.tokenPrefix}_`)).toBe(true);
+    expect(shown).toMatchObject({
+      id: expect.any(String),
+      name: "Build server",
+      maxBots: 5,
+      expiresAt: new Date(clockMs + 7 * 86_400_000).toISOString(),
+      ceiling: { products: null, projects: null, actions: ["read"] },
+    });
+
+    const again = await poll(ip, created.id, created.pollToken);
+    expect(again.status).toBe(410);
+    expect(await again.json()).toMatchObject({
+      error: { code: "already_claimed" },
+    });
+  });
+
+  test("a bot with a key can ask for an invite too", async () => {
+    const caller = createBot(db, "Invite Asker");
+    const res = await create(
+      "198.51.100.61",
+      { invite: { name: "Keyed server" }, scope: { actions: ["read"] } },
+      caller.key,
+    );
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({
+      kind: "invite",
+      status: "pending",
+    });
+  });
+
+  test("a signup with a live invite token is accepted at once and clipped to the ceiling", async () => {
+    const ip = "198.51.100.62";
+    const invite = await mintInvite(ip, "Clip server", { actions: ["read"] });
+
+    const res = await create(ip, {
+      name: "Invited Rest Bot",
+      inviteToken: invite.token,
+      scope: { actions: ["read", "comments"] },
+    });
+    expect(res.status).toBe(201);
+    const created = (await res.json()) as Body;
+    expect(created).toMatchObject({
+      kind: "signup",
+      status: "approved",
+      invite: { id: invite.id, name: "Clip server" },
+      userCode: null,
+      approvalPath: null,
+      approvalUrl: null,
+    });
+
+    const claim = await poll(ip, created.id, created.pollToken);
+    expect(claim.status).toBe(200);
+    const { key, scope } = (await claim.json()) as Body;
+    expect(keyShape.test(key)).toBe(true);
+    expect(scope).toMatchObject({
+      products: null,
+      projects: null,
+      actions: ["read"],
+    });
+    expect(scope.inboxOnly).toBeUndefined();
+  });
+
+  test("an unknown, expired, revoked or full invite is refused with its own code", async () => {
+    const ip = "198.51.100.63";
+    const rows = () => [
+      db.select().from(botAccessRequest).all().length,
+      db.select().from(apiKey).all().length,
+    ];
+    const join = (token: string, name: string) =>
+      create(ip, { name, inviteToken: token });
+    // a refusal leaves no request and no key behind
+    const refuse = async (token: string, name: string) => {
+      const before = rows();
+      const res = await join(token, name);
+      expect(rows()).toEqual(before);
+      return res;
+    };
+
+    const unknown = await refuse(
+      "trail_inv_00000000_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "Unknown Join",
+    );
+    expect(unknown.status).toBe(401);
+    expect(await unknown.json()).toMatchObject({
+      error: { code: "invalid_invite" },
+    });
+
+    const full = await mintInvite(
+      ip,
+      "Full server",
+      { actions: ["read"] },
+      { maxBots: 1 },
+    );
+    expect((await join(full.token, "First Full Join")).status).toBe(201);
+    const second = await refuse(full.token, "Second Full Join");
+    expect(second.status).toBe(409);
+    expect(await second.json()).toMatchObject({
+      error: { code: "invite_full" },
+    });
+
+    const revoked = await mintInvite(ip, "Revoked server", {
+      actions: ["read"],
+    });
+    revokeServerInvite(db, revoked.id, serviceNow());
+    const revokedJoin = await refuse(revoked.token, "Revoked Join");
+    expect(revokedJoin.status).toBe(410);
+    expect(await revokedJoin.json()).toMatchObject({
+      error: { code: "invite_revoked" },
+    });
+
+    const expired = await mintInvite(ip, "Expired server", {
+      actions: ["read"],
+    });
+    updateServerInvite(
+      db,
+      expired.id,
+      { expiresAt: new Date(clockMs - 1000) },
+      serviceNow(),
+    );
+    const expiredJoin = await refuse(expired.token, "Expired Join");
+    expect(expiredJoin.status).toBe(410);
+    expect(await expiredJoin.json()).toMatchObject({
+      error: { code: "invite_expired" },
+    });
+  });
+
+  test("unknown invite tokens count against the per-IP request limiter", async () => {
+    const ip = "198.51.100.90";
+    const attempt = () =>
+      create(ip, {
+        name: "Guesser",
+        inviteToken:
+          "trail_inv_00000000_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      });
+    // REQUESTS_PER_IP is private to the route: find the cutoff, bounded well above it
+    let refused = 0;
+    let res = await attempt();
+    while (res.status === 401 && refused < 200) {
+      refused++;
+      res = await attempt();
+    }
+    expect(refused).toBeGreaterThan(0);
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get("retry-after"))).toBeGreaterThan(0);
+
+    // another address is untouched
+    const other = await create("198.51.100.91", {
+      name: "Guesser",
+      inviteToken:
+        "trail_inv_00000000_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    });
+    expect(other.status).toBe(401);
+  });
+
+  test("one address asks for an invite and twenty bots join through it, none held back by the request limiter", async () => {
+    const ip = "198.51.100.92";
+    const invite = await mintInvite(
+      ip,
+      "Shared address",
+      { actions: ["read"] },
+      { maxBots: 20 },
+    );
+    for (let i = 0; i < 20; i++) {
+      const joined = await create(ip, {
+        name: `Shared Address Bot ${i}`,
+        inviteToken: invite.token,
+        scope: { actions: ["read", "comments"] },
+      });
+      expect(joined.status, `join ${i}`).toBe(201);
+      const { id, pollToken, userCode } = (await joined.json()) as Body;
+      expect(userCode).toBeNull();
+      const claim = await poll(ip, id, pollToken);
+      expect(claim.status, `claim ${i}`).toBe(200);
+      expect(((await claim.json()) as Body).scope.actions).toEqual(["read"]);
+    }
+  });
+
+  test("scope changes inside the ceiling take no request slot; refused joins and code requests do", async () => {
+    const ip = "198.51.100.93";
+    const invite = await mintInvite(ip, "Busy address", {
+      actions: ["read", "comments"],
+    });
+    const joined = await create(ip, {
+      name: "Busy Address Bot",
+      inviteToken: invite.token,
+      scope: { actions: ["read"] },
+    });
+    const { id, pollToken } = (await joined.json()) as Body;
+    const { key } = (await (await poll(ip, id, pollToken)).json()) as Body;
+    for (let i = 0; i < 20; i++) {
+      const edit = await create(
+        ip,
+        { scope: { actions: i % 2 ? ["read"] : ["read", "comments"] } },
+        key,
+      );
+      expect(edit.status, `edit ${i}`).toBe(201);
+    }
+
+    // an edit above the ceiling needs a code, so it keeps its slot
+    const above = await create(
+      ip,
+      { scope: { actions: ["read", "comments", "issues"] } },
+      key,
+    );
+    expect(above.status).toBe(201);
+    expect(((await above.json()) as Body).status).toBe("pending");
+
+    // the invite request and the code edit took two slots; a taken name and code requests take the rest
+    const taken = await create(ip, {
+      name: "Busy Address Bot",
+      inviteToken: invite.token,
+    });
+    expect(taken.status).toBe(409);
+    for (let i = 0; i < 17; i++) {
+      const signup = await create(ip, { name: `Busy Code Bot ${i}` });
+      expect(signup.status, `signup ${i}`).toBe(201);
+    }
+    const limited = await create(ip, {
+      name: "Busy Late Bot",
+      inviteToken: invite.token,
+    });
+    expect(limited.status).toBe(429);
+  });
+
+  test("a key that joined through an invite changes scope at once inside the ceiling and gets a code above it", async () => {
+    const ip = "198.51.100.64";
+    const invite = await mintInvite(ip, "Edit server", {
+      actions: ["read", "comments"],
+    });
+    const joined = await create(ip, {
+      name: "Edit Rest Bot",
+      inviteToken: invite.token,
+      scope: { actions: ["read"] },
+    });
+    const { id, pollToken } = (await joined.json()) as Body;
+    const { key } = (await (await poll(ip, id, pollToken)).json()) as Body;
+
+    const inside = await create(
+      ip,
+      { scope: { actions: ["read", "comments"] } },
+      key,
+    );
+    expect(inside.status).toBe(201);
+    expect(await inside.json()).toMatchObject({
+      kind: "scope_edit",
+      status: "approved",
+      invite: { id: invite.id, name: "Edit server" },
+      userCode: null,
+    });
+
+    const above = await create(
+      ip,
+      { scope: { actions: ["read", "comments", "issues"] } },
+      key,
+    );
+    expect(above.status).toBe(201);
+    expect(await above.json()).toMatchObject({
+      kind: "scope_edit",
+      status: "pending",
+      invite: null,
+      userCode: expect.stringMatching(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/),
+    });
   });
 });
 

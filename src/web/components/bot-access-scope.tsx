@@ -204,7 +204,12 @@ export function TrackerEditor({
   targetError?: string;
   actionError?: string;
 }) {
-  const label = request.kind === "signup" ? "Permissions" : "Final permissions";
+  const invite = request.kind === "invite";
+  const label = invite
+    ? "Ceiling"
+    : request.kind === "signup"
+      ? "Permissions"
+      : "Final permissions";
   const id = useId();
   const products = new Map(request.availableProducts.map((p) => [p.key, p]));
   const projects = new Map(
@@ -214,6 +219,12 @@ export function TrackerEditor({
     <section className="grid min-w-0 gap-4 lg:gap-5">
       <div>
         <h3 className="mb-2 text-base font-semibold">{label}</h3>
+        {invite && (
+          <p className="-mt-1 mb-2.5 text-xs text-muted-foreground lg:text-sm">
+            The most a bot can get by joining. A bot that asks for more comes to
+            you for a code.
+          </p>
+        )}
         <Segments
           label={label}
           value={level}
@@ -232,7 +243,7 @@ export function TrackerEditor({
             </>
           ) : level === "inbox" ? (
             "Inbox and messaging only. No product or project access."
-          ) : request.kind === "signup" ? (
+          ) : request.kind !== "scope_edit" ? (
             "Limit access to the products, projects, and actions checked below."
           ) : (
             `Review the products, projects and actions ${request.bot.name} requested.`

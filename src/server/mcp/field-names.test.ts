@@ -46,12 +46,13 @@ const readRouteFields = (spec: Spec, route: string) => {
       body = spec.components.schemas[body.$ref.split("/").pop() as string];
       if (body?.$ref) throw unreadable("a $ref to a $ref");
     }
-    // Only the authenticated branch of this REST route has an MCP counterpart.
+    // Only the scope-edit branch of this REST route has an MCP counterpart.
     if (route === "post /bot-access/requests") {
       expect(body).toEqual({
         anyOf: [
           { $ref: "#/components/schemas/BotAccessSignupRequest" },
           { $ref: "#/components/schemas/BotAccessScopeEditRequest" },
+          { $ref: "#/components/schemas/BotAccessInviteRequest" },
         ],
       });
       body = spec.components.schemas.BotAccessScopeEditRequest;

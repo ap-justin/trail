@@ -493,3 +493,252 @@ describe("web /api/web/bot-access routes", () => {
     expect(expDeny.headers.get("cache-control")).toBe("no-store");
   });
 });
+
+describe("web /api/web/bot-access/invites routes", () => {
+  const ip = "203.0.113.90";
+  const owned = (
+    method: string,
+    path: string,
+    json?: unknown,
+    cookie = ownerCookie,
+  ) =>
+    request(method, `/api/web/bot-access${path}`, {
+      key: null,
+      cookie,
+      headers: { "fly-client-ip": ip },
+      ...(json !== undefined ? { json } : {}),
+    });
+  const create = (json: unknown) =>
+    request("POST", "/api/v1/bot-access/requests", {
+      key: null,
+      headers: { "fly-client-ip": ip },
+      json,
+    });
+  const poll = async (created: Body) =>
+    (await (
+      await request("POST", "/api/v1/bot-access/poll", {
+        key: null,
+        headers: { "fly-client-ip": ip },
+        json: { id: created.id, pollToken: created.pollToken },
+      })
+    ).json()) as Body;
+
+  // an invite asked for, accepted on the web with edited settings, and claimed
+  async function webInvite(name: string) {
+    const created = (await (
+      await create({
+        invite: { name: "Asked name", maxBots: 50 },
+        scope: { products: [prodA.key], actions: ["read", "issues"] },
+      })
+    ).json()) as Body;
+
+    const view = await owned("GET", `/requests/${created.id}`);
+    expect(view.status).toBe(200);
+    expect(await view.json()).toMatchObject({
+      kind: "invite",
+      status: "pending",
+      bot: { id: null, name: "Asked name" },
+      invite: null,
+      inviteSettings: { name: "Asked name", maxBots: 50, expiresInDays: 30 },
+    });
+
+    const approved = await owned("POST", `/requests/${created.id}/approve`, {
+      userCode: created.userCode,
+      scope: { products: [prodA.key], actions: ["read"] },
+      invite: { name, maxBots: 3, expiresInDays: 14 },
+    });
+    expect(approved.status).toBe(200);
+    expect(await approved.json()).toMatchObject({
+      status: "approved",
+      approvedName: name,
+      approvedScope: { products: [prodA.key], actions: ["read"] },
+      inviteSettings: { name, maxBots: 3, expiresInDays: 14 },
+    });
+    const claimed = await poll(created);
+    expect(claimed.kind).toBe("invite");
+    const invite = claimed.invite as Body;
+
+    // once claimed, the token is in that poll response alone: not in the owner's view of the
+    // request, and not in the owner's list or in an edit's response
+    const carriesToken = (text: string) =>
+      text.includes(invite.token) || text.includes(invite.token.slice(19));
+    expect(carriesToken(JSON.stringify(claimed))).toBe(true);
+    const after = await owned("GET", `/requests/${created.id}`);
+    expect(after.status).toBe(200);
+    expect(carriesToken(await after.text())).toBe(false);
+    const listed = await owned("GET", "/invites");
+    expect(carriesToken(await listed.text())).toBe(false);
+    const edited = await owned("PATCH", `/invites/${invite.id}`, {});
+    expect(edited.status).toBe(200);
+    expect(carriesToken(await edited.text())).toBe(false);
+    return invite;
+  }
+
+  async function join(token: string, name: string) {
+    // asks above the ceiling: the join clips it to read
+    const res = await create({
+      name,
+      inviteToken: token,
+      scope: { products: [prodA.key], actions: ["read", "issues"] },
+    });
+    expect(res.status).toBe(201);
+    const claimed = await poll((await res.json()) as Body);
+    return { key: claimed.key as string, botId: claimed.bot.id as string };
+  }
+
+  test("only the owner reaches the invite routes", async () => {
+    const anon = await request("GET", "/api/web/bot-access/invites", {
+      key: null,
+    });
+    expect(anon.status).toBe(401);
+    expect(anon.headers.get("cache-control")).toBe("no-store");
+    for (const [method, path] of [
+      ["GET", "/invites"],
+      ["PATCH", "/invites/any"],
+      ["POST", "/invites/any/revoke"],
+      ["POST", "/invites/any/revoke-keys"],
+      ["POST", "/invites/any/keys/0000aaaa/revoke"],
+    ] as const) {
+      const res = await owned(
+        method,
+        path,
+        method === "PATCH" ? {} : undefined,
+        memberCookie,
+      );
+      expect(res.status, `${method} ${path}`).toBe(403);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+    }
+  });
+
+  test("the owner lists invites with their bots, edits them, revokes keys and revokes the invite", async () => {
+    const invite = await webInvite("Ops server");
+    const first = await join(invite.token, "Ops Bot One");
+    const second = await join(invite.token, "Ops Bot Two");
+
+    const list = await owned("GET", "/invites");
+    expect(list.status).toBe(200);
+    expect(list.headers.get("cache-control")).toBe("no-store");
+    const listText = await list.text();
+    // the list never carries a token or a key
+    expect(listText.includes(invite.token)).toBe(false);
+    expect(listText.includes(first.key)).toBe(false);
+    const { invites } = JSON.parse(listText) as Body;
+    const listed = invites.find((i: Body) => i.id === invite.id);
+    expect(listed).toMatchObject({
+      name: "Ops server",
+      tokenPrefix: invite.tokenPrefix,
+      ceiling: { products: [prodA.key], actions: ["read"] },
+      maxBots: 3,
+      joinedCount: 2,
+      revokedAt: null,
+      keysRevokedAt: null,
+      state: "active",
+    });
+    expect(listed.bots.map((b: Body) => b.name)).toEqual([
+      "Ops Bot One",
+      "Ops Bot Two",
+    ]);
+    expect(listed.bots[0]).toMatchObject({
+      actorId: first.botId,
+      keyPrefix: first.key.slice(6, 14),
+      revokedAt: null,
+      scope: { products: [prodA.key], actions: ["read"] },
+    });
+
+    // edits: a lower limit fills it, null lifts it, a past expiry ends it
+    const filled = await owned("PATCH", `/invites/${invite.id}`, {
+      maxBots: 2,
+    });
+    expect(filled.status).toBe(200);
+    expect(await filled.json()).toMatchObject({ maxBots: 2, state: "full" });
+    const lifted = await owned("PATCH", `/invites/${invite.id}`, {
+      maxBots: null,
+    });
+    expect(await lifted.json()).toMatchObject({
+      maxBots: null,
+      state: "active",
+    });
+    const past = new Date(clockMs - 60_000).toISOString();
+    const ended = await owned("PATCH", `/invites/${invite.id}`, {
+      expiresAt: past,
+    });
+    expect(await ended.json()).toMatchObject({
+      expiresAt: past,
+      state: "expired",
+    });
+    const future = new Date(clockMs + 86_400_000).toISOString();
+    await owned("PATCH", `/invites/${invite.id}`, { expiresAt: future });
+    const badEdit = await owned("PATCH", `/invites/${invite.id}`, {
+      maxBots: 0,
+      extra: true,
+    });
+    expect(badEdit.status).toBe(422);
+    expect((await owned("PATCH", "/invites/missing", {})).status).toBe(404);
+
+    // one bot's key, then a key from elsewhere is not this invite's
+    const one = await owned(
+      "POST",
+      `/invites/${invite.id}/keys/${first.key.slice(6, 14)}/revoke`,
+    );
+    expect(one.status).toBe(200);
+    const afterOne = (await one.json()) as Body;
+    expect(
+      afterOne.bots.find((b: Body) => b.actorId === first.botId).revokedAt,
+    ).toEqual(expect.any(String));
+    const stranger = createBot(db, "Stranger Key Bot");
+    const notHere = await owned(
+      "POST",
+      `/invites/${invite.id}/keys/${stranger.key.slice(6, 14)}/revoke`,
+    );
+    expect(notHere.status).toBe(404);
+
+    // every remaining key, then the invite itself, twice
+    const all = await owned("POST", `/invites/${invite.id}/revoke-keys`);
+    expect(all.status).toBe(200);
+    const allBody = (await all.json()) as Body;
+    expect(allBody.revoked).toBe(1);
+    expect(allBody.invite.keysRevokedAt).toEqual(expect.any(String));
+    const authed = await request("GET", "/api/v1/whoami", { key: second.key });
+    expect(authed.status).toBe(401);
+
+    const revoked = await owned("POST", `/invites/${invite.id}/revoke`);
+    expect(revoked.status).toBe(200);
+    const revokedBody = (await revoked.json()) as Body;
+    expect(revokedBody.state).toBe("revoked");
+    const again = await owned("POST", `/invites/${invite.id}/revoke`);
+    expect(again.status).toBe(200);
+    expect(((await again.json()) as Body).revokedAt).toBe(
+      revokedBody.revokedAt,
+    );
+    expect((await owned("POST", "/invites/missing/revoke")).status).toBe(404);
+
+    const refused = await create({
+      name: "Too Late Bot",
+      inviteToken: invite.token,
+    });
+    expect(refused.status).toBe(410);
+  });
+
+  test("invite settings only go with an invite request, and an invite request takes no bot name", async () => {
+    const created = (await (
+      await create({
+        invite: { name: "Named once" },
+        scope: { actions: ["read"] },
+      })
+    ).json()) as Body;
+    const renamed = await owned("POST", `/requests/${created.id}/approve`, {
+      userCode: created.userCode,
+      name: "Bot name",
+    });
+    expect(renamed.status).toBe(422);
+
+    const signup = (await (
+      await create({ name: "Plain Signup Bot" })
+    ).json()) as Body;
+    const withInvite = await owned("POST", `/requests/${signup.id}/approve`, {
+      userCode: signup.userCode,
+      invite: { maxBots: 2 },
+    });
+    expect(withInvite.status).toBe(422);
+  });
+});

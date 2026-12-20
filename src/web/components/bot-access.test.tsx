@@ -50,6 +50,8 @@ function setup(
       { id: "extra", name: "Helper", title: null },
       { id: "other", name: "Pat", title: "Designer" },
     ],
+    invite: null,
+    inviteSettings: null,
     ...changes,
   };
   const onApprove = vi.fn();

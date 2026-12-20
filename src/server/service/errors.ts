@@ -20,6 +20,17 @@ export class ForbiddenScopeError extends ServiceError {
   override readonly name = "ForbiddenScopeError";
 }
 
+/** A credential sent in the body (not the Authorization header) that matches nothing. */
+export class UnauthorizedError extends ServiceError {
+  override readonly name = "UnauthorizedError";
+  constructor(
+    message: string,
+    readonly code: string = "unauthorized",
+  ) {
+    super(message);
+  }
+}
+
 export class NotFoundError extends ServiceError {
   readonly code = "not_found";
   override readonly name = "NotFoundError";
@@ -48,8 +59,13 @@ export class GoneError extends ServiceError {
 
 /** The write collides with what already exists: a row holding a unique value, or a count at its limit. */
 export class ConflictError extends ServiceError {
-  readonly code = "conflict";
   override readonly name = "ConflictError";
+  constructor(
+    message: string,
+    readonly code: string = "conflict",
+  ) {
+    super(message);
+  }
 }
 
 /** A reply to a message whose sender asked for none. */

@@ -88,6 +88,8 @@ describe("bot-access signup flow", () => {
       { now, publicUrl: "https://trail.example.com/" },
     );
     expect(created.kind).toBe("signup");
+    expect(created.status).toBe("pending");
+    expect(created.invite).toBeNull();
     expect(created.userCode).toMatch(
       /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{4}$/,
     );
@@ -142,6 +144,8 @@ describe("bot-access signup flow", () => {
       availableBots: expect.arrayContaining([
         { id: seederId, name: "seeder", title: null },
       ]),
+      invite: null,
+      inviteSettings: null,
     });
     expect(ownerView.availableBots.some((bot) => bot.id === ownerId)).toBe(
       false,
@@ -232,7 +236,11 @@ describe("bot-access signup flow", () => {
         messaging: { mode: "send", peers: "scoped", bots: [] },
       },
     });
-    if (claimed.status !== "approved" || !claimed.key) {
+    if (
+      claimed.status !== "approved" ||
+      claimed.kind === "invite" ||
+      !claimed.key
+    ) {
       throw new Error("expected approved key");
     }
     expect(authenticateKey(db, claimed.key)?.scope).toEqual({
@@ -316,7 +324,11 @@ describe("bot-access signup flow", () => {
       { id: created.id, pollToken: created.pollToken },
       { now },
     );
-    if (claimed.status !== "approved" || !claimed.key) {
+    if (
+      claimed.status !== "approved" ||
+      claimed.kind === "invite" ||
+      !claimed.key
+    ) {
       throw new Error("expected approved key");
     }
     expect(claimed.scope.messaging.bots).toEqual([
@@ -352,7 +364,7 @@ describe("bot-access signup flow", () => {
     );
     approveBotAccessRequest(
       db,
-      { id: edit.id, ownerActorId: ownerId, userCode: edit.userCode },
+      { id: edit.id, ownerActorId: ownerId, userCode: edit.userCode as string },
       { now },
     );
     const edited = authenticateKey(db, claimed.key);
@@ -401,7 +413,11 @@ describe("bot-access signup flow", () => {
       { id: open.id, pollToken: open.pollToken },
       { now },
     );
-    if (openClaimed.status !== "approved" || !openClaimed.key) {
+    if (
+      openClaimed.status !== "approved" ||
+      openClaimed.kind === "invite" ||
+      !openClaimed.key
+    ) {
       throw new Error("expected approved key");
     }
     const openKey = authenticateKey(db, openClaimed.key);
@@ -450,7 +466,7 @@ describe("bot-access signup flow", () => {
     renameBot(db, peer.id, "Keep Peer Renamed");
     const approvedView = approveBotAccessRequest(
       db,
-      { id: req.id, ownerActorId: ownerId, userCode: req.userCode },
+      { id: req.id, ownerActorId: ownerId, userCode: req.userCode as string },
       { now },
     );
     expect(approvedView.approvedScope?.messaging).toEqual({
@@ -518,7 +534,7 @@ describe("bot-access signup flow", () => {
       {
         id: req.id,
         ownerActorId: ownerId,
-        userCode: req.userCode,
+        userCode: req.userCode as string,
         scope: {
           products: ["BGP", "TRL"],
           actions: ["read", "issues", "comments"],
@@ -580,7 +596,7 @@ describe("bot-access signup flow", () => {
         {
           id: doomedReq.id,
           ownerActorId: ownerId,
-          userCode: doomedReq.userCode,
+          userCode: doomedReq.userCode as string,
         },
         { now },
       ),
@@ -607,7 +623,7 @@ describe("bot-access signup flow", () => {
       { id: joined.id, pollToken: joined.pollToken },
       { now },
     );
-    if (joinedClaim.status !== "approved") {
+    if (joinedClaim.status !== "approved" || joinedClaim.kind === "invite") {
       throw new Error("expected approved claim");
     }
     const claimedView = getBotAccessRequestForOwner(db, joined.id, { now });
@@ -638,7 +654,11 @@ describe("bot-access signup flow", () => {
     );
     approveBotAccessRequest(
       db,
-      { id: editReq.id, ownerActorId: ownerId, userCode: editReq.userCode },
+      {
+        id: editReq.id,
+        ownerActorId: ownerId,
+        userCode: editReq.userCode as string,
+      },
       { now },
     );
     nowMs += 11 * 60_000;

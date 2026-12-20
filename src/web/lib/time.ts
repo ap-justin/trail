@@ -99,3 +99,35 @@ export function formatDate(ymd: string, now: Date): string {
   const [year = 0, month = 1, day = 1] = ymd.split("-").map(Number);
   return formatDay(new Date(year, month - 1, day), now);
 }
+
+/** `Jan 19, 2027`, always with the year. */
+export function formatFullDay(date: Date): string {
+  return monthDayYear.format(date);
+}
+
+const time = new Intl.DateTimeFormat("en-US", {
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+/** `Dec 2, 9:41 AM`: the day by `formatDay`'s rule, then a 12-hour time. */
+export function formatDayTime(iso: string, now: Date): string {
+  const date = new Date(iso);
+  return `${formatDay(date, now)}, ${time.format(date)}`;
+}
+
+/** The viewer's calendar date of `date` as `YYYY-MM-DD`, the value a date input holds. */
+export function localYmd(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** The last millisecond of a `YYYY-MM-DD` in the viewer's time zone, as ISO 8601 with its offset. */
+export function endOfLocalDay(ymd: string): string {
+  const [year = 0, month = 1, day = 1] = ymd.split("-").map(Number);
+  const end = new Date(year, month - 1, day, 23, 59, 59, 999);
+  const offset = -end.getTimezoneOffset();
+  const pad = (n: number) => String(Math.floor(Math.abs(n))).padStart(2, "0");
+  const sign = offset >= 0 ? "+" : "-";
+  return `${ymd}T23:59:59.999${sign}${pad(offset / 60)}:${pad(offset % 60)}`;
+}

@@ -7,6 +7,7 @@ import type {
   PeopleView,
   PersonView,
   SearchView,
+  ServerInviteView,
   WebConversationPageView,
   WebItemListView,
   WebItemRowView,
@@ -89,6 +90,7 @@ const query = (params: Record<string, string | number | null | undefined>) => {
 const web = (path: string) => `/api/web${path}`;
 const seg = encodeURIComponent;
 const accessRequest = (id: string) => web(`/bot-access/requests/${seg(id)}`);
+const serverInvite = (id: string) => web(`/bot-access/invites/${seg(id)}`);
 
 export type FeedFilter = {
   actor: string | null;
@@ -189,6 +191,25 @@ export const api = {
     request<BotAccessOwnerRequestView>(
       `${accessRequest(id)}/deny`,
       json("POST", {}),
+    ),
+  serverInvites: () =>
+    request<{ invites: ServerInviteView[] }>(web("/bot-access/invites")),
+  /** `expiresAt`: an ISO time with offset; `maxBots`: null for no limit. */
+  updateServerInvite: (
+    id: string,
+    body: { expiresAt?: string; maxBots?: number | null },
+  ) => request<ServerInviteView>(serverInvite(id), json("PATCH", body)),
+  revokeServerInvite: (id: string) =>
+    request<ServerInviteView>(`${serverInvite(id)}/revoke`, { method: "POST" }),
+  revokeServerInviteKeys: (id: string) =>
+    request<{ revoked: number; invite: ServerInviteView }>(
+      `${serverInvite(id)}/revoke-keys`,
+      { method: "POST" },
+    ),
+  revokeServerInviteKey: (id: string, keyPrefix: string) =>
+    request<ServerInviteView>(
+      `${serverInvite(id)}/keys/${seg(keyPrefix)}/revoke`,
+      { method: "POST" },
     ),
   people: () => request<PeopleView>(web("/people")),
   invite: (invite: { username: string; products: string[] }) =>

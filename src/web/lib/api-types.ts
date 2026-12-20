@@ -12,6 +12,7 @@ export type {
   PersonView,
   ProjectProgress,
   SearchView,
+  ServerInviteView,
   WebActorView,
   WebConversationPageView,
   WebConversationView,
