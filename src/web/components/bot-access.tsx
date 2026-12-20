@@ -10,7 +10,7 @@ import {
   ServerIcon,
 } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
-import { AppLink } from "@/components/app-link";
+import { AppLink, textLinkFocus } from "@/components/app-link";
 import {
   BotAvatar,
   explicitIds,
@@ -442,7 +442,10 @@ function Approved({
               Approved through invite{" "}
               <AppLink
                 href={paths.serverInvites}
-                className="font-medium text-foreground underline underline-offset-2"
+                className={cn(
+                  textLinkFocus,
+                  "font-medium text-foreground underline underline-offset-2",
+                )}
               >
                 {via.name}
               </AppLink>
