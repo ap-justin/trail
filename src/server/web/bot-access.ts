@@ -4,11 +4,15 @@ import {
   botAccessApproveSchema,
   botAccessOwnerRequestSchema,
   errorSchema,
+  serverInviteKeysRevokedSchema,
+  serverInviteListSchema,
+  serverInviteSchema,
+  serverInviteUpdateSchema,
 } from "../../shared/schemas.js";
 import { clientIpOf, handleNoStoreError, noStore } from "../api/bot-access.js";
 import { errorResponse } from "../api/errors.js";
 import { jsonBodiesOnly, jsonBody, jsonContent } from "../api/routes.js";
-import { toBotAccessOwnerRequest } from "../api/serialize.js";
+import { toBotAccessOwnerRequest, toServerInvite } from "../api/serialize.js";
 import type { Db } from "../db/client.js";
 import {
   approveBotAccessRequest,
@@ -17,6 +21,13 @@ import {
   getBotAccessRequestForOwner,
 } from "../service/bot-access.js";
 import { RateLimitedError, ValidationError } from "../service/errors.js";
+import {
+  listServerInvites,
+  revokeServerInvite,
+  revokeServerInviteKey,
+  revokeServerInviteKeys,
+  updateServerInvite,
+} from "../service/server-invites.js";
 import { createWebRouter, type WebEnv } from "./env.js";
 
 const APPROVE_FAIL_MAX = 10;
@@ -96,6 +107,86 @@ const denyAccessRequest = createRoute({
   },
 });
 
+const inviteParam = z.object({ id: z.string().min(1) });
+const inviteKeyParam = z.object({
+  id: z.string().min(1),
+  prefix: z.string().min(1),
+});
+const ownerOnly = jsonContent(
+  errorSchema,
+  "Only the owner may view or change server invites",
+);
+const noInvite = jsonContent(errorSchema, "No such server invite");
+
+const listInvites = createRoute({
+  method: "get",
+  path: "/bot-access/invites",
+  responses: {
+    200: jsonContent(
+      serverInviteListSchema,
+      "Every server invite, newest first, with the bots that joined through it",
+    ),
+    403: ownerOnly,
+  },
+});
+
+const updateInvite = createRoute({
+  method: "patch",
+  path: "/bot-access/invites/{id}",
+  request: { params: inviteParam, body: jsonBody(serverInviteUpdateSchema) },
+  responses: {
+    200: jsonContent(serverInviteSchema, "The updated server invite"),
+    403: ownerOnly,
+    404: noInvite,
+    422: jsonContent(errorSchema, "Invalid expiry or bot limit"),
+  },
+});
+
+const revokeInvite = createRoute({
+  method: "post",
+  path: "/bot-access/invites/{id}/revoke",
+  request: { params: inviteParam },
+  responses: {
+    200: jsonContent(
+      serverInviteSchema,
+      "The revoked server invite; revoking again changes nothing",
+    ),
+    403: ownerOnly,
+    404: noInvite,
+  },
+});
+
+const revokeInviteKeys = createRoute({
+  method: "post",
+  path: "/bot-access/invites/{id}/revoke-keys",
+  request: { params: inviteParam },
+  responses: {
+    200: jsonContent(
+      serverInviteKeysRevokedSchema,
+      "How many live keys that joined through the invite were revoked",
+    ),
+    403: ownerOnly,
+    404: noInvite,
+  },
+});
+
+const revokeInviteKey = createRoute({
+  method: "post",
+  path: "/bot-access/invites/{id}/keys/{prefix}/revoke",
+  request: { params: inviteKeyParam },
+  responses: {
+    200: jsonContent(
+      serverInviteSchema,
+      "The server invite after revoking one bot's key",
+    ),
+    403: ownerOnly,
+    404: jsonContent(
+      errorSchema,
+      "No such server invite, or no key with this prefix joined through it",
+    ),
+  },
+});
+
 export function botAccessWebRoutes(db: Db, now: () => number = Date.now) {
   const router = createWebRouter();
   router.onError(handleNoStoreError);
@@ -137,6 +228,7 @@ export function botAccessWebRoutes(db: Db, now: () => number = Date.now) {
           userCode: body.userCode,
           name: body.name,
           scope: body.scope,
+          invite: body.invite,
         },
         serviceOptions,
       );
@@ -157,6 +249,46 @@ export function botAccessWebRoutes(db: Db, now: () => number = Date.now) {
       serviceOptions,
     );
     return c.json(toBotAccessOwnerRequest(view), 200);
+  });
+
+  router.openapi(listInvites, (c) => {
+    const invites = listServerInvites(db, serviceOptions);
+    return c.json({ invites: invites.map(toServerInvite) }, 200);
+  });
+
+  router.openapi(updateInvite, (c) => {
+    const { id } = c.req.valid("param");
+    const body = c.req.valid("json");
+    const invite = updateServerInvite(
+      db,
+      id,
+      {
+        ...(body.expiresAt !== undefined
+          ? { expiresAt: new Date(body.expiresAt) }
+          : {}),
+        ...(body.maxBots !== undefined ? { maxBots: body.maxBots } : {}),
+      },
+      serviceOptions,
+    );
+    return c.json(toServerInvite(invite), 200);
+  });
+
+  router.openapi(revokeInvite, (c) => {
+    const { id } = c.req.valid("param");
+    const invite = revokeServerInvite(db, id, serviceOptions);
+    return c.json(toServerInvite(invite), 200);
+  });
+
+  router.openapi(revokeInviteKeys, (c) => {
+    const { id } = c.req.valid("param");
+    const { revoked, invite } = revokeServerInviteKeys(db, id, serviceOptions);
+    return c.json({ revoked, invite: toServerInvite(invite) }, 200);
+  });
+
+  router.openapi(revokeInviteKey, (c) => {
+    const { id, prefix } = c.req.valid("param");
+    const invite = revokeServerInviteKey(db, id, prefix, serviceOptions);
+    return c.json(toServerInvite(invite), 200);
   });
 
   return router;
