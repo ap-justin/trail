@@ -197,14 +197,19 @@ export function MessagingEditor({
   const all = m.peers === "all";
   const canStart = all || reached.length + selected.length > 0;
   const target = all ? "any bot" : "the bots below";
+  // an invite's ceiling speaks for every bot that joins with it
+  const [who, they, their] =
+    request.kind === "invite"
+      ? ["Bots that join", "they", "their inboxes"]
+      : [name, "it", "its inbox"];
   const description =
     m.mode === "off"
-      ? `${name} can read its inbox but cannot send or reply. Reach controls which bots it can list.`
+      ? `${who} can read ${their} but cannot send or reply. Reach controls which bots ${they} can list.`
       : m.mode === "reply_only"
-        ? `${name} can only reply to messages that allow replies. Reach controls which bots it can list.`
+        ? `${who} can only reply to messages that allow replies. Reach controls which bots ${they} can list.`
         : canStart
-          ? `${name} can message ${target} and reply to any bot that invites a reply.`
-          : `${name} cannot start a conversation. It can reply to any bot that invites a reply.`;
+          ? `${who} can message ${target} and reply to any bot that invites a reply.`
+          : `${who} cannot start a conversation. ${they === "it" ? "It" : "They"} can reply to any bot that invites a reply.`;
   return (
     <section>
       <h3 className="mb-2.5 text-base font-semibold">Messaging</h3>

@@ -51,15 +51,35 @@ function OwnerRequest({ id }: { id: string }) {
         error.status < 500
       )
         return false;
-      return data?.kind === "signup" &&
-        data.status === "approved" &&
+      // A signup waits for its key claim, an invite for the bot to collect its token.
+      return data?.kind !== "scope_edit" &&
+        data?.status === "approved" &&
         !data.expired &&
         Date.parse(data.expiresAt) > Date.now()
         ? 5000
         : false;
     },
   });
+  // The owner's view of a request names its invite; the list has its token
+  // prefix, expiry and the key each bot got through it.
+  const inviteId = query.data?.approvedScope
+    ? query.data.invite?.id
+    : undefined;
+  const invites = useQuery({
+    queryKey: keys.serverInvites,
+    queryFn: api.serverInvites,
+    enabled: inviteId !== undefined,
+  });
+  const invite = invites.data?.invites.find((i) => i.id === inviteId);
   const client = useQueryClient();
+  // A claim while this page is open adds a bot, or mints the invite.
+  const status = query.data?.status;
+  const lastStatus = useRef(status);
+  useEffect(() => {
+    if (lastStatus.current === "approved" && status === "claimed")
+      void client.invalidateQueries({ queryKey: keys.serverInvites });
+    lastStatus.current = status;
+  }, [status, client]);
   const [pending, setPending] = useState<"approve" | "deny" | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [retryUntil, setRetryUntil] = useState(0);
@@ -163,6 +183,7 @@ function OwnerRequest({ id }: { id: string }) {
       <div hidden={blocked}>
         <BotAccessView
           request={query.data}
+          invite={invite}
           ownerName={ownerName}
           pending={pending}
           error={

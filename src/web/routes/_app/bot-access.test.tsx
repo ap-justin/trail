@@ -4,7 +4,13 @@ import { HttpResponse, http } from "msw";
 import { expect, test, vi } from "vitest";
 import type { BotAccessOwnerRequestView } from "@/lib/api-types";
 import { keys } from "@/lib/queries";
-import { notFound, renderApp, signedInAs } from "@/test/app";
+import {
+  notFound,
+  renderApp,
+  serveServerInvites,
+  signedInAs,
+} from "@/test/app";
+import { serverInvite } from "@/test/fixtures";
 import { server } from "@/test/server";
 
 const path = "/bot-access/request-one";
@@ -71,6 +77,8 @@ function signup(): BotAccessOwnerRequestView {
     availableBots: [],
     availableProducts: [],
     availableProjects: [],
+    invite: null,
+    inviteSettings: null,
   };
 }
 
@@ -515,6 +523,161 @@ test.each(["claimed", "expired"] as const)(
       expect(reads).toBe(2);
     } finally {
       vi.useRealTimers();
+    }
+  },
+);
+
+function inviteRequest(): BotAccessOwnerRequestView {
+  const view = signup();
+  return {
+    ...view,
+    kind: "invite",
+    bot: { ...view.bot, name: "Better Giving server", label: null },
+    requestedScope: {
+      products: ["TRL"],
+      projects: [],
+      actions: ["read", "issues"],
+      messaging: { mode: "reply_only", peers: "scoped", bots: [] },
+    },
+    availableProducts: [
+      { key: "TRL", kind: "product", name: "trail", ownerId: "otto" },
+      { key: "BGP", kind: "product", name: "Platform", ownerId: "otto" },
+    ],
+    inviteSettings: {
+      name: "Better Giving server",
+      maxBots: 10,
+      expiresInDays: 30,
+    },
+  };
+}
+
+test("a pending invite request is seeded from its settings and approves the edited invite", async () => {
+  signedInAs("owner");
+  const view = inviteRequest();
+  const writes: unknown[] = [];
+  server.use(
+    http.get(endpoint, () => HttpResponse.json(view)),
+    http.post(`${endpoint}/approve`, async ({ request }) => {
+      writes.push(await request.json());
+      return HttpResponse.json({
+        ...view,
+        status: "approved",
+        approvedName: "Better Giving server",
+        approvedScope: view.requestedScope,
+        inviteSettings: { ...view.inviteSettings, maxBots: 5 },
+        decidedAt: new Date().toISOString(),
+      });
+    }),
+  );
+  renderApp(path);
+  const user = userEvent.setup();
+  const name = await screen.findByLabelText("Invite name");
+  expect(name).toHaveValue("Better Giving server");
+  const maxBots = screen.getByRole("spinbutton", { name: "Max bots" });
+  expect(maxBots).toHaveValue(10);
+  const days = screen.getByRole("spinbutton", { name: "Expires after" });
+  expect(days).toHaveValue(30);
+  const ends = new Date(Date.now() + 30 * 86_400_000).toLocaleDateString(
+    "en-US",
+    { month: "short", day: "numeric", year: "numeric" },
+  );
+  expect(screen.getByText(`1 to 365 days. Ends ${ends}.`)).toBeVisible();
+  expect(screen.queryByLabelText("Bot display name")).toBeNull();
+  await user.clear(maxBots);
+  await user.type(maxBots, "5");
+  await user.type(screen.getByLabelText("Verification code"), "ABCD-EFGH");
+  await user.click(screen.getByRole("button", { name: "Approve invite" }));
+  await screen.findByRole("heading", {
+    name: "Invite approved for Better Giving server",
+  });
+  expect(writes).toEqual([
+    {
+      userCode: "ABCD-EFGH",
+      scope: {
+        products: ["TRL"],
+        projects: [],
+        actions: ["read", "issues"],
+        messaging: { mode: "reply_only", peers: "scoped", bots: [] },
+      },
+      invite: { name: "Better Giving server", maxBots: 5, expiresInDays: 30 },
+    },
+  ]);
+});
+
+test("an approved invite shows its token prefix and links to the invite list", async () => {
+  signedInAs("owner");
+  const view = inviteRequest();
+  serveServerInvites([serverInvite()]);
+  server.use(
+    http.get(endpoint, () =>
+      HttpResponse.json({
+        ...view,
+        status: "claimed",
+        approvedName: view.bot.name,
+        approvedScope: view.requestedScope,
+        decidedAt: new Date().toISOString(),
+        invite: { id: "invite-one", name: "Better Giving server" },
+      }),
+    ),
+  );
+  renderApp(path);
+  await screen.findByRole("heading", {
+    name: "Invite approved for Better Giving server",
+  });
+  expect(screen.getByText("Sent to the bot that asked")).toBeVisible();
+  expect(await screen.findByText("trail_inv_0a1b2c3d")).toBeVisible();
+  expect(
+    screen.getByRole("link", { name: "View server invites" }),
+  ).toHaveAttribute("href", "/people/invites");
+});
+
+test.each([
+  ["clipped", ["TRL", "BGP"], true],
+  ["inside the ceiling", ["TRL"], false],
+] as const)(
+  "a signup approved through an invite names it, and lists what it didn't grant when %s",
+  async (_, requested, clipped) => {
+    signedInAs("owner");
+    const view = signup();
+    serveServerInvites([serverInvite()]);
+    const scope = (products: string[]) => ({
+      products,
+      projects: [],
+      actions: ["read" as const],
+      messaging: { mode: "send" as const, peers: "scoped" as const, bots: [] },
+    });
+    server.use(
+      http.get(endpoint, () =>
+        HttpResponse.json({
+          ...view,
+          status: "claimed",
+          bot: { ...view.bot, id: "ada", name: "Ada" },
+          requestedScope: scope([...requested]),
+          approvedName: "Ada",
+          approvedScope: scope(["TRL"]),
+          availableProducts: [
+            { key: "TRL", kind: "product", name: "trail", ownerId: "otto" },
+            { key: "BGP", kind: "product", name: "Platform", ownerId: "otto" },
+          ],
+          decidedAt: new Date().toISOString(),
+          invite: { id: "invite-one", name: "Better Giving server" },
+        }),
+      ),
+    );
+    renderApp(path);
+    await screen.findByRole("heading", { name: "Access approved for Ada" });
+    expect(screen.getByText(/^Approved through invite/)).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "Better Giving server" }),
+    ).toHaveAttribute("href", "/people/invites");
+    expect(screen.queryByText(/Approved by/)).toBeNull();
+    expect(await screen.findByText("trail_2222bbbb")).toBeVisible();
+    if (clipped) {
+      const row = screen.getByText("Not granted").nextElementSibling;
+      expect(row).toHaveTextContent("Platform BGP");
+      expect(row).toHaveTextContent("Outside the invite’s ceiling");
+    } else {
+      expect(screen.queryByText("Not granted")).toBeNull();
     }
   },
 );

@@ -7,6 +7,7 @@ import {
   type LucideIcon,
   MinusIcon,
   PlusIcon,
+  ServerIcon,
 } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
@@ -32,9 +33,16 @@ import type {
   BotAccessApproveRequest,
   BotAccessOwnerRequestView as RequestView,
   BotAccessScopeView as Scope,
+  ServerInviteView,
 } from "@/lib/api-types";
 import { paths } from "@/lib/paths";
-import { formatRelative } from "@/lib/time";
+import {
+  daysUntil,
+  formatDayTime,
+  formatFullDay,
+  formatRelative,
+  localYmd,
+} from "@/lib/time";
 import { useMinuteClock } from "@/lib/use-minute-clock";
 import { cn } from "@/lib/utils";
 
@@ -46,6 +54,8 @@ type Props = {
   onApprove: (body: BotAccessApproveRequest) => void;
   onDeny: () => void;
   onClearError: () => void;
+  /** The server invite behind the request, from the owner's invite list, once loaded. */
+  invite?: ServerInviteView;
 };
 
 function focusResult(element: HTMLElement | null) {
@@ -138,44 +148,315 @@ function Details({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function Approved({
+export function ServerMark() {
+  return (
+    <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+      <ServerIcon aria-hidden="true" className="size-4.5" />
+    </span>
+  );
+}
+
+function Note({ title, children }: { title?: string; children: ReactNode }) {
+  return (
+    <div className="rounded-xl bg-muted p-3 text-xs text-muted-foreground">
+      {title && <h4 className="mb-1 font-medium text-foreground">{title}</h4>}
+      {children}
+    </div>
+  );
+}
+
+function TokenNote({ mobile = false }: { mobile?: boolean }) {
+  return (
+    <Note title={mobile ? undefined : "Invite token"}>
+      The token goes to the bot that asked, which shares it with bots on its
+      server. You see only its first characters.
+    </Note>
+  );
+}
+
+/** `in 10 days`, `in 1 day`, or `today`, by the viewer's calendar. */
+function inDays(iso: string, now: Date) {
+  const days = daysUntil(localYmd(new Date(iso)), now);
+  if (days <= 0) return "today";
+  return `in ${days} ${days === 1 ? "day" : "days"}`;
+}
+
+const detailsList =
+  "grid grid-cols-[--spacing(24)_minmax(0,1fr)] gap-y-2.5 rounded-xl border p-3.5 lg:grid-cols-[--spacing(30)_minmax(0,1fr)] lg:gap-y-3 lg:px-5 lg:py-4";
+
+function productName(request: RequestView, key: string) {
+  return (
+    <div key={key}>
+      {request.availableProducts.find((p) => p.key === key)?.name}{" "}
+      <KeyPill>{key}</KeyPill>
+    </div>
+  );
+}
+
+function projectName(request: RequestView, slug: string) {
+  return (
+    <div key={slug}>
+      {request.availableProjects.find((p) => p.slug === slug)?.name}{" "}
+      <span className="font-mono text-xs text-muted-foreground">{slug}</span>
+    </div>
+  );
+}
+
+function ScopeDetails({
+  request,
+  scope,
+}: {
+  request: RequestView;
+  scope: Scope;
+}) {
+  return (
+    <>
+      {!scope.inboxOnly && (
+        <>
+          <Details label="Products">
+            {scope.products === null
+              ? "All products"
+              : scope.products.length
+                ? scope.products.map((key) => productName(request, key))
+                : "None"}
+          </Details>
+          <Details label="Projects">
+            {scope.projects === null
+              ? "All projects"
+              : scope.projects.length
+                ? scope.projects.map((slug) => projectName(request, slug))
+                : "None"}
+          </Details>
+          <Details label="Actions">
+            <span className="font-mono text-xs">
+              {scope.actions?.join(", ") ?? "All actions"}
+            </span>
+          </Details>
+        </>
+      )}
+      <Details label="Messaging">{messagingSummary(request, scope)}</Details>
+    </>
+  );
+}
+
+/** What the request asked for that the invite's ceiling cut from the approved scope. */
+function notGranted(request: RequestView, scope: Scope): ReactNode[] {
+  const asked = request.requestedScope;
+  if (asked.inboxOnly) return [];
+  if (scope.inboxOnly) return [<div key="all">Product and project access</div>];
+  const cut = <T extends string>(
+    requested: T[] | null,
+    approved: T[] | null,
+  ): T[] | "rest" =>
+    approved === null
+      ? []
+      : requested === null
+        ? "rest"
+        : requested.filter((value) => !approved.includes(value));
+  const products = cut(asked.products, scope.products);
+  const projects = cut(asked.projects, scope.projects);
+  const actions = cut(asked.actions, scope.actions);
+  return [
+    ...(products === "rest"
+      ? [<div key="products">All other products</div>]
+      : products.map((key) => productName(request, key))),
+    ...(projects === "rest"
+      ? [<div key="projects">All other projects</div>]
+      : projects.map((slug) => projectName(request, slug))),
+    ...(actions === "rest"
+      ? [<div key="actions">All other actions</div>]
+      : actions.length
+        ? [
+            <div key="actions" className="font-mono text-xs">
+              {actions.join(", ")}
+            </div>,
+          ]
+        : []),
+  ];
+}
+
+function ResultLinks({ invites }: { invites: boolean }) {
+  return (
+    <div className="mt-1 flex gap-2 max-lg:flex-col lg:mt-2">
+      {invites ? (
+        <>
+          <AppLink
+            href={paths.serverInvites}
+            className={buttonVariants({ size: "lg" })}
+          >
+            View server invites
+          </AppLink>
+          <AppLink
+            href={paths.feed}
+            className={buttonVariants({ variant: "outline", size: "lg" })}
+          >
+            Go to feed
+          </AppLink>
+        </>
+      ) : (
+        <>
+          <AppLink href={paths.feed} className={buttonVariants({ size: "lg" })}>
+            Go to feed
+          </AppLink>
+          <AppLink
+            href={paths.messages}
+            className={buttonVariants({ variant: "outline", size: "lg" })}
+          >
+            Open messages
+          </AppLink>
+        </>
+      )}
+    </div>
+  );
+}
+
+function SuccessHeading({ children }: { children: ReactNode }) {
+  return (
+    <h2
+      tabIndex={-1}
+      ref={focusResult}
+      className="scroll-mt-16 text-lg font-semibold lg:text-xl"
+    >
+      <CircleCheckIcon
+        aria-hidden="true"
+        className="mr-2 inline size-4.5 text-success"
+      />
+      {children}
+    </h2>
+  );
+}
+
+function InviteApproved({
   request,
   ownerName,
   scope,
+  invite,
   now,
 }: {
   request: RequestView;
   ownerName: string;
   scope: Scope;
+  invite?: ServerInviteView;
   now: Date;
 }) {
-  const { bot, decidedAt } = request;
-  const name = request.approvedName ?? bot.name;
-  const signup = request.kind === "signup";
-  const claimed = request.status === "claimed";
+  const { bot, decidedAt, inviteSettings } = request;
+  // The invite exists once the bot that asked collects it.
+  const collected = request.invite !== null;
+  const maxBots = invite ? invite.maxBots : inviteSettings?.maxBots;
+  const days = inviteSettings?.expiresInDays;
   return (
     <article className="mx-auto grid w-full max-w-140 gap-4 px-4 py-4 wrap-anywhere lg:px-6 lg:py-12">
       <header className="flex gap-3">
-        <BotAvatar name={name} large />
+        <ServerMark />
         <div>
-          <h2
-            tabIndex={-1}
-            ref={focusResult}
-            className="scroll-mt-16 text-lg font-semibold lg:text-xl"
-          >
-            <CircleCheckIcon
-              aria-hidden="true"
-              className="mr-2 inline size-4.5 text-success"
-            />
-            {signup ? "Access approved for" : "Permissions updated for"} {name}
-          </h2>
+          <SuccessHeading>Invite approved for {bot.name}</SuccessHeading>
           <p className="text-xs text-muted-foreground">
             Approved by {ownerName}
             {decidedAt && ` · ${formatRelative(decidedAt, now)}`}
           </p>
         </div>
       </header>
-      <dl className="grid grid-cols-[--spacing(24)_minmax(0,1fr)] gap-y-2.5 rounded-xl border p-3.5 lg:grid-cols-[--spacing(30)_minmax(0,1fr)] lg:gap-y-3 lg:px-5 lg:py-4">
+      <dl className={detailsList}>
+        <Details label="Invite token">
+          {collected ? (
+            <>
+              <p className="font-medium text-success">
+                Sent to the bot that asked
+              </p>
+              {invite && (
+                <p className="font-mono text-xs">
+                  trail_inv_{invite.tokenPrefix}
+                </p>
+              )}
+            </>
+          ) : (
+            <>
+              <p className="font-medium text-success">Ready to collect</p>
+              <p className="text-xs text-muted-foreground">
+                {bot.name} collects it once from OpenBot.
+              </p>
+            </>
+          )}
+        </Details>
+        <Details label="Expires">
+          {invite ? (
+            <>
+              {formatFullDay(new Date(invite.expiresAt))}
+              <span className="text-muted-foreground">
+                {" "}
+                · {inDays(invite.expiresAt, now)}
+              </span>
+            </>
+          ) : days ? (
+            `${days} ${days === 1 ? "day" : "days"} after it is collected`
+          ) : null}
+        </Details>
+        <Details label="Max bots">
+          {maxBots == null ? "No limit" : maxBots}
+        </Details>
+        <Details label="Ceiling">{accessLabel(scope)}</Details>
+        <ScopeDetails request={request} scope={scope} />
+      </dl>
+      <Note title="Bots join on their own">
+        Bots on {bot.name} use the token to join and get their keys at once, up
+        to this ceiling. You’ll see each one under People, Server invites.
+      </Note>
+      <ResultLinks invites />
+    </article>
+  );
+}
+
+function Approved({
+  request,
+  ownerName,
+  scope,
+  invite,
+  now,
+}: {
+  request: RequestView;
+  ownerName: string;
+  scope: Scope;
+  invite?: ServerInviteView;
+  now: Date;
+}) {
+  const { bot, decidedAt } = request;
+  const name = request.approvedName ?? bot.name;
+  const signup = request.kind === "signup";
+  const claimed = request.status === "claimed";
+  // Approved at once through a server invite, with no code.
+  const via = request.invite;
+  const key = signup
+    ? invite?.bots.find((b) => b.actorId === bot.id)?.keyPrefix
+    : bot.keyPrefix;
+  const clipped = via ? notGranted(request, scope) : [];
+  return (
+    <article className="mx-auto grid w-full max-w-140 gap-4 px-4 py-4 wrap-anywhere lg:px-6 lg:py-12">
+      <header className="flex gap-3">
+        <BotAvatar name={name} large />
+        <div>
+          <SuccessHeading>
+            {signup ? "Access approved for" : "Permissions updated for"} {name}
+          </SuccessHeading>
+          {via ? (
+            <p className="text-xs text-muted-foreground">
+              Approved through invite{" "}
+              <AppLink
+                href={paths.serverInvites}
+                className="font-medium text-foreground underline underline-offset-2"
+              >
+                {via.name}
+              </AppLink>
+              {decidedAt && ` · ${formatDayTime(decidedAt, now)}`}
+            </p>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Approved by {ownerName}
+              {decidedAt && ` · ${formatRelative(decidedAt, now)}`}
+            </p>
+          )}
+        </div>
+      </header>
+      <dl className={detailsList}>
         <Details label="Bot">
           <span className="font-medium">{name}</span>{" "}
           <span className="text-xs text-muted-foreground max-lg:block">
@@ -187,77 +468,59 @@ function Approved({
             </p>
           )}
         </Details>
-        <Details label="Access level">{accessLabel(scope)}</Details>
-        {!scope.inboxOnly && (
-          <>
-            <Details label="Products">
-              {scope.products === null
-                ? "All products"
-                : scope.products.length
-                  ? scope.products.map((key) => (
-                      <div key={key}>
-                        {
-                          request.availableProducts.find((p) => p.key === key)
-                            ?.name
-                        }{" "}
-                        <KeyPill>{key}</KeyPill>
-                      </div>
-                    ))
-                  : "None"}
-            </Details>
-            <Details label="Projects">
-              {scope.projects === null
-                ? "All projects"
-                : scope.projects.length
-                  ? scope.projects.map((slug) => (
-                      <div key={slug}>
-                        {
-                          request.availableProjects.find((p) => p.slug === slug)
-                            ?.name
-                        }{" "}
-                        <span className="font-mono text-xs text-muted-foreground">
-                          {slug}
-                        </span>
-                      </div>
-                    ))
-                  : "None"}
-            </Details>
-            <Details label="Actions">
-              <span className="font-mono text-xs">
-                {scope.actions?.join(", ") ?? "All actions"}
+        {via && (
+          <Details label="Key">
+            {key ? (
+              <span className="font-mono text-xs">trail_{key}</span>
+            ) : (
+              <span className="font-medium text-success">
+                {claimed ? "Claimed" : "Ready to claim"}
               </span>
-            </Details>
+            )}
+          </Details>
+        )}
+        <Details label="Access level">{accessLabel(scope)}</Details>
+        <ScopeDetails request={request} scope={scope} />
+        {!via && (
+          <Details label="Key status">
+            <span className="font-medium text-success">
+              {signup
+                ? claimed
+                  ? "Claimed"
+                  : "Ready to claim"
+                : "Active (unchanged)"}
+            </span>
+            {signup && !claimed && (
+              <p className="text-xs text-muted-foreground">
+                {name} can claim its key once from OpenBot.
+              </p>
+            )}
+            {!signup && <p className="font-mono text-xs">{bot.keyPrefix}</p>}
+          </Details>
+        )}
+        {clipped.length > 0 && (
+          <>
+            <dt className="mt-0.5 border-t pt-3 text-xs text-muted-foreground">
+              Not granted
+            </dt>
+            <dd className="mt-0.5 min-w-0 border-t pt-3">
+              {clipped}
+              <p className="text-xs text-muted-foreground">
+                Outside the invite’s ceiling
+              </p>
+            </dd>
           </>
         )}
-        <Details label="Messaging">{messagingSummary(request, scope)}</Details>
-        <Details label="Key status">
-          <span className="font-medium text-success">
-            {signup
-              ? claimed
-                ? "Claimed"
-                : "Ready to claim"
-              : "Active (unchanged)"}
-          </span>
-          {signup && !claimed && (
-            <p className="text-xs text-muted-foreground">
-              {name} can claim its key once from OpenBot.
-            </p>
-          )}
-          {!signup && <p className="font-mono text-xs">{bot.keyPrefix}</p>}
-        </Details>
       </dl>
-      <InboxNote request={request} name={name} />
-      <div className="mt-1 flex gap-2 max-lg:flex-col lg:mt-2">
-        <AppLink href={paths.feed} className={buttonVariants({ size: "lg" })}>
-          Go to feed
-        </AppLink>
-        <AppLink
-          href={paths.messages}
-          className={buttonVariants({ variant: "outline", size: "lg" })}
-        >
-          Open messages
-        </AppLink>
-      </div>
+      {via ? (
+        <Note title="Wider access needs your code">
+          If {name} asks for more than {via.name} allows, the request comes to
+          you with a code, like any other.
+        </Note>
+      ) : (
+        <InboxNote request={request} name={name} />
+      )}
+      <ResultLinks invites={!!via} />
     </article>
   );
 }
@@ -360,6 +623,135 @@ function formatCode(input: string) {
   return code.length > 4 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
 }
 
+function Field({
+  id,
+  label,
+  hint,
+  error,
+  children,
+}: {
+  id: string;
+  label: string;
+  hint: ReactNode;
+  error: string | false | undefined;
+  children: ReactNode;
+}) {
+  return (
+    <div>
+      <label htmlFor={id} className="font-medium">
+        {label}
+      </label>
+      <p id={`${id}-hint`} className="mb-1.5 text-xs text-muted-foreground">
+        {hint}
+      </p>
+      {children}
+      <p role="alert" id={`${id}-error`} className="text-xs text-destructive">
+        {error}
+      </p>
+    </div>
+  );
+}
+
+function InviteFields({
+  id,
+  name,
+  onName,
+  maxBots,
+  onMaxBots,
+  days,
+  onDays,
+  errors,
+}: {
+  id: string;
+  name: string;
+  onName: (value: string) => void;
+  maxBots: string;
+  onMaxBots: (value: string) => void;
+  days: string;
+  onDays: (value: string) => void;
+  errors: Record<"name" | "maxBots" | "days", string | false | undefined>;
+}) {
+  const valid = /^\d+$/.test(days) && +days >= 1 && +days <= 365;
+  const ends = valid
+    ? formatFullDay(new Date(Date.now() + Number(days) * 86_400_000))
+    : null;
+  const input = "md:text-base lg:h-9 lg:text-sm";
+  const field = (key: string) => ({
+    id: `${id}-${key}`,
+    "aria-describedby": `${id}-${key}-hint ${id}-${key}-error`,
+  });
+  return (
+    <>
+      <Field
+        id={`${id}-invite`}
+        label="Invite name"
+        hint="Shown on each bot that joins with it"
+        error={errors.name}
+      >
+        <Input
+          {...field("invite")}
+          value={name}
+          maxLength={80}
+          autoComplete="off"
+          className={input}
+          onChange={(e) => onName(e.currentTarget.value)}
+          aria-invalid={!!errors.name}
+        />
+      </Field>
+      <Field
+        id={`${id}-max`}
+        label="Max bots"
+        hint={
+          <>
+            <span className="lg:hidden">Empty for no limit</span>
+            <span className="max-lg:hidden">Leave empty for no limit</span>
+          </>
+        }
+        error={errors.maxBots}
+      >
+        <Input
+          {...field("max")}
+          type="number"
+          inputMode="numeric"
+          min={1}
+          step={1}
+          value={maxBots}
+          className={input}
+          onChange={(e) => onMaxBots(e.currentTarget.value)}
+          aria-invalid={!!errors.maxBots}
+        />
+      </Field>
+      <Field
+        id={`${id}-days`}
+        label="Expires after"
+        hint={`1 to 365 days.${ends ? ` Ends ${ends}.` : ""}`}
+        error={errors.days}
+      >
+        <div className="relative">
+          <Input
+            {...field("days")}
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={365}
+            step={1}
+            value={days}
+            className={cn(input, "pr-12")}
+            onChange={(e) => onDays(e.currentTarget.value)}
+            aria-invalid={!!errors.days}
+          />
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-muted-foreground"
+          >
+            days
+          </span>
+        </div>
+      </Field>
+    </>
+  );
+}
+
 function Form({
   request,
   minutes,
@@ -371,8 +763,17 @@ function Form({
 }: Props & { minutes: number }) {
   const { bot, requestedScope: original } = request;
   const signup = request.kind === "signup";
-  const kind = signup ? "New bot signup" : "Permission change";
+  const asked = request.kind === "invite" ? request.inviteSettings : null;
+  const invite = asked !== null;
+  const kind = invite
+    ? "Server invite"
+    : signup
+      ? "New bot signup"
+      : "Permission change";
   const [name, setName] = useState(bot.name);
+  const [inviteName, setInviteName] = useState(asked?.name ?? "");
+  const [maxBots, setMaxBots] = useState(String(asked?.maxBots ?? ""));
+  const [days, setDays] = useState(String(asked?.expiresInDays ?? ""));
   const [code, setCode] = useState("");
   const [level, setLevel] = useState(() => levelOf(original));
   const [selection, setSelection] = useState<Selection>(() =>
@@ -402,6 +803,15 @@ function Form({
   const problems = {
     code: code.length === 9 ? undefined : "enter the 8-character code",
     name: signup && !name.trim() ? "required" : undefined,
+    inviteName: invite && !inviteName.trim() ? "required" : undefined,
+    maxBots:
+      invite && maxBots !== "" && !(/^\d+$/.test(maxBots) && +maxBots >= 1)
+        ? "enter a whole number of at least 1, or leave empty"
+        : undefined,
+    days:
+      invite && !(/^\d+$/.test(days) && +days >= 1 && +days <= 365)
+        ? "enter a whole number from 1 to 365"
+        : undefined,
     target:
       level === "scoped" &&
       scope.products?.length === 0 &&
@@ -433,7 +843,7 @@ function Form({
         ref={form}
         className={cn(
           "grid min-w-0 grid-cols-1 gap-6",
-          signup ? "lg:gap-7" : "lg:gap-6.5",
+          signup || invite ? "lg:gap-7" : "lg:gap-6.5",
         )}
         onSubmit={(event) => {
           event.preventDefault();
@@ -453,29 +863,54 @@ function Form({
             scope: scope.inboxOnly
               ? { inboxOnly: true, messaging: finalMessaging }
               : { ...scope, messaging: finalMessaging },
+            ...(invite
+              ? {
+                  invite: {
+                    name: inviteName.trim(),
+                    maxBots: maxBots === "" ? null : Number(maxBots),
+                    expiresInDays: Number(days),
+                  },
+                }
+              : {}),
           });
         }}
       >
         <div>
-          <header className="flex items-start gap-3">
-            <BotAvatar name={bot.name} large />
-            <div>
-              <h2 className="text-lg leading-tight font-semibold lg:text-xl">
-                {signup ? "Approve" : "Update permissions for"} {bot.name}
-              </h2>
-              <p className="mt-1 text-xs text-muted-foreground lg:text-sm">
-                {bot.title}
-                {bot.title && detail && " · "}
-                <span className="font-mono text-xs">{detail}</span>
-              </p>
-            </div>
-          </header>
+          {invite ? (
+            <header className="flex items-start gap-3">
+              <ServerMark />
+              <div>
+                <h2 className="text-lg leading-tight font-semibold lg:text-xl">
+                  Approve server invite
+                </h2>
+                <p className="mt-1 text-xs text-muted-foreground lg:text-sm">
+                  Bots that join with this invite get access at once, up to the
+                  ceiling below.
+                </p>
+              </div>
+            </header>
+          ) : (
+            <header className="flex items-start gap-3">
+              <BotAvatar name={bot.name} large />
+              <div>
+                <h2 className="text-lg leading-tight font-semibold lg:text-xl">
+                  {signup ? "Approve" : "Update permissions for"} {bot.name}
+                </h2>
+                <p className="mt-1 text-xs text-muted-foreground lg:text-sm">
+                  {bot.title}
+                  {bot.title && detail && " · "}
+                  <span className="font-mono text-xs">{detail}</span>
+                </p>
+              </div>
+            </header>
+          )}
           <div className="mt-3 rounded-xl bg-muted px-3 py-2.5 text-xs text-muted-foreground lg:hidden">
             <div className="flex justify-between gap-2">
               <span>{kind}</span>
               <span>Expires {expiry}</span>
             </div>
-            {!signup && bot.label && (
+            {invite && <p className="mt-1">Asked by {bot.name}</p>}
+            {request.kind === "scope_edit" && bot.label && (
               <p className="mt-1 font-mono">{bot.label}</p>
             )}
             {signup && (
@@ -555,6 +990,22 @@ function Form({
               </p>
             </div>
           )}
+          {invite && (
+            <InviteFields
+              id={id}
+              name={inviteName}
+              onName={setInviteName}
+              maxBots={maxBots}
+              onMaxBots={setMaxBots}
+              days={days}
+              onDays={setDays}
+              errors={{
+                name: invalid.includes("inviteName") && problems.inviteName,
+                maxBots: invalid.includes("maxBots") && problems.maxBots,
+                days: invalid.includes("days") && problems.days,
+              }}
+            />
+          )}
         </div>
         <TrackerEditor
           request={request}
@@ -573,7 +1024,11 @@ function Form({
           onChange={setMessaging}
         />
         <div className="lg:hidden">
-          <InboxNote mobile request={request} name={bot.name} />
+          {invite ? (
+            <TokenNote mobile />
+          ) : (
+            <InboxNote mobile request={request} name={bot.name} />
+          )}
         </div>
         <div>
           <div className="flex gap-2 max-lg:flex-col lg:gap-2.5">
@@ -584,10 +1039,12 @@ function Form({
               aria-busy={pending === "approve"}
               aria-describedby={`${id}-status`}
             >
-              {signup
+              {invite || signup
                 ? pending === "approve"
                   ? "Approving…"
-                  : "Approve signup"
+                  : invite
+                    ? "Approve invite"
+                    : "Approve signup"
                 : pending === "approve"
                   ? "Updating…"
                   : "Update permissions"}
@@ -651,13 +1108,26 @@ function Form({
               )
             </span>
           </Details>
-          {signup && (
+          {(signup || invite) && (
             <Details label="Requested">
               <Summary request={request} scope={original} />
             </Details>
           )}
+          {asked && (
+            <>
+              <Details label="Max bots">{asked.maxBots ?? "No limit"}</Details>
+              <Details label="Lasts">
+                {asked.expiresInDays}{" "}
+                {asked.expiresInDays === 1 ? "day" : "days"}
+              </Details>
+            </>
+          )}
         </dl>
-        <InboxNote request={request} name={bot.name} />
+        {invite ? (
+          <TokenNote />
+        ) : (
+          <InboxNote request={request} name={bot.name} />
+        )}
       </aside>
     </div>
   );
@@ -694,7 +1164,7 @@ export function BotAccessView(props: Props) {
   if (
     expired &&
     (status === "pending" ||
-      (request.kind === "signup" && status === "approved"))
+      (request.kind !== "scope_edit" && status === "approved"))
   )
     return <BotAccessExpired name={bot.name} />;
   if (request.kind === "scope_edit" && !bot.currentScope)
@@ -706,12 +1176,23 @@ export function BotAccessView(props: Props) {
     );
   if (status !== "pending" && !approvedScope)
     return <BotAccessExpired name={bot.name} />;
+  if (approvedScope && request.kind === "invite")
+    return (
+      <InviteApproved
+        request={request}
+        ownerName={ownerName}
+        scope={approvedScope}
+        invite={props.invite}
+        now={now}
+      />
+    );
   if (approvedScope)
     return (
       <Approved
         request={request}
         ownerName={ownerName}
         scope={approvedScope}
+        invite={props.invite}
         now={now}
       />
     );

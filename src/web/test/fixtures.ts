@@ -2,6 +2,7 @@ import type { NotesRead } from "@/components/notes";
 import type {
   EntryView,
   PersonView,
+  ServerInviteView,
   WebActorView,
   WebConversationView,
   WebItemListView,
@@ -840,6 +841,67 @@ export function message(
     expectsReply: true,
     createdAt: "2026-11-11T09:12:00.000Z",
     readAt: null,
+    ...overrides,
+  };
+}
+
+const DAY = 86_400_000;
+
+/**
+ * An active invite, relative to now: made 20 days ago, ending in 10, three of ten
+ * places taken, Iris's key already revoked. Prefixes are made up, never a real token.
+ */
+export function serverInvite(
+  overrides: Partial<ServerInviteView> = {},
+): ServerInviteView {
+  const now = Date.now();
+  const scope = (products: string[]): ServerInviteView["ceiling"] => ({
+    products,
+    projects: [],
+    actions: ["read", "comments"],
+    messaging: { mode: "reply_only", peers: "scoped", bots: [] },
+  });
+  return {
+    id: "invite-one",
+    name: "Better Giving server",
+    tokenPrefix: "0a1b2c3d",
+    ceiling: scope(["TRL", "KRU"]),
+    maxBots: 10,
+    joinedCount: 3,
+    expiresAt: new Date(now + 10 * DAY).toISOString(),
+    revokedAt: null,
+    keysRevokedAt: null,
+    createdAt: new Date(now - 20 * DAY).toISOString(),
+    state: "active",
+    bots: [
+      {
+        actorId: "hazel",
+        name: "Hazel",
+        title: "Ops",
+        keyPrefix: "1111aaaa",
+        joinedAt: new Date(now - 19 * DAY).toISOString(),
+        revokedAt: null,
+        scope: scope(["TRL", "KRU"]),
+      },
+      {
+        actorId: "ada",
+        name: "Ada",
+        title: "Finance",
+        keyPrefix: "2222bbbb",
+        joinedAt: new Date(now - 18 * DAY).toISOString(),
+        revokedAt: null,
+        scope: scope(["TRL"]),
+      },
+      {
+        actorId: "iris",
+        name: "Iris",
+        title: null,
+        keyPrefix: "3333cccc",
+        joinedAt: new Date(now - 16 * DAY).toISOString(),
+        revokedAt: new Date(now - 6 * DAY).toISOString(),
+        scope: scope([]),
+      },
+    ],
     ...overrides,
   };
 }

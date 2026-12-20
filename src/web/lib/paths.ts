@@ -5,6 +5,7 @@ export const paths = {
   products: "/products",
   projects: "/projects",
   people: "/people",
+  serverInvites: "/people/invites",
   messages: "/messages",
   account: "/account",
   signIn: "/sign-in",
