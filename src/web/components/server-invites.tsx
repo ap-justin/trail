@@ -66,7 +66,9 @@ const plural = (count: number, one: string, many: string) =>
   `${count} ${count === 1 ? one : many}`;
 
 const failure = (cause: unknown) =>
-  cause instanceof Error ? cause.message : "Something went wrong.";
+  cause instanceof Error
+    ? cause.message
+    : "Something went wrong on our side. Try again.";
 
 /**
  * The ceiling in two lines with at most one "·" each: what it reaches (a scoped
