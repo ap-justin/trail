@@ -25,7 +25,12 @@ import {
   type Selection,
   TrackerEditor,
 } from "@/components/bot-access-scope";
-import { EmptyState } from "@/components/states";
+import {
+  EmptyState,
+  ErrorState,
+  LoadingRegion,
+  SkeletonBlock,
+} from "@/components/states";
 import { KeyPill } from "@/components/text";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -56,7 +61,12 @@ type Props = {
   onClearError: () => void;
   /** The server invite behind the request, from the owner's invite list, once loaded. */
   invite?: ServerInviteView;
+  /** How the invite list behind `invite` is loading; absent when the page doesn't ask for it. */
+  inviteStatus?: InviteStatus;
+  onRetryInvite?: () => void;
 };
+
+type InviteStatus = "pending" | "error" | "success";
 
 function focusResult(element: HTMLElement | null) {
   element?.focus();
@@ -148,10 +158,16 @@ function Details({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-export function ServerMark() {
+/** A server invite's mark: the server icon on an accent square, 36px on request pages, 32px (`small`) on the invite list. */
+export function ServerMark({ small = false }: { small?: boolean }) {
   return (
-    <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-      <ServerIcon aria-hidden="true" className="size-4.5" />
+    <span
+      className={cn(
+        "flex shrink-0 items-center justify-center rounded-md bg-accent text-muted-foreground",
+        small ? "size-8" : "size-9",
+      )}
+    >
+      <ServerIcon aria-hidden="true" className="size-4" />
     </span>
   );
 }
@@ -331,17 +347,27 @@ function InviteApproved({
   ownerName,
   scope,
   invite,
+  inviteStatus,
+  onRetryInvite,
   now,
 }: {
   request: RequestView;
   ownerName: string;
   scope: Scope;
   invite?: ServerInviteView;
+  inviteStatus?: InviteStatus;
+  onRetryInvite?: () => void;
   now: Date;
 }) {
   const { bot, decidedAt, inviteSettings } = request;
-  // The invite exists once the bot that asked collects it.
+  // The invite exists once the bot that asked collects it; its prefix, expiry and limit then come from the invite list.
   const collected = request.invite !== null;
+  const loading = collected && !invite && inviteStatus === "pending";
+  const failed =
+    collected &&
+    !invite &&
+    inviteStatus === "error" &&
+    onRetryInvite !== undefined;
   const maxBots = invite ? invite.maxBots : inviteSettings?.maxBots;
   const days = inviteSettings?.expiresInDays;
   return (
@@ -363,40 +389,64 @@ function InviteApproved({
               <p className="font-medium text-success">
                 Sent to the bot that asked
               </p>
-              {invite && (
+              {invite ? (
                 <p className="font-mono text-xs">
                   trail_inv_{invite.tokenPrefix}
                 </p>
+              ) : (
+                loading && <SkeletonBlock className="mt-1.5 w-32" />
               )}
             </>
           ) : (
             <>
               <p className="font-medium text-success">Ready to collect</p>
               <p className="text-xs text-muted-foreground">
-                {bot.name} collects it once from OpenBot.
+                The bot that asked collects it once from OpenBot.
               </p>
             </>
           )}
         </Details>
-        <Details label="Expires">
-          {invite ? (
-            <>
-              {formatFullDay(new Date(invite.expiresAt))}
-              <span className="text-muted-foreground">
-                {" "}
-                · {inDays(invite.expiresAt, now)}
-              </span>
-            </>
-          ) : days ? (
-            `${days} ${days === 1 ? "day" : "days"} after it is collected`
-          ) : null}
-        </Details>
-        <Details label="Max bots">
-          {maxBots == null ? "No limit" : maxBots}
-        </Details>
+        {!failed && (
+          <>
+            <Details label="Expires">
+              {invite ? (
+                <>
+                  {formatFullDay(new Date(invite.expiresAt))}
+                  <span className="text-muted-foreground">
+                    {" "}
+                    · {inDays(invite.expiresAt, now)}
+                  </span>
+                </>
+              ) : loading ? (
+                <LoadingRegion className="py-1">
+                  <SkeletonBlock className="w-40" />
+                </LoadingRegion>
+              ) : !collected && days ? (
+                `${days} ${days === 1 ? "day" : "days"} after it is collected`
+              ) : null}
+            </Details>
+            <Details label="Max bots">
+              {loading ? (
+                <SkeletonBlock className="my-1 w-8" />
+              ) : maxBots == null ? (
+                "No limit"
+              ) : (
+                maxBots
+              )}
+            </Details>
+          </>
+        )}
         <Details label="Ceiling">{accessLabel(scope)}</Details>
         <ScopeDetails request={request} scope={scope} />
       </dl>
+      {failed && onRetryInvite && (
+        <ErrorState
+          title="Couldn't load the invite"
+          description="Its token prefix, expiry and bot limit come from your server invites. Check your connection, then try again."
+          onRetry={onRetryInvite}
+          className="rounded-xl border"
+        />
+      )}
       <Note title="Bots join on their own">
         Bots on {bot.name} use the token to join and get their keys at once, up
         to this ceiling. You’ll see each one under People, Server invites.
@@ -912,7 +962,6 @@ function Form({
               <span>{kind}</span>
               <span>Expires {expiry}</span>
             </div>
-            {invite && <p className="mt-1">Asked by {bot.name}</p>}
             {request.kind === "scope_edit" && bot.label && (
               <p className="mt-1 font-mono">{bot.label}</p>
             )}
@@ -1082,7 +1131,8 @@ function Form({
         <h3 className="mb-3 font-semibold">Request details</h3>
         <dl className="mb-5 grid grid-cols-[--spacing(22)_minmax(0,1fr)] gap-y-2.5 text-xs">
           <Details label="Type">{kind}</Details>
-          {!signup && (
+          {/* an invite request's bot is the invite's name, not an agent: the frame shows no Bot row */}
+          {!signup && !invite && (
             <Details label="Bot">
               <span className="flex items-center gap-1.5">
                 <BotAvatar name={bot.name} />
@@ -1186,6 +1236,8 @@ export function BotAccessView(props: Props) {
         ownerName={ownerName}
         scope={approvedScope}
         invite={props.invite}
+        inviteStatus={props.inviteStatus}
+        onRetryInvite={props.onRetryInvite}
         now={now}
       />
     );

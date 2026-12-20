@@ -595,6 +595,10 @@ test("a pending invite request is seeded from its settings and approves the edit
   );
   expect(screen.getByText(`1 to 365 days. Ends ${ends}.`)).toBeVisible();
   expect(screen.queryByLabelText("Bot display name")).toBeNull();
+  // the invite's name is not an agent: no "Asked by" line and no Bot row in the details
+  expect(screen.queryByText(/^Asked by/)).toBeNull();
+  expect(screen.queryByText("Bot", { selector: "dt" })).toBeNull();
+  expect(screen.getByText("Server invite", { selector: "dd" })).toBeVisible();
   // every setting is changed, so a form that sends its seeded values fails
   await user.clear(name);
   await user.type(name, "CI fleet");
@@ -620,6 +624,12 @@ test("clearing Max bots approves an invite with no limit", async () => {
   await user.type(screen.getByLabelText("Verification code"), "ABCD-EFGH");
   await user.click(screen.getByRole("button", { name: "Approve invite" }));
   await screen.findByRole("heading", { name: /^Invite approved for/ });
+  // not collected yet: the token waits for the bot that asked, never for the invite's name
+  expect(screen.getByText("Ready to collect")).toBeVisible();
+  expect(
+    screen.getByText("The bot that asked collects it once from OpenBot."),
+  ).toBeVisible();
+  expect(screen.getByText("30 days after it is collected")).toBeVisible();
   expect(writes).toEqual([
     {
       userCode: "ABCD-EFGH",
@@ -658,6 +668,71 @@ test("an approved invite shows its token prefix and links to the invite list", a
   expect(
     screen.getByRole("link", { name: "View server invites" }),
   ).toHaveAttribute("href", "/people/invites");
+});
+
+/** A collected invite's approval page, its invite list answered by `list`. */
+function serveCollectedInvite(list: Parameters<typeof http.get>[1]) {
+  signedInAs("owner");
+  const view = inviteRequest();
+  server.use(
+    http.get("/api/web/bot-access/invites", list),
+    http.get(endpoint, () =>
+      HttpResponse.json({
+        ...view,
+        status: "claimed",
+        approvedName: view.bot.name,
+        approvedScope: view.requestedScope,
+        decidedAt: new Date().toISOString(),
+        invite: { id: "invite-one", name: "Better Giving server" },
+      }),
+    ),
+  );
+  renderApp(path);
+  return screen.findByRole("heading", {
+    name: "Invite approved for Better Giving server",
+  });
+}
+
+test("a collected invite holds its token, expiry and limit as loading until the list answers", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((done) => {
+    release = done;
+  });
+  await serveCollectedInvite(async () => {
+    await held;
+    return HttpResponse.json({ invites: [serverInvite()] });
+  });
+  expect(await screen.findByRole("status")).toHaveTextContent("Loading");
+  expect(screen.getByText("Sent to the bot that asked")).toBeVisible();
+  expect(screen.queryByText(/after it is collected/)).toBeNull();
+  expect(screen.queryByText("10")).toBeNull();
+  release();
+  expect(await screen.findByText("trail_inv_0a1b2c3d")).toBeVisible();
+  expect(screen.queryByText("Loading")).toBeNull();
+  expect(screen.getByText("10")).toBeVisible();
+});
+
+test("a collected invite whose list fails says so and loads it on Try again", async () => {
+  let fail = true;
+  await serveCollectedInvite(() =>
+    fail
+      ? HttpResponse.json(
+          { error: { code: "internal", message: "Server error" } },
+          { status: 500 },
+        )
+      : HttpResponse.json({ invites: [serverInvite()] }),
+  );
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Couldn't load the invite");
+  expect(screen.queryByText(/after it is collected/)).toBeNull();
+  expect(screen.queryByText("Expires", { selector: "dt" })).toBeNull();
+  fail = false;
+  await userEvent
+    .setup()
+    .click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("trail_inv_0a1b2c3d")).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("Expires", { selector: "dt" })).toBeVisible();
 });
 
 test.each([

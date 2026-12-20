@@ -31,9 +31,10 @@ export function PeopleTabs({
                 aria-current={active ? "page" : undefined}
                 className={cn(
                   textLinkFocus,
-                  "-mb-px flex h-11 items-center gap-1.5 rounded-none border-b-2 lg:h-9",
+                  // every tab is medium weight, so the label doesn't shift when it becomes current
+                  "-mb-px flex h-11 items-center gap-1.5 rounded-none border-b-2 font-medium lg:h-8",
                   active
-                    ? "border-foreground font-medium"
+                    ? "border-foreground"
                     : "border-transparent text-muted-foreground hover:text-foreground",
                 )}
               >

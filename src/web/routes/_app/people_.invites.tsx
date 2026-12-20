@@ -14,7 +14,7 @@ export const Route = createFileRoute("/_app/people_/invites")({
   component: ServerInvitesRoute,
 });
 
-// the server answers anyone else 404 too; this page never asks on their behalf
+// the page is the owner's alone; the server answers anyone else 403, and this page never asks on their behalf
 function ServerInvitesRoute() {
   const { session } = useChrome();
   return session.viewer.isOwner ? <ServerInvitesPage /> : <NotFoundPage />;

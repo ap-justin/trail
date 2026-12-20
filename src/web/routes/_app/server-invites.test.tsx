@@ -112,6 +112,44 @@ test("the list shows each invite's state, bots and expiry, with both tabs counte
   ).toHaveAttribute("href", "/people");
 });
 
+test("a scoped ceiling reads Scoped then its reach, a bot's scope has no prefix, and each line keeps at most one dot", async () => {
+  signedInAs("owner");
+  serveInvites([
+    serverInvite(),
+    serverInvite({
+      id: "invite-two",
+      name: "Inbox server",
+      tokenPrefix: "9f8e7d6c",
+      ceiling: {
+        inboxOnly: true,
+        products: [],
+        projects: [],
+        actions: [],
+        messaging: { mode: "send", peers: "all", bots: [] },
+      },
+      bots: [],
+      joinedCount: 0,
+    }),
+  ]);
+  renderApp(path);
+  const scoped = await card();
+  const ceiling = within(scoped).getByText("Ceiling").nextElementSibling;
+  const [reach, detail] = [...(ceiling?.children ?? [])];
+  expect(reach).toHaveTextContent(/^Scoped · TRL, KRU$/);
+  expect(detail).toHaveTextContent(/^read, comments · Reply only$/);
+
+  const hazel = within(scoped).getByText("Hazel").closest("li");
+  if (!hazel) throw new Error("Hazel's row is missing");
+  const actions = within(hazel).getByText("read, comments");
+  expect(actions.parentElement).toHaveTextContent(/^TRL, KRUread, comments$/);
+  expect(within(hazel).getByText("TRL, KRU")).toBeVisible();
+
+  const inbox = await card("Inbox server");
+  const inboxCeiling = within(inbox).getByText("Ceiling").nextElementSibling;
+  expect(inboxCeiling?.children[0]).toHaveTextContent(/^Inbox only$/);
+  expect(inboxCeiling?.children[1]).toHaveTextContent(/^Send · All bots$/);
+});
+
 test("with no invites the page explains how one is made and the tab has no count", async () => {
   signedInAs("owner");
   serveInvites([]);
@@ -258,6 +296,12 @@ test("revoking the invite asks first, with Cancel focused, then posts revoke", a
       within(dialog).getByRole("button", { name: "Cancel" }),
     ).toHaveFocus(),
   );
+  // the spec names only Cancel and the action: no close (X) button
+  expect(
+    within(dialog)
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual(["Cancel", "Revoke invite"]);
   await user.click(
     within(dialog).getByRole("button", { name: "Revoke invite" }),
   );
@@ -292,6 +336,7 @@ test.each([
         within(dialog).getByRole("button", { name: "Cancel" }),
       ).toHaveFocus(),
     );
+    expect(within(dialog).queryByRole("button", { name: "Close" })).toBeNull();
     const checkbox = within(dialog).getByRole("checkbox", {
       name: /Also revoke the invite/,
     });

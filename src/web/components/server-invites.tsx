@@ -68,37 +68,69 @@ const plural = (count: number, one: string, many: string) =>
 const failure = (cause: unknown) =>
   cause instanceof Error ? cause.message : "Something went wrong.";
 
-function ceilingLines(ceiling: Scope): [string, string] {
+/**
+ * The ceiling in two lines with at most one "·" each: what it reaches (a scoped
+ * ceiling reads "Scoped ·" then its products and projects), then what a bot
+ * may do and how it may message.
+ */
+function ceilingLines(ceiling: Scope): { reach: ReactNode; detail: ReactNode } {
   const { mode, peers } = ceiling.messaging;
-  const messaging = [
-    mode === "off" ? "No messaging" : modes[mode],
-    peers === "all" && mode !== "off" ? "All bots" : null,
-  ];
+  const messaging = mode === "off" ? "No messaging" : modes[mode];
+  const allBots = peers === "all" && mode !== "off";
   if (ceiling.inboxOnly)
-    return ["Inbox only", messaging.filter(Boolean).join(" · ")];
+    return {
+      reach: "Inbox only",
+      detail: allBots ? `${messaging} · All bots` : messaging,
+    };
   const reach = [
     ...(ceiling.products ?? ["All products"]),
     ...(ceiling.projects ?? ["All projects"]),
   ];
-  const level = accessLabel(ceiling);
-  return [
-    level === "Scoped" ? `${level} · ${reach.join(", ")}` : level,
-    [ceiling.actions?.join(", ") ?? "All actions", ...messaging]
-      .filter(Boolean)
-      .join(" · "),
-  ];
+  return {
+    reach:
+      accessLabel(ceiling) === "Scoped" ? (
+        <>
+          {"Scoped · "}
+          <span className="font-mono text-xs">{reach.join(", ")}</span>
+        </>
+      ) : (
+        accessLabel(ceiling)
+      ),
+    detail: (
+      <>
+        <span className="font-mono">
+          {ceiling.actions?.join(", ") ?? "All actions"}
+        </span>
+        {` · ${allBots ? `${messaging}, all bots` : messaging}`}
+      </>
+    ),
+  };
 }
 
-/** A bot's own scope on its row: what it reaches, then what it may do. */
-function scopeLine(scope: Scope) {
-  if (scope.inboxOnly) return "Inbox only";
-  if (accessLabel(scope) === "All access") return "All access";
-  return [
-    [...(scope.products ?? ["All products"]), ...(scope.projects ?? [])].join(
-      ", ",
-    ),
-    scope.actions?.join(", ") ?? "All actions",
-  ].join(" · ");
+/** A bot's own scope on its row: what it reaches, then (muted) what it may do, no "·". */
+function scopeLine(scope: Scope): { reach: string; actions: string | null } {
+  if (scope.inboxOnly) return { reach: "Inbox only", actions: null };
+  if (accessLabel(scope) === "All access")
+    return { reach: "All access", actions: null };
+  return {
+    reach: [
+      ...(scope.products ?? ["All products"]),
+      ...(scope.projects ?? []),
+    ].join(", "),
+    actions: scope.actions?.join(", ") ?? "All actions",
+  };
+}
+
+function ScopeLine({ scope, className }: { scope: Scope; className?: string }) {
+  const { reach, actions } = scopeLine(scope);
+  return (
+    <p className={cn("flex min-w-0 gap-3 font-mono text-xs", className)}>
+      {reach && <span className="truncate">{reach}</span>}
+      {actions && (
+        <span className="truncate text-muted-foreground">{actions}</span>
+      )}
+    </p>
+  );
 }
 
 const stateText = {
@@ -126,7 +158,7 @@ function Fact({
 }
 
 function Facts({ invite, now }: { invite: Invite; now: Date }) {
-  const [reach, detail] = ceilingLines(invite.ceiling);
+  const { reach, detail } = ceilingLines(invite.ceiling);
   const expires = new Date(invite.expiresAt);
   const lapsed = expires.getTime() <= now.getTime();
   const lasted = Math.max(
@@ -138,7 +170,7 @@ function Facts({ invite, now }: { invite: Invite; now: Date }) {
     <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 lg:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))] lg:gap-x-6">
       <Fact label="Ceiling" className="col-span-2 lg:col-span-1">
         <p>{reach}</p>
-        <p className="font-mono text-xs text-muted-foreground">{detail}</p>
+        <p className="text-xs text-muted-foreground">{detail}</p>
       </Fact>
       <Fact label="Bots">
         <p>
@@ -395,9 +427,10 @@ function Confirm({
     >
       <DialogContent
         initialFocus={cancel as RefObject<HTMLElement | null>}
+        showCloseButton={false}
         className="gap-3 max-sm:top-auto max-sm:bottom-0 max-sm:max-w-none max-sm:translate-none max-sm:left-0 max-sm:rounded-b-none lg:max-w-md"
       >
-        <DialogTitle className="pr-8 leading-snug">{title}</DialogTitle>
+        <DialogTitle className="leading-snug">{title}</DialogTitle>
         <DialogDescription>{description}</DialogDescription>
         {children}
         <p
@@ -456,28 +489,45 @@ function BotRow({
   const [error, setError] = useState<string | null>(null);
   const joined = formatDay(new Date(bot.joinedAt), now);
   const key = `trail_${bot.keyPrefix}`;
+  const revoked = bot.revokedAt !== null;
+  // 1440: name, scope, key, joined, action in the spec's 170/1fr/120/48/112 columns.
+  // 375: the avatar beside three stacked lines (name, scope, key · joined), the action at the right.
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 border-b border-rule py-2.5 last:border-b-0 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1.2fr)_minmax(0,0.9fr)_--spacing(14)_--spacing(24)] lg:gap-x-4">
-      <div className="flex min-w-0 items-center gap-2.5">
-        <BotAvatar name={bot.name} />
-        <p className="min-w-0 truncate">
-          <span className="font-medium">{bot.name}</span>
+    <li className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-0.5 border-b border-rule py-2.5 last:border-b-0 lg:min-h-12 lg:grid-cols-[--spacing(42.5)_minmax(0,1fr)_--spacing(30)_--spacing(12)_--spacing(28)] lg:gap-x-4 lg:py-1.5">
+      <div className="flex min-w-0 items-center gap-2 max-lg:contents">
+        <span className="flex max-lg:col-start-1 max-lg:row-span-3 max-lg:row-start-1 max-lg:self-start">
+          <BotAvatar name={bot.name} />
+        </span>
+        <p className="min-w-0 truncate max-lg:col-start-2 max-lg:row-start-1">
+          <span
+            className={cn("font-medium", revoked && "text-muted-foreground")}
+          >
+            {bot.name}
+          </span>
           {bot.title && (
-            <span className="text-muted-foreground"> {bot.title}</span>
+            <span className="text-xs text-muted-foreground"> {bot.title}</span>
           )}
         </p>
       </div>
-      <p className="truncate font-mono text-xs text-muted-foreground max-lg:col-start-1 max-lg:row-start-2 max-lg:hidden">
-        {scopeLine(bot.scope)}
+      <ScopeLine
+        scope={bot.scope}
+        className={cn(
+          "max-lg:col-start-2 max-lg:row-start-2",
+          revoked && "text-muted-foreground",
+        )}
+      />
+      <p className="truncate font-mono text-xs text-muted-foreground max-lg:hidden">
+        {key}
       </p>
-      <p className="truncate font-mono text-xs max-lg:hidden">{key}</p>
-      <p className="text-xs text-muted-foreground max-lg:hidden">{joined}</p>
-      <p className="col-start-1 truncate pl-7 text-xs text-muted-foreground lg:hidden">
+      <p className="text-xs whitespace-nowrap text-muted-foreground max-lg:hidden">
+        {joined}
+      </p>
+      <p className="col-start-2 row-start-3 truncate text-xs text-muted-foreground lg:hidden">
         <span className="font-mono">{key}</span> · Joined {joined}
       </p>
-      <div className="col-start-2 row-span-2 row-start-1 justify-self-end lg:col-start-auto lg:row-span-1">
+      <div className="flex items-center justify-end max-lg:col-start-3 max-lg:row-span-3 max-lg:row-start-1 max-lg:self-stretch">
         {bot.revokedAt ? (
-          <p className="text-xs text-destructive">
+          <p className="text-xs font-medium whitespace-nowrap text-destructive max-lg:self-start">
             Revoked {formatDay(new Date(bot.revokedAt), now)}
           </p>
         ) : (
@@ -539,7 +589,7 @@ function InviteCard({
       className="rounded-xl border p-3.5 wrap-anywhere max-lg:mx-4 lg:p-5"
     >
       <header className="flex flex-wrap items-center gap-3">
-        <ServerMark />
+        <ServerMark small />
         <div className="min-w-0 flex-1">
           <h3 id={heading} className="font-medium">
             {invite.name}

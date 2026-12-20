@@ -184,6 +184,8 @@ function OwnerRequest({ id }: { id: string }) {
         <BotAccessView
           request={query.data}
           invite={invite}
+          inviteStatus={inviteId === undefined ? undefined : invites.status}
+          onRetryInvite={() => void invites.refetch()}
           ownerName={ownerName}
           pending={pending}
           error={
