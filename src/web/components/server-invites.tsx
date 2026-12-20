@@ -390,7 +390,7 @@ function EditPanel({
 }
 
 /**
- * A destructive confirmation: an alertdialog that opens on Cancel, centred from lg and a
+ * A destructive confirmation: an alertdialog that opens with focus on Cancel, centred from lg and a
  * bottom sheet below. It stays open with the error when the write fails.
  */
 function Confirm({

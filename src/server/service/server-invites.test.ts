@@ -1203,7 +1203,7 @@ describe("owner management of invites", () => {
     ).toBeInstanceOf(NotFoundError);
   });
 
-  test("a changed expiry reaches the end of the year's last day in any zone, and may end the invite now", () => {
+  test("a changed expiry may reach the end of the 365th day from now in any zone, and may end the invite now", () => {
     const invite = mintInvite({ inboxOnly: true }, { name: "Capped" });
     const lastDayEnd = new Date(
       nowMs + 365 * DAY + 23 * 60 * 60_000 + 59 * 60_000,
