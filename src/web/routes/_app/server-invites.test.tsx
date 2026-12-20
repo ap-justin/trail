@@ -55,6 +55,14 @@ function serveInvites(invites: ServerInviteView[]) {
         invite: change({ bots, keysRevokedAt: at }),
       });
     }),
+    http.post(`${base}/keys/:prefix/revoke`, async ({ request, params }) => {
+      await record(request);
+      const at = new Date().toISOString();
+      const bots = list[0]?.bots.map((b) =>
+        b.keyPrefix === params.prefix ? { ...b, revokedAt: at } : b,
+      );
+      return HttpResponse.json(change({ bots }));
+    }),
   );
   return writes;
 }
@@ -312,6 +320,57 @@ test("revoking the invite asks first, with Cancel focused, then posts revoke", a
 });
 
 test.each([
+  ["Revoke invite", "Revoke invite"],
+  ["Revoke all keys", "Revoke 2 keys"],
+])(
+  "after %s succeeds and its button is gone, focus stays in the invite's card",
+  async (opener, action) => {
+    signedInAs("owner");
+    serveInvites([serverInvite()]);
+    renderApp(path);
+    const user = userEvent.setup();
+    const invite = await card();
+    await user.click(within(invite).getByRole("button", { name: opener }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: action }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(within(invite).queryByRole("button", { name: opener })).toBeNull();
+    await waitFor(() =>
+      expect(invite).toContainElement(document.activeElement as HTMLElement),
+    );
+  },
+);
+
+test("a failed revoke's error is gone after Cancel and a reopen, and Cancel returns focus to the button", async () => {
+  signedInAs("owner");
+  serveInvites([serverInvite()]);
+  server.use(
+    http.post(`${base}/revoke`, () =>
+      HttpResponse.json(
+        { error: { code: "internal", message: "Server error" } },
+        { status: 500 },
+      ),
+    ),
+  );
+  renderApp(path);
+  const user = userEvent.setup();
+  const invite = await card();
+  const opener = within(invite).getByRole("button", { name: "Revoke invite" });
+  await user.click(opener);
+  let dialog = await screen.findByRole("alertdialog");
+  await user.click(
+    within(dialog).getByRole("button", { name: "Revoke invite" }),
+  );
+  expect(await within(dialog).findByText("Server error")).toBeVisible();
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await waitFor(() => expect(opener).toHaveFocus());
+  await user.click(opener);
+  dialog = await screen.findByRole("alertdialog");
+  expect(within(dialog).queryByText("Server error")).toBeNull();
+});
+
+test.each([
   ["also revoked", true, ["/revoke-keys", "/revoke"]],
   ["kept", false, ["/revoke-keys"]],
 ] as const)(
@@ -439,6 +498,27 @@ test("revoking one key shows it revoked at once and takes it back when trail ref
   expect(
     within(invite).getByText("Couldn't revoke the key. Server error"),
   ).toBeVisible();
+});
+
+test("after one key's revoke succeeds, focus stays in the invite's card", async () => {
+  signedInAs("owner");
+  const writes = serveInvites([serverInvite()]);
+  renderApp(path);
+  const user = userEvent.setup();
+  const invite = await card();
+  await user.click(
+    within(invite).getByRole("button", { name: "Revoke key for Hazel" }),
+  );
+  await waitFor(() =>
+    expect(writes.map((w) => w.path)).toEqual(["/keys/1111aaaa/revoke"]),
+  );
+  // the optimistic row took the focused button away
+  expect(
+    within(invite).queryByRole("button", { name: "Revoke key for Hazel" }),
+  ).toBeNull();
+  await waitFor(() =>
+    expect(invite).toContainElement(document.activeElement as HTMLElement),
+  );
 });
 
 test.each([

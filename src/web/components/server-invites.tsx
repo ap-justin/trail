@@ -401,6 +401,7 @@ function Confirm({
   action,
   pendingAction,
   onConfirm,
+  successFocus,
   children,
 }: {
   open: boolean;
@@ -410,23 +411,32 @@ function Confirm({
   action: string;
   pendingAction: string;
   onConfirm: () => Promise<unknown>;
+  /** Where focus lands after a success, which unmounts the button that opened the dialog. */
+  successFocus: RefObject<HTMLElement | null>;
   children?: ReactNode;
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const succeeded = useRef(false);
   const statusId = useId();
+  const dismiss = () => {
+    if (pending) return;
+    setError(null);
+    succeeded.current = false;
+    onOpenChange(false);
+  };
   return (
     <AlertDialog.Root
       open={open}
       onOpenChange={(next) => {
-        if (pending) return;
-        setError(null);
-        onOpenChange(next);
+        if (!next) dismiss();
       }}
     >
       <DialogContent
         initialFocus={cancel as RefObject<HTMLElement | null>}
+        // called at close, before the re-render that removes the opener: a success goes to successFocus, a dismiss (true) back to the opener
+        finalFocus={() => (succeeded.current ? successFocus.current : true)}
         showCloseButton={false}
         className="gap-3 max-sm:top-auto max-sm:bottom-0 max-sm:max-w-none max-sm:translate-none max-sm:left-0 max-sm:rounded-b-none lg:max-w-md"
       >
@@ -441,13 +451,7 @@ function Confirm({
           {error}
         </p>
         <DialogFooter className="mt-1">
-          <Button
-            ref={cancel}
-            variant="outline"
-            onClick={() => {
-              if (!pending) onOpenChange(false);
-            }}
-          >
+          <Button ref={cancel} variant="outline" onClick={dismiss}>
             Cancel
           </Button>
           <Button
@@ -461,6 +465,7 @@ function Confirm({
               setError(null);
               try {
                 await onConfirm();
+                succeeded.current = true;
                 onOpenChange(false);
               } catch (cause) {
                 setError(failure(cause));
@@ -481,10 +486,13 @@ function BotRow({
   bot,
   now,
   onRevoke,
+  revokeFocus,
 }: {
   bot: Bot;
   now: Date;
   onRevoke: () => Promise<unknown>;
+  /** Takes focus on Revoke: the row swaps the button for the revoked line before trail answers. */
+  revokeFocus: RefObject<HTMLElement | null>;
 }) {
   const [error, setError] = useState<string | null>(null);
   const joined = formatDay(new Date(bot.joinedAt), now);
@@ -537,6 +545,7 @@ function BotRow({
             aria-label={`Revoke key for ${bot.name}`}
             onClick={async () => {
               setError(null);
+              revokeFocus.current?.focus();
               try {
                 await onRevoke();
               } catch (cause) {
@@ -575,6 +584,7 @@ function InviteCard({
   // the keys dialog reads the invite as it was when opened: its own writes refresh the list mid-run
   const [keysTarget, setKeysTarget] = useState(invite);
   const editRef = useRef<HTMLButtonElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const live = invite.bots.filter((b) => b.revokedAt === null);
   const state = stateText[invite.state];
   const canRevoke = invite.state === "active" || invite.state === "full";
@@ -591,7 +601,12 @@ function InviteCard({
       <header className="flex flex-wrap items-center gap-3">
         <ServerMark small />
         <div className="min-w-0 flex-1">
-          <h3 id={heading} className="font-medium">
+          <h3
+            id={heading}
+            ref={headingRef}
+            tabIndex={-1}
+            className="font-medium outline-none"
+          >
             {invite.name}
           </h3>
           <p className={cn("text-xs", state.className)}>{state.label}</p>
@@ -662,6 +677,7 @@ function InviteCard({
                 bot={bot}
                 now={now}
                 onRevoke={() => props.onRevokeKey(invite.id, bot.keyPrefix)}
+                revokeFocus={headingRef}
               />
             ))}
           </ul>
@@ -686,6 +702,7 @@ function InviteCard({
         action="Revoke invite"
         pendingAction="Revoking…"
         onConfirm={() => props.onRevoke(invite.id)}
+        successFocus={headingRef}
       />
       <Confirm
         open={dialog === "keys"}
@@ -703,6 +720,7 @@ function InviteCard({
         }
         action={`Revoke ${keys}`}
         pendingAction="Revoking…"
+        successFocus={headingRef}
         onConfirm={() =>
           props.onRevokeKeys(
             invite.id,
