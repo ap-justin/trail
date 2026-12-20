@@ -18,8 +18,8 @@ import { Route as AppPeopleRouteImport } from './routes/_app/people'
 import { Route as SignInConfirmRouteImport } from './routes/sign-in_.confirm'
 import { Route as AppBotAccessIdRouteImport } from './routes/_app/bot-access.$id'
 import { Route as AppIssuesKeyRouteImport } from './routes/_app/issues/$key'
-import { Route as AppPeopleInvitesRouteImport } from './routes/_app/people_.invites'
 import { Route as AppMessagesIndexRouteImport } from './routes/_app/messages/index'
+import { Route as AppPeopleInvitesRouteImport } from './routes/_app/people_.invites'
 import { Route as AppProductsIndexRouteImport } from './routes/_app/products/index'
 import { Route as AppProjectsIndexRouteImport } from './routes/_app/projects/index'
 import { Route as AppProjectsSlugRouteImport } from './routes/_app/projects/$slug'
@@ -71,14 +71,14 @@ const AppIssuesKeyRoute = AppIssuesKeyRouteImport.update({
   path: '/issues/$key',
   getParentRoute: () => AppRoute,
 } as any)
-const AppPeopleInvitesRoute = AppPeopleInvitesRouteImport.update({
-  id: '/people_/invites',
-  path: '/people/invites',
-  getParentRoute: () => AppRoute,
-} as any)
 const AppMessagesIndexRoute = AppMessagesIndexRouteImport.update({
   id: '/messages/',
   path: '/messages/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppPeopleInvitesRoute = AppPeopleInvitesRouteImport.update({
+  id: '/people_/invites',
+  path: '/people/invites',
   getParentRoute: () => AppRoute,
 } as any)
 const AppProductsIndexRoute = AppProductsIndexRouteImport.update({
@@ -297,18 +297,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIssuesKeyRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/people_/invites': {
-      id: '/_app/people_/invites'
-      path: '/people/invites'
-      fullPath: '/people/invites'
-      preLoaderRoute: typeof AppPeopleInvitesRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/_app/messages/': {
       id: '/_app/messages/'
       path: '/messages'
       fullPath: '/messages/'
       preLoaderRoute: typeof AppMessagesIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/people_/invites': {
+      id: '/_app/people_/invites'
+      path: '/people/invites'
+      fullPath: '/people/invites'
+      preLoaderRoute: typeof AppPeopleInvitesRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/products/': {
