@@ -19,6 +19,7 @@ import type {
   ProductView,
   ProjectView,
   SentMessageView,
+  ServerInviteView as ServerInviteResponse,
   StatusUpdateView,
   WebhookView,
   WhoamiView,
@@ -52,6 +53,7 @@ import type {
 import { isNoteStatus } from "../service/index.js";
 import { type KeyScope, scopeView } from "../service/keys.js";
 import { MESSAGE_PREVIEW_CHARS } from "../service/messages.js";
+import type { ServerInviteView } from "../service/server-invites.js";
 import { buildLogHint, type Surface } from "./build-log.js";
 
 // One function per resource, each listing its wire keys, so a new column reaches the wire only on purpose.
@@ -415,12 +417,14 @@ export function toBotAccessCreated(
   return {
     id: row.id,
     kind: row.kind,
+    status: row.status,
     userCode: row.userCode,
     approvalPath: row.approvalPath,
     approvalUrl: row.approvalUrl,
     pollToken: row.pollToken,
     expiresAt: row.expiresAt.toISOString(),
     pollIntervalSeconds: row.pollIntervalSeconds,
+    invite: row.invite ? { id: row.invite.id, name: row.invite.name } : null,
   };
 }
 
@@ -432,6 +436,21 @@ export function toBotAccessPoll(
   }
   if (row.status === "denied" || row.status === "expired") {
     return { status: row.status };
+  }
+  if (row.kind === "invite") {
+    return {
+      status: "approved",
+      kind: "invite",
+      invite: {
+        id: row.invite.id,
+        name: row.invite.name,
+        token: row.invite.token,
+        tokenPrefix: row.invite.tokenPrefix,
+        expiresAt: row.invite.expiresAt.toISOString(),
+        maxBots: row.invite.maxBots,
+        ceiling: toBotAccessScope(row.invite.ceiling),
+      },
+    };
   }
   return {
     status: "approved",
@@ -489,6 +508,39 @@ export function toBotAccessOwnerRequest(
       id: b.id,
       name: b.name,
       title: b.title,
+    })),
+    invite: row.invite ? { id: row.invite.id, name: row.invite.name } : null,
+    inviteSettings: row.inviteSettings
+      ? {
+          name: row.inviteSettings.name,
+          maxBots: row.inviteSettings.maxBots,
+          expiresInDays: row.inviteSettings.expiresInDays,
+        }
+      : null,
+  };
+}
+
+export function toServerInvite(row: ServerInviteView): ServerInviteResponse {
+  return {
+    id: row.id,
+    name: row.name,
+    tokenPrefix: row.tokenPrefix,
+    ceiling: toBotAccessScope(row.ceiling),
+    maxBots: row.maxBots,
+    joinedCount: row.joinedCount,
+    expiresAt: row.expiresAt.toISOString(),
+    revokedAt: row.revokedAt?.toISOString() ?? null,
+    keysRevokedAt: row.keysRevokedAt?.toISOString() ?? null,
+    createdAt: row.createdAt.toISOString(),
+    state: row.state,
+    bots: row.bots.map((b) => ({
+      actorId: b.actorId,
+      name: b.name,
+      title: b.title,
+      keyPrefix: b.keyPrefix,
+      joinedAt: b.joinedAt.toISOString(),
+      revokedAt: b.revokedAt?.toISOString() ?? null,
+      scope: toBotAccessScope(b.scope),
     })),
   };
 }

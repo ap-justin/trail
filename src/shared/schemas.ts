@@ -2847,6 +2847,10 @@ export const botAccessSignupRequestSchema = z
     }),
     title: myTitleUpdateSchema.shape.title.optional(),
     scope: botAccessScopeInputSchema.optional(),
+    inviteToken: z.string().trim().min(1).max(200).optional().meta({
+      description:
+        "A server invite's token (trail_inv_...). The request is approved at once with no code, its scope clipped to the invite's ceiling; claim the key with the poll as usual.",
+    }),
   })
   .openapi("BotAccessSignupRequest");
 
@@ -2856,29 +2860,79 @@ export const botAccessScopeEditRequestSchema = z
   })
   .openapi("BotAccessScopeEditRequest");
 
+const serverInviteName = z.string().trim().min(1).max(80);
+const serverInviteMaxBots = z.int().min(1).nullable();
+const serverInviteExpiresInDays = z.int().min(1).max(365);
+
+export const botAccessInviteRequestSchema = z
+  .strictObject({
+    invite: z
+      .strictObject({
+        name: serverInviteName.meta({
+          description:
+            "A name for the invite the owner recognizes, like the server it is for.",
+          example: "Build server",
+        }),
+        maxBots: serverInviteMaxBots.optional().meta({
+          description:
+            "Most bots that may join through the invite. Null or left out is no limit.",
+          example: 20,
+        }),
+        expiresInDays: serverInviteExpiresInDays.optional().meta({
+          description:
+            "Days the invite lasts once claimed, 1 to 365. Left out is 30.",
+          example: 30,
+        }),
+      })
+      .meta({ description: "The server invite to ask the owner for." }),
+    scope: botAccessScopeInputSchema.meta({
+      description:
+        "The invite's ceiling: the widest scope a bot joining through it can hold, and edit its key within, with no code.",
+      example: { products: ["TRL"], actions: ["read", "issues", "comments"] },
+    }),
+  })
+  .openapi("BotAccessInviteRequest");
+
 export const botAccessRequestCreateSchema = z
-  .union([botAccessSignupRequestSchema, botAccessScopeEditRequestSchema])
+  .union([
+    botAccessSignupRequestSchema,
+    botAccessScopeEditRequestSchema,
+    botAccessInviteRequestSchema,
+  ])
   .openapi("BotAccessRequestCreate");
+
+const serverInviteRef = z
+  .object({ id, name: z.string() })
+  .openapi("ServerInviteRef");
 
 export const botAccessRequestCreatedSchema = z
   .object({
     id,
     kind: z.enum(botAccessRequestKinds),
-    userCode: z.string().meta({
+    status: z.enum(["pending", "approved"]).meta({
       description:
-        "Verification code (XXXX-XXXX) to show the owner with approvalUrl.",
+        "pending: give the owner approvalUrl and userCode, then poll. approved: a server invite approved it at once, with no code; poll to claim the result.",
+      example: "pending",
+    }),
+    userCode: z.string().nullable().meta({
+      description:
+        "Verification code (XXXX-XXXX) to show the owner with approvalUrl. Null when an invite approved the request.",
       example: "ABCD-EFGH",
     }),
-    approvalPath: z.string().meta({
+    approvalPath: z.string().nullable().meta({
       description:
-        "Relative path for the owner review screen. Give the owner approvalUrl and userCode. Keep pollToken private.",
+        "Relative path for the owner review screen. Give the owner approvalUrl and userCode. Keep pollToken private. Null when an invite approved the request.",
       example: "/bot-access/01937c5e-1b2c-7d3e-8f4a-5b6c7d8e9f01",
     }),
-    approvalUrl: z.string().meta({
+    approvalUrl: z.string().nullable().meta({
       description:
-        "Full URL for approvalPath when BETTER_AUTH_URL is configured, otherwise the relative path.",
+        "Full URL for approvalPath when BETTER_AUTH_URL is configured, otherwise the relative path. Null when an invite approved the request.",
       example:
         "https://trail.example.com/bot-access/01937c5e-1b2c-7d3e-8f4a-5b6c7d8e9f01",
+    }),
+    invite: serverInviteRef.nullable().meta({
+      description:
+        "The server invite that approved the request at once, or null when it waits for the owner.",
     }),
     pollToken: z.string().meta({
       description: "Secret bearer token sent to POST /api/v1/bot-access/poll.",
@@ -2922,13 +2976,35 @@ export const botAccessPollResponseSchema = z
     }),
     z.object({
       status: z.literal("approved"),
-      kind: z.enum(botAccessRequestKinds),
+      kind: z.enum(["signup", "scope_edit"]),
       key: z.string().optional().meta({
         description:
           "The new API key for signup. Save it now because trail returns it only once. For scope_edit, keep using the existing key.",
       }),
       bot: botAccessClaimedBotSchema,
       scope: botAccessScopeViewSchema,
+    }),
+    z.object({
+      status: z.literal("approved"),
+      kind: z.literal("invite"),
+      invite: z
+        .object({
+          id,
+          name: z.string(),
+          token: z.string().meta({
+            description:
+              "The invite token (trail_inv_...). Save it now in the server's secret store because trail returns it only once; bots on the server sign up with it as inviteToken.",
+          }),
+          tokenPrefix: z.string().meta({
+            description:
+              "The 8 hex characters after trail_inv_, which the owner sees in the invite list.",
+            example: "1f2e3d4c",
+          }),
+          expiresAt: timestamp,
+          maxBots: z.int().nullable(),
+          ceiling: botAccessScopeViewSchema,
+        })
+        .openapi("ClaimedServerInvite"),
     }),
   ])
   .openapi("BotAccessPollResponse");
@@ -2976,6 +3052,21 @@ export const botAccessOwnerRequestSchema = z
         title: actorTitle,
       }),
     ),
+    invite: serverInviteRef.nullable().meta({
+      description:
+        "The server invite that approved this request, or for an invite request, the one its claim minted.",
+    }),
+    inviteSettings: z
+      .object({
+        name: z.string(),
+        maxBots: z.int().nullable(),
+        expiresInDays: z.int(),
+      })
+      .nullable()
+      .meta({
+        description:
+          "For an invite request, the invite it asks for, as approved so far; null for other kinds.",
+      }),
   })
   .openapi("BotAccessOwnerRequest");
 
@@ -2987,8 +3078,71 @@ export const botAccessApproveSchema = z
     }),
     name: z.string().trim().min(1).max(200).optional(),
     scope: botAccessScopeInputSchema.optional(),
+    invite: z
+      .strictObject({
+        name: serverInviteName.optional(),
+        maxBots: serverInviteMaxBots.optional(),
+        expiresInDays: serverInviteExpiresInDays.optional(),
+      })
+      .optional()
+      .meta({
+        description:
+          "For an invite request only: the invite's name, bot limit (null for none) and days it lasts; each left out stays as asked.",
+      }),
   })
   .openapi("BotAccessApprove");
+
+export const serverInviteStates = [
+  "active",
+  "full",
+  "expired",
+  "revoked",
+] as const;
+
+export const serverInviteSchema = z
+  .object({
+    id,
+    name: z.string(),
+    tokenPrefix: z.string(),
+    ceiling: botAccessScopeViewSchema,
+    maxBots: z.int().nullable(),
+    joinedCount: z.int().meta({
+      description:
+        "Bots that joined, revoked ones included, plus joins still in their claim window.",
+    }),
+    expiresAt: timestamp,
+    revokedAt: timestamp.nullable(),
+    keysRevokedAt: timestamp.nullable(),
+    createdAt: timestamp,
+    state: z.enum(serverInviteStates),
+    bots: z.array(
+      z.object({
+        actorId: id,
+        name: actorName,
+        title: actorTitle,
+        keyPrefix: z.string(),
+        joinedAt: timestamp,
+        revokedAt: timestamp.nullable(),
+        scope: botAccessScopeViewSchema,
+      }),
+    ),
+  })
+  .openapi("ServerInvite");
+
+export const serverInviteListSchema = z
+  .object({ invites: z.array(serverInviteSchema) })
+  .openapi("ServerInviteList");
+
+export const serverInviteUpdateSchema = z
+  .strictObject({
+    expiresAt: z.iso.datetime({ offset: true }).optional(),
+    maxBots: serverInviteMaxBots.optional(),
+  })
+  .openapi("ServerInviteUpdate");
+
+export const serverInviteKeysRevokedSchema = z
+  .object({ revoked: z.int(), invite: serverInviteSchema })
+  .openapi("ServerInviteKeysRevoked");
 
 export type BotAccessScopeInput = z.infer<typeof botAccessScopeInputSchema>;
 export type BotAccessScopeView = z.infer<typeof botAccessScopeViewSchema>;
@@ -3009,3 +3163,7 @@ export type BotAccessOwnerRequestView = z.infer<
   typeof botAccessOwnerRequestSchema
 >;
 export type BotAccessApproveRequest = z.infer<typeof botAccessApproveSchema>;
+export type BotAccessInviteRequest = z.infer<
+  typeof botAccessInviteRequestSchema
+>;
+export type ServerInviteView = z.infer<typeof serverInviteSchema>;

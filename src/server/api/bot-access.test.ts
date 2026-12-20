@@ -50,6 +50,8 @@ describe("POST /api/v1/bot-access/requests and /poll", () => {
     expect(created).toEqual({
       id: expect.any(String),
       kind: "signup",
+      status: "pending",
+      invite: null,
       userCode: expect.stringMatching(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/),
       approvalPath: `/bot-access/${created.id}`,
       approvalUrl: `https://trail.example.com/bot-access/${created.id}`,

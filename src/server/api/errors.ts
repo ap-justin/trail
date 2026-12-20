@@ -15,6 +15,7 @@ import {
   PayloadTooLargeError,
   RateLimitedError,
   ServiceError,
+  UnauthorizedError,
   ValidationError,
 } from "../service/errors.js";
 
@@ -36,6 +37,7 @@ function statusOf(error: ServiceError): ContentfulStatusCode {
   ) {
     return 403;
   }
+  if (error instanceof UnauthorizedError) return 401;
   if (error instanceof NotFoundError) return 404;
   if (error instanceof GoneError) return 410;
   if (error instanceof ValidationError) return 422;

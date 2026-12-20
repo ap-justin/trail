@@ -979,6 +979,29 @@ export function liveKeyScope(
   return live && scopesOf(db, [keyId]).get(keyId);
 }
 
+/** These keys' scopes as people read them, by key id, revoked keys included. */
+export function keyScopeViews(
+  db: Db | Tx,
+  keys: { id: string; actions: ApiKeyAction[] | null }[],
+): Map<string, KeyScopeView> {
+  const scopes = scopesOf(
+    db,
+    keys.map((k) => k.id),
+  );
+  return new Map(
+    keys.map((k) => [
+      k.id,
+      scopeView({
+        ...(scopes.get(k.id) as Pick<
+          KeyScope,
+          "products" | "projects" | "inboxOnly" | "messaging"
+        >),
+        actions: k.actions,
+      }),
+    ]),
+  );
+}
+
 /** Every key, oldest first, with its scope and without its hash. */
 export function listKeys(db: Db): KeyListing[] {
   const rows = db
@@ -1056,47 +1079,49 @@ export type RevokedKey = {
  * a live key's reach, are not weighed.
  */
 export function revokeKey(db: Db, prefix: string): RevokedKey {
-  return db.transaction(
-    (tx) => {
-      const key = tx
-        .select()
-        .from(apiKey)
-        .where(eq(apiKey.prefix, prefix))
-        .get();
-      if (!key) throw new NotFoundError(`no key with prefix ${prefix}`);
-      const revokedAt = key.revokedAt ?? new Date();
-      if (!key.revokedAt) {
-        tx.update(apiKey).set({ revokedAt }).where(eq(apiKey.id, key.id)).run();
-      }
-      const left = tx
-        .select({ actions: apiKey.actions, inboxOnly: apiKey.inboxOnly })
-        .from(apiKey)
-        .where(and(eq(apiKey.actorId, key.actorId), isNull(apiKey.revokedAt)))
-        .all();
-      const bot = tx
-        .select({ label: actor.label })
-        .from(actor)
-        .where(eq(actor.id, key.actorId))
-        .get();
-      return {
-        prefix,
-        actorId: key.actorId,
-        label: bot?.label ?? null,
-        revokedAt,
-        scope: scopeView({
-          ...(scopesOf(tx, [key.id]).get(key.id) as Pick<
-            KeyScope,
-            "products" | "projects" | "inboxOnly" | "messaging"
-          >),
-          actions: key.actions,
-        }),
-        liveKeysLeft: left.length > 0,
-        liveKeyCanRead: left.some(canRead),
-        stopped: key.revokedAt ? [] : stoppedWebhooks(tx, key, left),
-      };
-    },
-    { behavior: "immediate" },
-  );
+  return db.transaction((tx) => revokeKeyTx(tx, prefix), {
+    behavior: "immediate",
+  });
+}
+
+/** Transactional core of `revokeKey` for callers already inside an immediate write transaction. */
+export function revokeKeyTx(
+  tx: Tx,
+  prefix: string,
+  now: Date = new Date(),
+): RevokedKey {
+  const key = tx.select().from(apiKey).where(eq(apiKey.prefix, prefix)).get();
+  if (!key) throw new NotFoundError(`no key with prefix ${prefix}`);
+  const revokedAt = key.revokedAt ?? now;
+  if (!key.revokedAt) {
+    tx.update(apiKey).set({ revokedAt }).where(eq(apiKey.id, key.id)).run();
+  }
+  const left = tx
+    .select({ actions: apiKey.actions, inboxOnly: apiKey.inboxOnly })
+    .from(apiKey)
+    .where(and(eq(apiKey.actorId, key.actorId), isNull(apiKey.revokedAt)))
+    .all();
+  const bot = tx
+    .select({ label: actor.label })
+    .from(actor)
+    .where(eq(actor.id, key.actorId))
+    .get();
+  return {
+    prefix,
+    actorId: key.actorId,
+    label: bot?.label ?? null,
+    revokedAt,
+    scope: scopeView({
+      ...(scopesOf(tx, [key.id]).get(key.id) as Pick<
+        KeyScope,
+        "products" | "projects" | "inboxOnly" | "messaging"
+      >),
+      actions: key.actions,
+    }),
+    liveKeysLeft: left.length > 0,
+    liveKeyCanRead: left.some(canRead),
+    stopped: key.revokedAt ? [] : stoppedWebhooks(tx, key, left),
+  };
 }
 
 /** `revokeKey`'s `stopped`, read once `key` is revoked and `left` is the bot's live keys. */
