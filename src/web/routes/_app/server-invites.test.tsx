@@ -11,6 +11,8 @@ import { server } from "@/test/server";
 const path = "/people/invites";
 const base = "/api/web/bot-access/invites/invite-one";
 const DAY = 86_400_000;
+// a 5xx shows this, never the server's bare "internal server error"
+const serverFault = "Something went wrong on our side. Try again.";
 
 /** Serves the list from `invites`, which each write changes, recording each write's path and body. */
 function serveInvites(invites: ServerInviteView[]) {
@@ -347,7 +349,7 @@ test("a failed revoke's error is gone after Cancel and a reopen, and Cancel retu
   server.use(
     http.post(`${base}/revoke`, () =>
       HttpResponse.json(
-        { error: { code: "internal", message: "Server error" } },
+        { error: { code: "internal", message: "internal server error" } },
         { status: 500 },
       ),
     ),
@@ -361,13 +363,13 @@ test("a failed revoke's error is gone after Cancel and a reopen, and Cancel retu
   await user.click(
     within(dialog).getByRole("button", { name: "Revoke invite" }),
   );
-  expect(await within(dialog).findByText("Server error")).toBeVisible();
+  expect(await within(dialog).findByText(serverFault)).toBeVisible();
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   await waitFor(() => expect(opener).toHaveFocus());
   await user.click(opener);
   dialog = await screen.findByRole("alertdialog");
-  expect(within(dialog).queryByText("Server error")).toBeNull();
+  expect(within(dialog).queryByText(serverFault)).toBeNull();
 });
 
 test.each([
@@ -425,7 +427,7 @@ test("the revoke-all-keys dialog keeps naming the keys while the invite revoke r
       writes.push({ path: "/revoke", body: null });
       await held;
       return HttpResponse.json(
-        { error: { code: "internal", message: "Server error" } },
+        { error: { code: "internal", message: "internal server error" } },
         { status: 500 },
       );
     }),
@@ -458,7 +460,7 @@ test("the revoke-all-keys dialog keeps naming the keys while the invite revoke r
   expect(dialog).toHaveAccessibleName(title);
   expect(dialog).toHaveAccessibleDescription(description);
   release();
-  expect(await within(dialog).findByText("Server error")).toBeVisible();
+  expect(await within(dialog).findByText(serverFault)).toBeVisible();
   expect(dialog).toHaveAccessibleName(title);
   expect(dialog).toHaveAccessibleDescription(description);
 });
@@ -474,7 +476,7 @@ test("revoking one key shows it revoked at once and takes it back when trail ref
     http.post(`${base}/keys/1111aaaa/revoke`, async () => {
       await held;
       return HttpResponse.json(
-        { error: { code: "internal", message: "Server error" } },
+        { error: { code: "internal", message: "internal server error" } },
         { status: 500 },
       );
     }),
@@ -496,11 +498,33 @@ test("revoking one key shows it revoked at once and takes it back when trail ref
   ).toBeVisible();
   expect(within(invite).queryByText(`Revoked ${today}`)).toBeNull();
   expect(
-    within(invite).getByText("Couldn't revoke the key. Server error"),
+    within(invite).getByText(`Key not revoked. ${serverFault}`),
   ).toBeVisible();
 });
 
-test("after one key's revoke succeeds, focus stays in the invite's card", async () => {
+test("a refused key revoke shows trail's own reason", async () => {
+  signedInAs("owner");
+  serveInvites([serverInvite()]);
+  server.use(
+    http.post(`${base}/keys/1111aaaa/revoke`, () =>
+      HttpResponse.json(
+        { error: { code: "not_found", message: "key not found" } },
+        { status: 404 },
+      ),
+    ),
+  );
+  renderApp(path);
+  const user = userEvent.setup();
+  const invite = await card();
+  await user.click(
+    within(invite).getByRole("button", { name: "Revoke key for Hazel" }),
+  );
+  expect(
+    await within(invite).findByText("Key not revoked. key not found"),
+  ).toBeVisible();
+});
+
+test("after one key's revoke succeeds, focus stays on that key's row", async () => {
   signedInAs("owner");
   const writes = serveInvites([serverInvite()]);
   renderApp(path);
@@ -519,6 +543,8 @@ test("after one key's revoke succeeds, focus stays in the invite's card", async 
   await waitFor(() =>
     expect(invite).toContainElement(document.activeElement as HTMLElement),
   );
+  expect(document.activeElement?.tagName).toBe("LI");
+  expect(document.activeElement).toHaveTextContent("Hazel");
 });
 
 test.each([

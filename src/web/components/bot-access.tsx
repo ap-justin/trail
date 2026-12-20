@@ -1131,7 +1131,7 @@ function Form({
         <h3 className="mb-3 font-semibold">Request details</h3>
         <dl className="mb-5 grid grid-cols-[--spacing(22)_minmax(0,1fr)] gap-y-2.5 text-xs">
           <Details label="Type">{kind}</Details>
-          {/* an invite request's bot is the invite's name, not an agent: the frame shows no Bot row */}
+          {/* an invite request's bot is the invite's name, not an agent, so it gets no Bot row */}
           {!signup && !invite && (
             <Details label="Bot">
               <span className="flex items-center gap-1.5">

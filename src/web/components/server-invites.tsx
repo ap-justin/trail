@@ -65,8 +65,9 @@ const names = new Intl.ListFormat("en-US", {
 const plural = (count: number, one: string, many: string) =>
   `${count} ${count === 1 ? one : many}`;
 
+// trail's own message for a refusal or no answer (status 0); a 5xx says only "internal server error"
 const failure = (cause: unknown) =>
-  cause instanceof Error
+  cause instanceof ApiError && cause.status < 500
     ? cause.message
     : "Something went wrong on our side. Try again.";
 
@@ -437,7 +438,7 @@ function Confirm({
     >
       <DialogContent
         initialFocus={cancel as RefObject<HTMLElement | null>}
-        // called at close, before the re-render that removes the opener: a success goes to successFocus, a dismiss (true) back to the opener
+        // read at close; after a success the opener is usually gone already, so focus goes to successFocus, and a dismiss (true) returns it to the opener
         finalFocus={() => (succeeded.current ? successFocus.current : true)}
         showCloseButton={false}
         className="gap-3 max-sm:top-auto max-sm:bottom-0 max-sm:max-w-none max-sm:translate-none max-sm:left-0 max-sm:rounded-b-none lg:max-w-md"
@@ -488,22 +489,25 @@ function BotRow({
   bot,
   now,
   onRevoke,
-  revokeFocus,
 }: {
   bot: Bot;
   now: Date;
   onRevoke: () => Promise<unknown>;
-  /** Takes focus on Revoke: the row swaps the button for the revoked line before trail answers. */
-  revokeFocus: RefObject<HTMLElement | null>;
 }) {
   const [error, setError] = useState<string | null>(null);
+  // takes focus on Revoke: the row swaps the button for the revoked line before trail answers
+  const row = useRef<HTMLLIElement>(null);
   const joined = formatDay(new Date(bot.joinedAt), now);
   const key = `trail_${bot.keyPrefix}`;
   const revoked = bot.revokedAt !== null;
-  // 1440: name, scope, key, joined, action in the spec's 170/1fr/120/48/112 columns.
-  // 375: the avatar beside three stacked lines (name, scope, key · joined), the action at the right.
+  // from lg: name, scope, key, joined, action in 170/1fr/120/48/112 columns.
+  // below lg: the avatar beside three stacked lines (name, scope, key · joined), the action at the right.
   return (
-    <li className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-0.5 border-b border-rule py-2.5 last:border-b-0 lg:min-h-12 lg:grid-cols-[--spacing(42.5)_minmax(0,1fr)_--spacing(30)_--spacing(12)_--spacing(28)] lg:gap-x-4 lg:py-1.5">
+    <li
+      ref={row}
+      tabIndex={-1}
+      className="grid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-0.5 border-b border-rule py-2.5 last:border-b-0 lg:min-h-12 lg:grid-cols-[--spacing(42.5)_minmax(0,1fr)_--spacing(30)_--spacing(12)_--spacing(28)] lg:gap-x-4 lg:py-1.5"
+    >
       <div className="flex min-w-0 items-center gap-2 max-lg:contents">
         <span className="flex max-lg:col-start-1 max-lg:row-span-3 max-lg:row-start-1 max-lg:self-start">
           <BotAvatar name={bot.name} />
@@ -547,11 +551,11 @@ function BotRow({
             aria-label={`Revoke key for ${bot.name}`}
             onClick={async () => {
               setError(null);
-              revokeFocus.current?.focus();
+              row.current?.focus({ preventScroll: true });
               try {
                 await onRevoke();
               } catch (cause) {
-                setError(`Couldn't revoke the key. ${failure(cause)}`);
+                setError(`Key not revoked. ${failure(cause)}`);
               }
             }}
           >
@@ -679,7 +683,6 @@ function InviteCard({
                 bot={bot}
                 now={now}
                 onRevoke={() => props.onRevokeKey(invite.id, bot.keyPrefix)}
-                revokeFocus={headingRef}
               />
             ))}
           </ul>
