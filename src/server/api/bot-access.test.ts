@@ -641,13 +641,22 @@ describe("server invites over REST", () => {
       expect(edit.status, `edit ${i}`).toBe(201);
     }
 
-    // the invite request took one slot; a taken name and a code request take the rest
+    // an edit above the ceiling needs a code, so it keeps its slot
+    const above = await create(
+      ip,
+      { scope: { actions: ["read", "comments", "issues"] } },
+      key,
+    );
+    expect(above.status).toBe(201);
+    expect(((await above.json()) as Body).status).toBe("pending");
+
+    // the invite request and the code edit took two slots; a taken name and code requests take the rest
     const taken = await create(ip, {
       name: "Busy Address Bot",
       inviteToken: invite.token,
     });
     expect(taken.status).toBe(409);
-    for (let i = 0; i < 18; i++) {
+    for (let i = 0; i < 17; i++) {
       const signup = await create(ip, { name: `Busy Code Bot ${i}` });
       expect(signup.status, `signup ${i}`).toBe(201);
     }
