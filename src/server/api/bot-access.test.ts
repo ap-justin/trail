@@ -597,6 +597,67 @@ describe("server invites over REST", () => {
     expect(other.status).toBe(401);
   });
 
+  test("one address asks for an invite and twenty bots join through it, none held back by the request limiter", async () => {
+    const ip = "198.51.100.92";
+    const invite = await mintInvite(
+      ip,
+      "Shared address",
+      { actions: ["read"] },
+      { maxBots: 20 },
+    );
+    for (let i = 0; i < 20; i++) {
+      const joined = await create(ip, {
+        name: `Shared Address Bot ${i}`,
+        inviteToken: invite.token,
+        scope: { actions: ["read", "comments"] },
+      });
+      expect(joined.status, `join ${i}`).toBe(201);
+      const { id, pollToken, userCode } = (await joined.json()) as Body;
+      expect(userCode).toBeNull();
+      const claim = await poll(ip, id, pollToken);
+      expect(claim.status, `claim ${i}`).toBe(200);
+      expect(((await claim.json()) as Body).scope.actions).toEqual(["read"]);
+    }
+  });
+
+  test("scope changes inside the ceiling take no request slot; refused joins and code requests do", async () => {
+    const ip = "198.51.100.93";
+    const invite = await mintInvite(ip, "Busy address", {
+      actions: ["read", "comments"],
+    });
+    const joined = await create(ip, {
+      name: "Busy Address Bot",
+      inviteToken: invite.token,
+      scope: { actions: ["read"] },
+    });
+    const { id, pollToken } = (await joined.json()) as Body;
+    const { key } = (await (await poll(ip, id, pollToken)).json()) as Body;
+    for (let i = 0; i < 20; i++) {
+      const edit = await create(
+        ip,
+        { scope: { actions: i % 2 ? ["read"] : ["read", "comments"] } },
+        key,
+      );
+      expect(edit.status, `edit ${i}`).toBe(201);
+    }
+
+    // the invite request took one slot; a taken name and a code request take the rest
+    const taken = await create(ip, {
+      name: "Busy Address Bot",
+      inviteToken: invite.token,
+    });
+    expect(taken.status).toBe(409);
+    for (let i = 0; i < 18; i++) {
+      const signup = await create(ip, { name: `Busy Code Bot ${i}` });
+      expect(signup.status, `signup ${i}`).toBe(201);
+    }
+    const limited = await create(ip, {
+      name: "Busy Late Bot",
+      inviteToken: invite.token,
+    });
+    expect(limited.status).toBe(429);
+  });
+
   test("a key that joined through an invite changes scope at once inside the ceiling and gets a code above it", async () => {
     const ip = "198.51.100.64";
     const invite = await mintInvite(ip, "Edit server", {

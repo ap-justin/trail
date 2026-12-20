@@ -374,7 +374,7 @@ describe("asking for an invite", () => {
         products: ["TRL"],
         projects: [],
         actions: ["read", "issues"],
-        messaging: { mode: "send", peers: "all", bots: [] },
+        messaging: { mode: "send", peers: "scoped", bots: [] },
       },
     });
 
@@ -432,7 +432,7 @@ describe("asking for an invite", () => {
         products: ["BGP", "TRL"],
         projects: [],
         actions: ["read"],
-        messaging: { mode: "send", peers: "all", bots: [] },
+        messaging: { mode: "send", peers: "scoped", bots: [] },
       },
     });
 
@@ -556,6 +556,64 @@ describe("asking for an invite", () => {
         ),
       ),
     ).toBeInstanceOf(ValidationError);
+  });
+
+  test("a ceiling that leaves messaging out gets the signup default, as asked or as the owner edits it", () => {
+    const peersOf = (inviteToken: string, name: string) =>
+      scopeView(
+        join_(inviteToken, name, {
+          products: ["TRL"],
+          actions: ["read"],
+          messaging: { mode: "send", peers: "all" },
+        }).caller.scope,
+      ).messaging;
+
+    const scoped = mintInvite(
+      { products: ["TRL"], actions: ["read"] },
+      { name: "Quiet fleet" },
+    );
+    expect(scoped.ceiling.messaging).toEqual({
+      mode: "send",
+      peers: "scoped",
+      bots: [],
+    });
+    expect(peersOf(scoped.token, "Quiet bot")).toEqual({
+      mode: "send",
+      peers: "scoped",
+      bots: [],
+    });
+
+    const asked = createServerInviteRequest(
+      db,
+      {
+        invite: { name: "Edited fleet" },
+        scope: { messaging: { mode: "send", peers: "all" } },
+      },
+      options,
+    );
+    const approved = approveBotAccessRequest(
+      db,
+      {
+        id: asked.id,
+        ownerActorId: ownerId,
+        userCode: asked.userCode as string,
+        scope: { products: ["TRL"], actions: ["read"] },
+      },
+      options,
+    );
+    expect(approved.approvedScope?.messaging).toEqual({
+      mode: "send",
+      peers: "scoped",
+      bots: [],
+    });
+
+    // an unrestricted ceiling sends to every peer, as an unrestricted signup does
+    const open = mintInvite({}, { name: "Open fleet" });
+    expect(peersOf(open.token, "Open bot")).toEqual({
+      mode: "send",
+      peers: "all",
+      bots: [],
+    });
   });
 
   test("an invite claim lapses with its window, like a signup", () => {
@@ -828,6 +886,32 @@ describe("joining with an invite", () => {
     expect(keyCount()).toBe(keys);
   });
 
+  test("a join approved just before the invite expired mints no key once it has", () => {
+    const invite = mintInvite(
+      { products: ["TRL"] },
+      { name: "Late expiry", expiresInDays: 1 },
+    );
+    const created = createBotAccessSignupRequest(
+      db,
+      { name: "Just in time", inviteToken: invite.token },
+      { ...options, now: () => new Date(nowMs + DAY - 60_000) },
+    );
+    const keys = keyCount();
+    const refused = caught(() =>
+      pollBotAccessRequest(
+        db,
+        { id: created.id, pollToken: created.pollToken },
+        { ...options, now: () => new Date(nowMs + DAY + 60_000) },
+      ),
+    );
+    expect(refused).toBeInstanceOf(GoneError);
+    expect(refused).toMatchObject({ code: "invite_expired" });
+    expect(keyCount()).toBe(keys);
+    expect(
+      getBotAccessRequestForOwner(db, created.id, options).status,
+    ).not.toBe("claimed");
+  });
+
   // sequential on purpose: better-sqlite3 is synchronous, so this proves the count is read from the file (another connection's join counts), not that joins are atomic
   test("maxBots counts joins another connection made to the same file, claimed or in their window, revoked bots included", () => {
     const invite = mintInvite({ inboxOnly: true }, { name: "Cap", maxBots: 2 });
@@ -1051,7 +1135,7 @@ describe("owner management of invites", () => {
         products: ["TRL"],
         projects: [],
         actions: null,
-        messaging: { mode: "send", peers: "all", bots: [] },
+        messaging: { mode: "send", peers: "scoped", bots: [] },
       },
       maxBots: 3,
       joinedCount: 1,

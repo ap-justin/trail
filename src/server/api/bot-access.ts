@@ -34,7 +34,9 @@ const POLLS_PER_IP = 120;
 
 const tags = ["bot-access"];
 
-type BotAccessApiEnv = { Variables: { actor?: KeyActor } };
+type BotAccessApiEnv = {
+  Variables: { actor?: KeyActor; approvedByInvite?: boolean };
+};
 
 export const noStore = createMiddleware(async (c, next) => {
   c.header("Cache-Control", "no-store");
@@ -104,7 +106,7 @@ const createAccessRequest = createRoute({
     429: {
       ...jsonContent(
         errorSchema,
-        `Too many access requests from this IP (max ${REQUESTS_PER_IP} per 10 minutes); wait the seconds in Retry-After`,
+        `Too many access requests from this IP (max ${REQUESTS_PER_IP} per 10 minutes; a request an invite approves at once is not counted); wait the seconds in Retry-After`,
       ),
       headers: {
         "Retry-After": {
@@ -139,7 +141,7 @@ const pollAccessRequest = createRoute({
     ),
     410: jsonContent(
       errorSchema,
-      "This bot access request has already been claimed (code already_claimed), or the invite it joined through was revoked before the claim (code invite_revoked)",
+      "This bot access request has already been claimed (code already_claimed), or the invite it joined through was revoked (code invite_revoked) or expired (code invite_expired) before the claim",
     ),
     413: jsonContent(
       errorSchema,
@@ -202,7 +204,8 @@ export function botAccessRoutes({
         `too many bot access requests from this IP: wait ${wait} seconds`,
       );
     }
-    requestLimiter.take(ip);
+    // taken before the outcome is known, so a burst can't outrun the limit
+    const giveBack = requestLimiter.take(ip);
 
     const authHeader = c.req.header("authorization");
     if (authHeader !== undefined) {
@@ -218,7 +221,9 @@ export function botAccessRoutes({
       }
       c.set("actor", caller);
     }
-    return next();
+    await next();
+    // bots on one server share an address; their invite's bot limit and ceiling bound them instead
+    if (c.get("approvedByInvite")) giveBack();
   });
 
   router.use("/bot-access/poll", async (c, next) => {
@@ -265,6 +270,7 @@ export function botAccessRoutes({
         parsed.data,
         serviceOptions,
       );
+      c.set("approvedByInvite", created.status === "approved");
       return c.json(toBotAccessCreated(created), 201);
     }
 
@@ -277,6 +283,7 @@ export function botAccessRoutes({
       parsed.data,
       serviceOptions,
     );
+    c.set("approvedByInvite", created.status === "approved");
     return c.json(toBotAccessCreated(created), 201);
   });
 

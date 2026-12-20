@@ -77,16 +77,27 @@ export function createClockLimiter({
       if (!w || w.count < max) return 0;
       return Math.ceil((w.opened + windowMs - current) / 1000);
     },
-    take(key: string): void {
+    /** Takes a slot; the returned function gives it back, once, while its window is still the open one. */
+    take(key: string): () => void {
       const current = now();
-      const w = open(key, current);
+      let w = open(key, current);
       if (w) w.count++;
-      else windows.set(key, { opened: current, count: 1 });
+      else {
+        w = { opened: current, count: 1 };
+        windows.set(key, w);
+      }
       if (windows.size > 10_000) {
         for (const [k, v] of windows) {
           if (current - v.opened >= windowMs) windows.delete(k);
         }
       }
+      const taken = w;
+      let returned = false;
+      return () => {
+        if (returned || windows.get(key) !== taken) return;
+        returned = true;
+        taken.count--;
+      };
     },
   };
 }
@@ -343,7 +354,7 @@ function withCurrentMessaging(
   };
 }
 
-/** A signup that named no messaging sends to scoped peers only, unless its scope is unrestricted. */
+/** A signup or invite ceiling that named no messaging sends to scoped peers only, unless its scope is unrestricted. */
 function withSignupMessagingDefault(
   spec: BotAccessScopeSpec,
 ): BotAccessScopeSpec {
@@ -1225,7 +1236,9 @@ export function createServerInviteRequest(
 
   const created = db.transaction(
     (tx) => {
-      const requestedScope = canonicalScopeSpec(tx, input.scope);
+      const requestedScope = withSignupMessagingDefault(
+        canonicalScopeSpec(tx, input.scope),
+      );
       return insertRequestWithCode(tx, options, (userCode, pollTokenHash) => ({
         kind: "invite",
         status: "pending",
@@ -1381,6 +1394,7 @@ export function approveBotAccessRequest(
         }
         approvedName = candidateName;
       } else if (row.kind === "invite") {
+        approvedScope = withSignupMessagingDefault(canonical);
         if (input.name !== undefined) {
           throw new ValidationError(
             "an invite request has no bot name: rename the invite with invite.name",
@@ -1599,7 +1613,7 @@ export function pollBotAccessRequest(
       const scope = scopeSpecToView(tx, approvedScope);
 
       if (row.kind === "signup") {
-        // an invite revoked since the join approves nothing more
+        // an invite revoked or expired since the join approves nothing more
         const invite =
           row.inviteId === null
             ? undefined
@@ -1608,9 +1622,8 @@ export function pollBotAccessRequest(
                 .from(serverInvite)
                 .where(eq(serverInvite.id, row.inviteId))
                 .get();
-        if (invite?.revokedAt) {
-          throw inviteRefusal(invite, now) as GoneError;
-        }
+        const refusal = invite && inviteRefusal(invite, now);
+        if (refusal) throw refusal;
         const created = createBotTx(tx, row.approvedName as string, {
           label: row.requestedLabel ?? undefined,
           title: row.requestedTitle ?? undefined,
