@@ -166,10 +166,12 @@ export function updateServerInvite(
   ) {
     throw new ValidationError("expiresAt must be a valid date");
   }
+  // a day of slack: the owner's edit form sends the end of a local calendar day,
+  // so the window's last day ends up to a day past now + the cap, in any zone
   if (
     input.expiresAt !== undefined &&
     input.expiresAt.getTime() >
-      now.getTime() + SERVER_INVITE_MAX_TTL_DAYS * DAY_MS
+      now.getTime() + (SERVER_INVITE_MAX_TTL_DAYS + 1) * DAY_MS
   ) {
     throw new ValidationError(
       `expiresAt must be at most ${SERVER_INVITE_MAX_TTL_DAYS} days from now`,

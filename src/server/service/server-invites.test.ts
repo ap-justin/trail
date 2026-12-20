@@ -40,6 +40,7 @@ import {
   scopeView,
 } from "./keys.js";
 import {
+  getServerInvite,
   listServerInvites,
   revokeServerInvite,
   revokeServerInviteKey,
@@ -1084,26 +1085,27 @@ describe("owner management of invites", () => {
     ).toBeInstanceOf(NotFoundError);
   });
 
-  test("a changed expiry reaches at most a year out, and may end the invite now", () => {
+  test("a changed expiry reaches the end of the year's last day in any zone, and may end the invite now", () => {
     const invite = mintInvite({ inboxOnly: true }, { name: "Capped" });
+    const lastDayEnd = new Date(
+      nowMs + 365 * DAY + 23 * 60 * 60_000 + 59 * 60_000,
+    );
     expect(
-      updateServerInvite(
-        db,
-        invite.id,
-        { expiresAt: new Date(nowMs + 365 * DAY) },
-        options,
-      ),
-    ).toMatchObject({ state: "active" });
+      updateServerInvite(db, invite.id, { expiresAt: lastDayEnd }, options),
+    ).toMatchObject({ state: "active", expiresAt: lastDayEnd });
     expect(
       caught(() =>
         updateServerInvite(
           db,
           invite.id,
-          { expiresAt: new Date(nowMs + 365 * DAY + 1) },
+          { expiresAt: new Date(nowMs + 366 * DAY + 1) },
           options,
         ),
       ),
     ).toBeInstanceOf(ValidationError);
+    expect(getServerInvite(db, invite.id, options)).toMatchObject({
+      expiresAt: lastDayEnd,
+    });
     expect(
       updateServerInvite(db, invite.id, { expiresAt: now() }, options),
     ).toMatchObject({ state: "expired" });
