@@ -40,7 +40,8 @@ import { cn } from "@/lib/utils";
 
 type Bot = Invite["bots"][number];
 
-export type InviteUpdate = { expiresAt: string; maxBots: number | null };
+/** `expiresAt` only when the owner picked a new day; absent leaves the expiry as it is. */
+export type InviteUpdate = { expiresAt?: string; maxBots: number | null };
 
 export type ServerInvitesViewProps = {
   status: Loadable<unknown>["status"];
@@ -216,24 +217,28 @@ function EditPanel({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (saving) return;
+    // an untouched date keeps the expiry the server holds, even one past the picker's range
+    const dateChanged = date !== localYmd(new Date(invite.expiresAt));
     const problems = {
       maxBots:
         maxBots !== "" && !(/^\d+$/.test(maxBots) && +maxBots >= 1)
           ? "Enter a whole number of at least 1, or leave it empty."
           : undefined,
-      expiresAt: !/^\d{4}-\d{2}-\d{2}$/.test(date)
-        ? "Pick a date."
-        : date < today || date > last
-          ? "Pick a date from today to a year from now."
-          : undefined,
+      expiresAt: !dateChanged
+        ? undefined
+        : !/^\d{4}-\d{2}-\d{2}$/.test(date)
+          ? "Pick a date."
+          : date < today || date > last
+            ? "Pick a date from today to a year from now."
+            : undefined,
     };
     setErrors(problems);
     if (problems.maxBots || problems.expiresAt) return;
     setSaving(true);
     try {
       await onSave({
-        expiresAt: endOfLocalDay(date),
         maxBots: maxBots === "" ? null : Number(maxBots),
+        ...(dateChanged && { expiresAt: endOfLocalDay(date) }),
       });
       onClose();
     } catch (cause) {
@@ -248,6 +253,8 @@ function EditPanel({
     <form
       ref={form}
       aria-label={`Edit ${invite.name}`}
+      // submit checks the fields itself; the date's min would refuse an untouched past expiry
+      noValidate
       className="mt-4 grid gap-4 rounded-xl bg-muted p-3.5 lg:grid-cols-2 lg:p-4"
       onSubmit={submit}
       onKeyDown={(event) => {
@@ -515,14 +522,17 @@ function InviteCard({
   const [editing, setEditing] = useState(false);
   const [dialog, setDialog] = useState<"revoke" | "keys" | null>(null);
   const [alsoInvite, setAlsoInvite] = useState(true);
+  // the keys dialog reads the invite as it was when opened: its own writes refresh the list mid-run
+  const [keysTarget, setKeysTarget] = useState(invite);
   const editRef = useRef<HTMLButtonElement>(null);
   const live = invite.bots.filter((b) => b.revokedAt === null);
-  const revoked = invite.bots.filter((b) => b.revokedAt !== null);
   const state = stateText[invite.state];
   const canRevoke = invite.state === "active" || invite.state === "full";
   const canEdit = canRevoke || invite.state === "expired";
   const liveNames = names.format(live.map((b) => b.name));
-  const keys = plural(live.length, "key", "keys");
+  const targetLive = keysTarget.bots.filter((b) => b.revokedAt === null);
+  const targetRevoked = keysTarget.bots.filter((b) => b.revokedAt !== null);
+  const keys = plural(targetLive.length, "key", "keys");
   return (
     <section
       aria-labelledby={heading}
@@ -585,6 +595,7 @@ function InviteCard({
               size="sm"
               className="text-destructive"
               onClick={() => {
+                setKeysTarget(invite);
                 setAlsoInvite(invite.state !== "revoked");
                 setDialog("keys");
               }}
@@ -632,12 +643,12 @@ function InviteCard({
         title={`Revoke ${keys} from ${invite.name}?`}
         description={
           <>
-            {liveNames} {live.length === 1 ? "loses" : "lose"} access right
-            away.
-            {revoked.length > 0 &&
-              (revoked.length === 1
-                ? ` ${revoked[0]?.name}’s key is already revoked.`
-                : ` Keys for ${names.format(revoked.map((b) => b.name))} are already revoked.`)}
+            {names.format(targetLive.map((b) => b.name))}{" "}
+            {targetLive.length === 1 ? "loses" : "lose"} access right away.
+            {targetRevoked.length > 0 &&
+              (targetRevoked.length === 1
+                ? ` ${targetRevoked[0]?.name}’s key is already revoked.`
+                : ` Keys for ${names.format(targetRevoked.map((b) => b.name))} are already revoked.`)}
           </>
         }
         action={`Revoke ${keys}`}
@@ -649,7 +660,7 @@ function InviteCard({
           )
         }
       >
-        {invite.state !== "revoked" && (
+        {keysTarget.state !== "revoked" && (
           // biome-ignore lint/a11y/noLabelWithoutControl: the Checkbox inside is the control
           <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border p-3">
             <Checkbox

@@ -170,6 +170,40 @@ test("editing saves the end of the chosen day and the bot limit, then closes", a
   expect(within(invite).getByRole("button", { name: "Edit" })).toBeVisible();
 });
 
+const lastDay = new Date();
+lastDay.setDate(lastDay.getDate() + 365);
+lastDay.setHours(23, 59, 59, 999);
+
+test.each([
+  ["expired", new Date(Date.now() - 3 * DAY).toISOString()],
+  ["a year out", lastDay.toISOString()],
+] as const)(
+  "changing only Max bots on an invite %s keeps its expiry",
+  async (state, expiresAt) => {
+    signedInAs("owner");
+    const writes = serveInvites([
+      serverInvite({
+        state: state === "expired" ? "expired" : "active",
+        expiresAt,
+      }),
+    ]);
+    renderApp(path);
+    const user = userEvent.setup();
+    const invite = await card();
+    await user.click(within(invite).getByRole("button", { name: "Edit" }));
+    const maxBots = within(invite).getByRole("spinbutton", {
+      name: "Max bots",
+    });
+    await user.clear(maxBots);
+    await user.type(maxBots, "12");
+    await user.click(within(invite).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(within(invite).queryByLabelText("Expires on")).toBeNull(),
+    );
+    expect(writes).toEqual([{ path: "/", body: { maxBots: 12 } }]);
+  },
+);
+
 test.each([
   [
     "Max bots",
@@ -274,6 +308,56 @@ test.each([
     ).toBeNull();
   },
 );
+
+test("the revoke-all-keys dialog keeps naming the keys while the invite revoke runs and after it fails", async () => {
+  signedInAs("owner");
+  const writes = serveInvites([serverInvite()]);
+  let release!: () => void;
+  const held = new Promise<void>((done) => {
+    release = done;
+  });
+  server.use(
+    http.post(`${base}/revoke`, async () => {
+      writes.push({ path: "/revoke", body: null });
+      await held;
+      return HttpResponse.json(
+        { error: { code: "internal", message: "Server error" } },
+        { status: 500 },
+      );
+    }),
+  );
+  renderApp(path);
+  const user = userEvent.setup();
+  const invite = await card();
+  await user.click(
+    within(invite).getByRole("button", { name: "Revoke all keys" }),
+  );
+  const title = "Revoke 2 keys from Better Giving server?";
+  const description =
+    "Hazel and Ada lose access right away. Iris’s key is already revoked.";
+  const dialog = await screen.findByRole("alertdialog", { name: title });
+  await user.click(
+    within(dialog).getByRole("button", { name: "Revoke 2 keys" }),
+  );
+  // the keys are revoked in the list behind the dialog before the invite revoke answers
+  await waitFor(() =>
+    expect(writes.map((w) => w.path)).toEqual(["/revoke-keys", "/revoke"]),
+  );
+  await waitFor(() =>
+    expect(
+      within(invite).queryByRole("button", {
+        name: "Revoke key for Hazel",
+        hidden: true,
+      }),
+    ).toBeNull(),
+  );
+  expect(dialog).toHaveAccessibleName(title);
+  expect(dialog).toHaveAccessibleDescription(description);
+  release();
+  expect(await within(dialog).findByText("Server error")).toBeVisible();
+  expect(dialog).toHaveAccessibleName(title);
+  expect(dialog).toHaveAccessibleDescription(description);
+});
 
 test("revoking one key shows it revoked at once and takes it back when trail refuses", async () => {
   signedInAs("owner");
