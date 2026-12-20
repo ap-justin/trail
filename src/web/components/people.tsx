@@ -59,6 +59,8 @@ export type PeopleViewProps = {
   onRemove: (id: string) => void;
   /** One entry per row with a save or remove in flight or just failed, matched by id. */
   rowMutations: RowMutation[];
+  /** The People pages' tabs, above the invite form. */
+  tabs?: ReactNode;
 };
 
 /**
@@ -634,6 +636,7 @@ export function PeopleView(props: PeopleViewProps) {
     // the 880px column sits inside the page padding, so the padding never narrows it
     <div className="w-full pt-3 lg:px-6 lg:py-6">
       <div className="mx-auto flex max-w-220 flex-col gap-6">
+        {props.tabs}
         <div className="px-4 lg:px-0">
           <InviteForm
             products={props.products}

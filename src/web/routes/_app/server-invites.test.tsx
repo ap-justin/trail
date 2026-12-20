@@ -1,0 +1,332 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
+import { expect, test } from "vitest";
+import type { ServerInviteView } from "@/lib/api-types";
+import { formatDay, localYmd } from "@/lib/time";
+import { renderApp, serveServerInvites, signedInAs } from "@/test/app";
+import { people, serverInvite } from "@/test/fixtures";
+import { server } from "@/test/server";
+
+const path = "/people/invites";
+const base = "/api/web/bot-access/invites/invite-one";
+const DAY = 86_400_000;
+
+/** Serves the list from `invites`, which each write changes, recording each write's path and body. */
+function serveInvites(invites: ServerInviteView[]) {
+  let list = structuredClone(invites);
+  const writes: { path: string; body: unknown }[] = [];
+  const change = (patch: Partial<ServerInviteView>) => {
+    list = list.map((i) => (i.id === "invite-one" ? { ...i, ...patch } : i));
+    return list.find((i) => i.id === "invite-one");
+  };
+  const record = async (request: Request) => {
+    const text = await request.text();
+    writes.push({
+      path: new URL(request.url).pathname.replace(`${base}`, "") || "/",
+      body: text ? JSON.parse(text) : null,
+    });
+  };
+  server.use(
+    http.get("/api/web/people", () => HttpResponse.json({ items: people })),
+    http.get("/api/web/bot-access/invites", () =>
+      HttpResponse.json({ invites: list }),
+    ),
+    http.patch(base, async ({ request }) => {
+      await record(request);
+      const body = writes.at(-1)?.body as Partial<ServerInviteView>;
+      return HttpResponse.json(change(body));
+    }),
+    http.post(`${base}/revoke`, async ({ request }) => {
+      await record(request);
+      return HttpResponse.json(
+        change({ state: "revoked", revokedAt: new Date().toISOString() }),
+      );
+    }),
+    http.post(`${base}/revoke-keys`, async ({ request }) => {
+      await record(request);
+      const at = new Date().toISOString();
+      const bots = list[0]?.bots.map((b) => ({
+        ...b,
+        revokedAt: b.revokedAt ?? at,
+      }));
+      return HttpResponse.json({
+        revoked: 2,
+        invite: change({ bots, keysRevokedAt: at }),
+      });
+    }),
+  );
+  return writes;
+}
+
+const card = (name = "Better Giving server") =>
+  screen.findByRole("region", { name });
+
+test("the list shows each invite's state, bots and expiry, with both tabs counted", async () => {
+  signedInAs("owner");
+  const now = Date.now();
+  serveInvites([
+    serverInvite(),
+    serverInvite({
+      id: "invite-two",
+      name: "Staging server",
+      tokenPrefix: "9f8e7d6c",
+      maxBots: null,
+      joinedCount: 0,
+      bots: [],
+      state: "expired",
+      createdAt: new Date(now - 10 * DAY).toISOString(),
+      expiresAt: new Date(now - 3 * DAY).toISOString(),
+    }),
+  ]);
+  renderApp(path);
+  const active = await card();
+  expect(within(active).getByText("Active")).toBeVisible();
+  expect(within(active).getByText("3 of 10")).toBeVisible();
+  expect(within(active).getByText("in 10 days")).toBeVisible();
+  expect(within(active).getByText("trail_inv_0a1b2c3d")).toBeVisible();
+  expect(
+    within(active).getByRole("button", { name: "Revoke key for Hazel" }),
+  ).toBeVisible();
+  expect(
+    within(active).queryByRole("button", { name: "Revoke key for Iris" }),
+  ).toBeNull();
+  expect(within(active).getByText(/^Revoked /)).toBeVisible();
+
+  const expired = await card("Staging server");
+  expect(within(expired).getByText("Expired")).toBeVisible();
+  expect(within(expired).getByText("0")).toBeVisible();
+  expect(within(expired).getByText("No limit")).toBeVisible();
+  expect(within(expired).getByText("after 7 days")).toBeVisible();
+  expect(
+    within(expired).getByText("No bots joined through this invite."),
+  ).toBeVisible();
+  expect(
+    within(expired).queryByRole("button", { name: "Revoke all keys" }),
+  ).toBeNull();
+
+  const tab = await screen.findByRole("link", { name: "Server invites 2" });
+  expect(tab).toHaveAttribute("aria-current", "page");
+  expect(
+    await screen.findByRole("link", { name: `People ${people.length}` }),
+  ).toHaveAttribute("href", "/people");
+});
+
+test("with no invites the page explains how one is made and the tab has no count", async () => {
+  signedInAs("owner");
+  serveInvites([]);
+  renderApp(path);
+  expect(
+    await screen.findByRole("heading", { name: "No server invites yet" }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("link", { name: "Server invites", current: "page" }),
+  ).toBeVisible();
+});
+
+test("People links to the invites tab with its count", async () => {
+  signedInAs("owner");
+  serveInvites([serverInvite()]);
+  renderApp("/people");
+  expect(
+    await screen.findByRole("link", { name: "Server invites 1" }),
+  ).toHaveAttribute("href", path);
+});
+
+test("editing saves the end of the chosen day and the bot limit, then closes", async () => {
+  signedInAs("owner");
+  const writes = serveInvites([serverInvite()]);
+  renderApp(path);
+  const user = userEvent.setup();
+  const invite = await card();
+  await user.click(within(invite).getByRole("button", { name: "Edit" }));
+  expect(within(invite).queryByRole("button", { name: "Edit" })).toBeNull();
+  expect(
+    within(invite).queryByRole("button", { name: "Revoke invite" }),
+  ).toBeNull();
+  const maxBots = within(invite).getByRole("spinbutton", { name: "Max bots" });
+  expect(maxBots).toHaveFocus();
+  expect(maxBots).toHaveValue(10);
+  await user.clear(maxBots);
+  const day = localYmd(new Date(Date.now() + 40 * DAY));
+  const date = within(invite).getByLabelText("Expires on");
+  await user.clear(date);
+  await user.type(date, day);
+  await user.click(within(invite).getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(within(invite).queryByLabelText("Expires on")).toBeNull(),
+  );
+  expect(writes).toHaveLength(1);
+  const body = writes[0]?.body as { expiresAt: string; maxBots: null };
+  expect(body.maxBots).toBeNull();
+  expect(body.expiresAt).toMatch(
+    new RegExp(`^${day}T23:59:59\\.999[+-]\\d{2}:\\d{2}$`),
+  );
+  const [y = 0, m = 1, d = 1] = day.split("-").map(Number);
+  expect(Date.parse(body.expiresAt)).toBe(
+    new Date(y, m - 1, d, 23, 59, 59, 999).getTime(),
+  );
+  expect(within(invite).getByText("No limit")).toBeVisible();
+  expect(within(invite).getByRole("button", { name: "Edit" })).toBeVisible();
+});
+
+test.each([
+  [
+    "Max bots",
+    "maxBots must be a whole number of at least 1, or null for no limit",
+  ],
+  ["Expires on", "expiresAt must be at most 365 days from now"],
+])(
+  "a rejected edit shows its reason under %s and stays open",
+  async (field, message) => {
+    signedInAs("owner");
+    serveInvites([serverInvite()]);
+    server.use(
+      http.patch(base, () =>
+        HttpResponse.json(
+          { error: { code: "validation_error", message } },
+          { status: 422 },
+        ),
+      ),
+    );
+    renderApp(path);
+    const user = userEvent.setup();
+    const invite = await card();
+    await user.click(within(invite).getByRole("button", { name: "Edit" }));
+    await user.click(within(invite).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(within(invite).getByLabelText(field)).toHaveAccessibleDescription(
+        expect.stringContaining(message),
+      ),
+    );
+    expect(within(invite).getByLabelText(field)).toHaveFocus();
+    expect(within(invite).getByRole("button", { name: "Save" })).toBeVisible();
+  },
+);
+
+test("revoking the invite asks first, with Cancel focused, then posts revoke", async () => {
+  signedInAs("owner");
+  const writes = serveInvites([serverInvite()]);
+  renderApp(path);
+  const user = userEvent.setup();
+  const invite = await card();
+  await user.click(
+    within(invite).getByRole("button", { name: "Revoke invite" }),
+  );
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "Revoke the Better Giving server invite?",
+  });
+  expect(dialog).toHaveAccessibleDescription(
+    expect.stringContaining("Hazel and Ada keep their keys."),
+  );
+  await waitFor(() =>
+    expect(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    ).toHaveFocus(),
+  );
+  await user.click(
+    within(dialog).getByRole("button", { name: "Revoke invite" }),
+  );
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(writes.map((w) => w.path)).toEqual(["/revoke"]);
+  expect(writes[0]?.body).toBeNull();
+  expect(within(invite).getByText("Revoked")).toBeVisible();
+});
+
+test.each([
+  ["also revoked", true, ["/revoke-keys", "/revoke"]],
+  ["kept", false, ["/revoke-keys"]],
+] as const)(
+  "revoking all keys with the invite %s posts in order",
+  async (_, alsoInvite, paths) => {
+    signedInAs("owner");
+    const writes = serveInvites([serverInvite()]);
+    renderApp(path);
+    const user = userEvent.setup();
+    const invite = await card();
+    await user.click(
+      within(invite).getByRole("button", { name: "Revoke all keys" }),
+    );
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Revoke 2 keys from Better Giving server?",
+    });
+    expect(dialog).toHaveAccessibleDescription(
+      "Hazel and Ada lose access right away. Iris’s key is already revoked.",
+    );
+    await waitFor(() =>
+      expect(
+        within(dialog).getByRole("button", { name: "Cancel" }),
+      ).toHaveFocus(),
+    );
+    const checkbox = within(dialog).getByRole("checkbox", {
+      name: /Also revoke the invite/,
+    });
+    expect(checkbox).toBeChecked();
+    if (!alsoInvite) await user.click(checkbox);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Revoke 2 keys" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(writes.map((w) => w.path)).toEqual(paths);
+    expect(writes.every((w) => w.body === null)).toBe(true);
+    expect(
+      within(invite).queryByRole("button", { name: /^Revoke key for/ }),
+    ).toBeNull();
+  },
+);
+
+test("revoking one key shows it revoked at once and takes it back when trail refuses", async () => {
+  signedInAs("owner");
+  serveInvites([serverInvite()]);
+  let release!: () => void;
+  const held = new Promise<void>((done) => {
+    release = done;
+  });
+  server.use(
+    http.post(`${base}/keys/1111aaaa/revoke`, async () => {
+      await held;
+      return HttpResponse.json(
+        { error: { code: "internal", message: "Server error" } },
+        { status: 500 },
+      );
+    }),
+  );
+  renderApp(path);
+  const user = userEvent.setup();
+  const invite = await card();
+  await user.click(
+    within(invite).getByRole("button", { name: "Revoke key for Hazel" }),
+  );
+  const today = formatDay(new Date(), new Date());
+  expect(await within(invite).findByText(`Revoked ${today}`)).toBeVisible();
+  expect(
+    within(invite).queryByRole("button", { name: "Revoke key for Hazel" }),
+  ).toBeNull();
+  release();
+  expect(
+    await within(invite).findByRole("button", { name: "Revoke key for Hazel" }),
+  ).toBeVisible();
+  expect(within(invite).queryByText(`Revoked ${today}`)).toBeNull();
+  expect(
+    within(invite).getByText("Couldn't revoke the key. Server error"),
+  ).toBeVisible();
+});
+
+test.each([
+  ["active", ["Edit", "Revoke invite"]],
+  ["full", ["Edit", "Revoke invite"]],
+  ["expired", ["Edit"]],
+  ["revoked", []],
+] as const)("an %s invite offers %j", async (state, actions) => {
+  signedInAs("owner");
+  serveServerInvites([serverInvite({ state })]);
+  server.use(
+    http.get("/api/web/people", () => HttpResponse.json({ items: people })),
+  );
+  renderApp(path);
+  const invite = await card();
+  for (const name of ["Edit", "Revoke invite"])
+    expect(within(invite).queryByRole("button", { name }) !== null, name).toBe(
+      (actions as readonly string[]).includes(name),
+    );
+});

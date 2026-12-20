@@ -18,6 +18,7 @@ import { Route as AppPeopleRouteImport } from './routes/_app/people'
 import { Route as SignInConfirmRouteImport } from './routes/sign-in_.confirm'
 import { Route as AppBotAccessIdRouteImport } from './routes/_app/bot-access.$id'
 import { Route as AppIssuesKeyRouteImport } from './routes/_app/issues/$key'
+import { Route as AppPeopleInvitesRouteImport } from './routes/_app/people_.invites'
 import { Route as AppMessagesIndexRouteImport } from './routes/_app/messages/index'
 import { Route as AppProductsIndexRouteImport } from './routes/_app/products/index'
 import { Route as AppProjectsIndexRouteImport } from './routes/_app/projects/index'
@@ -70,6 +71,11 @@ const AppIssuesKeyRoute = AppIssuesKeyRouteImport.update({
   path: '/issues/$key',
   getParentRoute: () => AppRoute,
 } as any)
+const AppPeopleInvitesRoute = AppPeopleInvitesRouteImport.update({
+  id: '/people_/invites',
+  path: '/people/invites',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppMessagesIndexRoute = AppMessagesIndexRouteImport.update({
   id: '/messages/',
   path: '/messages/',
@@ -115,6 +121,7 @@ export interface FileRoutesByFullPath {
   '/sign-in/confirm': typeof SignInConfirmRoute
   '/bot-access/$id': typeof AppBotAccessIdRoute
   '/issues/$key': typeof AppIssuesKeyRoute
+  '/people/invites': typeof AppPeopleInvitesRoute
   '/projects/$slug': typeof AppProjectsSlugRoute
   '/messages/': typeof AppMessagesIndexRoute
   '/products/': typeof AppProductsIndexRoute
@@ -132,6 +139,7 @@ export interface FileRoutesByTo {
   '/': typeof AppIndexRoute
   '/bot-access/$id': typeof AppBotAccessIdRoute
   '/issues/$key': typeof AppIssuesKeyRoute
+  '/people/invites': typeof AppPeopleInvitesRoute
   '/projects/$slug': typeof AppProjectsSlugRoute
   '/messages': typeof AppMessagesIndexRoute
   '/products': typeof AppProductsIndexRoute
@@ -151,6 +159,7 @@ export interface FileRoutesById {
   '/_app/': typeof AppIndexRoute
   '/_app/bot-access/$id': typeof AppBotAccessIdRoute
   '/_app/issues/$key': typeof AppIssuesKeyRoute
+  '/_app/people_/invites': typeof AppPeopleInvitesRoute
   '/_app/projects/$slug': typeof AppProjectsSlugRoute
   '/_app/messages/': typeof AppMessagesIndexRoute
   '/_app/products/': typeof AppProductsIndexRoute
@@ -170,6 +179,7 @@ export interface FileRouteTypes {
     | '/sign-in/confirm'
     | '/bot-access/$id'
     | '/issues/$key'
+    | '/people/invites'
     | '/projects/$slug'
     | '/messages/'
     | '/products/'
@@ -187,6 +197,7 @@ export interface FileRouteTypes {
     | '/'
     | '/bot-access/$id'
     | '/issues/$key'
+    | '/people/invites'
     | '/projects/$slug'
     | '/messages'
     | '/products'
@@ -205,6 +216,7 @@ export interface FileRouteTypes {
     | '/_app/'
     | '/_app/bot-access/$id'
     | '/_app/issues/$key'
+    | '/_app/people_/invites'
     | '/_app/projects/$slug'
     | '/_app/messages/'
     | '/_app/products/'
@@ -285,6 +297,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIssuesKeyRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/people_/invites': {
+      id: '/_app/people_/invites'
+      path: '/people/invites'
+      fullPath: '/people/invites'
+      preLoaderRoute: typeof AppPeopleInvitesRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/messages/': {
       id: '/_app/messages/'
       path: '/messages'
@@ -344,6 +363,7 @@ interface AppRouteChildren {
   AppIndexRoute: typeof AppIndexRoute
   AppBotAccessIdRoute: typeof AppBotAccessIdRoute
   AppIssuesKeyRoute: typeof AppIssuesKeyRoute
+  AppPeopleInvitesRoute: typeof AppPeopleInvitesRoute
   AppProjectsSlugRoute: typeof AppProjectsSlugRoute
   AppMessagesIndexRoute: typeof AppMessagesIndexRoute
   AppProductsIndexRoute: typeof AppProductsIndexRoute
@@ -360,6 +380,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppIndexRoute: AppIndexRoute,
   AppBotAccessIdRoute: AppBotAccessIdRoute,
   AppIssuesKeyRoute: AppIssuesKeyRoute,
+  AppPeopleInvitesRoute: AppPeopleInvitesRoute,
   AppProjectsSlugRoute: AppProjectsSlugRoute,
   AppMessagesIndexRoute: AppMessagesIndexRoute,
   AppProductsIndexRoute: AppProductsIndexRoute,
