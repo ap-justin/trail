@@ -576,6 +576,8 @@ test("inboxOnly MCP bot requests scope_edit via request_scope_change, gets owner
   expect(req).toMatchObject({
     id: expect.any(String),
     kind: "scope_edit",
+    status: "pending",
+    invite: null,
     userCode: expect.stringMatching(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/),
     approvalPath: expect.stringMatching(/^\/bot-access\//),
     approvalUrl: expect.any(String),
@@ -617,5 +619,76 @@ test("inboxOnly MCP bot requests scope_edit via request_scope_change, gets owner
   await call(client, "add_comment", {
     item: filed.key,
     body: "comment after upgrade",
+  });
+});
+
+test("a key that joined through an invite changes its scope at once with request_scope_change while it stays inside the ceiling", async () => {
+  const {
+    approveBotAccessRequest,
+    createBotAccessSignupRequest,
+    createServerInviteRequest,
+    pollBotAccessRequest,
+  } = await import("../service/bot-access.js");
+  const { createHuman } = await import("../service/keys.js");
+  const ownerActor = createHuman(db, {
+    displayName: "MCP Invite Owner",
+    githubId: 7772,
+  });
+
+  const asked = createServerInviteRequest(db, {
+    invite: { name: "MCP server" },
+    scope: { products: [a.key], actions: ["read", "issues"] },
+  });
+  approveBotAccessRequest(db, {
+    id: asked.id,
+    ownerActorId: ownerActor.id,
+    userCode: asked.userCode,
+  });
+  const minted = pollBotAccessRequest(db, asked);
+  if (minted.status !== "approved" || minted.kind !== "invite") {
+    throw new Error("expected the invite to be claimed");
+  }
+
+  const joined = createBotAccessSignupRequest(db, {
+    name: `mcp-invited-${projectKey()}`,
+    inviteToken: minted.invite.token,
+    scope: { products: [a.key], actions: ["read"] },
+  });
+  const claimed = pollBotAccessRequest(db, joined);
+  if (
+    claimed.status !== "approved" ||
+    claimed.kind === "invite" ||
+    !claimed.key
+  ) {
+    throw new Error("expected the joined key to be claimed");
+  }
+  const client = await connect(claimed.key);
+
+  const inside = await call(client, "request_scope_change", {
+    scope: { products: [a.key], actions: ["read", "issues"] },
+  });
+  expect(inside).toMatchObject({
+    kind: "scope_edit",
+    status: "approved",
+    invite: { id: minted.invite.id, name: "MCP server" },
+    userCode: null,
+    approvalPath: null,
+    approvalUrl: null,
+  });
+  // the same key files at once, no code in between
+  const filed = await call(client, "file_issue", {
+    product: a.key,
+    title: "Filed after an in-ceiling scope change",
+  });
+  expect(filed.key).toMatch(new RegExp(`^${a.key}-`));
+
+  const above = await call(client, "request_scope_change", {
+    scope: { products: [a.key], actions: ["read", "issues", "comments"] },
+  });
+  expect(above).toMatchObject({
+    kind: "scope_edit",
+    status: "pending",
+    invite: null,
+    userCode: expect.stringMatching(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/),
   });
 });
