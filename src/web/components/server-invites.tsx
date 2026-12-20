@@ -102,9 +102,9 @@ function scopeLine(scope: Scope) {
 
 const stateText = {
   active: { label: "Active", className: "text-success" },
-  full: { label: "Full", className: "text-muted-foreground" },
+  full: { label: "Full", className: "text-warning" },
   expired: { label: "Expired", className: "text-muted-foreground" },
-  revoked: { label: "Revoked", className: "text-muted-foreground" },
+  revoked: { label: "Revoked", className: "text-destructive" },
 } satisfies Record<Invite["state"], { label: string; className: string }>;
 
 function Fact({
