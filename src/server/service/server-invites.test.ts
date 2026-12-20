@@ -1084,6 +1084,31 @@ describe("owner management of invites", () => {
     ).toBeInstanceOf(NotFoundError);
   });
 
+  test("a changed expiry reaches at most a year out, and may end the invite now", () => {
+    const invite = mintInvite({ inboxOnly: true }, { name: "Capped" });
+    expect(
+      updateServerInvite(
+        db,
+        invite.id,
+        { expiresAt: new Date(nowMs + 365 * DAY) },
+        options,
+      ),
+    ).toMatchObject({ state: "active" });
+    expect(
+      caught(() =>
+        updateServerInvite(
+          db,
+          invite.id,
+          { expiresAt: new Date(nowMs + 365 * DAY + 1) },
+          options,
+        ),
+      ),
+    ).toBeInstanceOf(ValidationError);
+    expect(
+      updateServerInvite(db, invite.id, { expiresAt: now() }, options),
+    ).toMatchObject({ state: "expired" });
+  });
+
   test("revoking is idempotent and keeps the first time", () => {
     const invite = mintInvite({ inboxOnly: true }, { name: "Revoked" });
     const first = revokeServerInvite(db, invite.id, options);

@@ -5,12 +5,15 @@ import { actor, apiKey, botAccessRequest, serverInvite } from "../db/schema.js";
 import {
   type BotAccessOptions,
   inviteJoinedCount,
+  SERVER_INVITE_MAX_TTL_DAYS,
   scopeSpecToView,
   validInviteMaxBots,
 } from "./bot-access.js";
 import { NotFoundError, ValidationError } from "./errors.js";
 import { type KeyScopeView, keyScopeViews, revokeKeyTx } from "./keys.js";
 import type { Tx } from "./tx.js";
+
+const DAY_MS = 24 * 60 * 60_000;
 
 export type ServerInviteState = "active" | "full" | "expired" | "revoked";
 
@@ -162,6 +165,15 @@ export function updateServerInvite(
     Number.isNaN(input.expiresAt.getTime())
   ) {
     throw new ValidationError("expiresAt must be a valid date");
+  }
+  if (
+    input.expiresAt !== undefined &&
+    input.expiresAt.getTime() >
+      now.getTime() + SERVER_INVITE_MAX_TTL_DAYS * DAY_MS
+  ) {
+    throw new ValidationError(
+      `expiresAt must be at most ${SERVER_INVITE_MAX_TTL_DAYS} days from now`,
+    );
   }
   const maxBots =
     input.maxBots === undefined ? undefined : validInviteMaxBots(input.maxBots);
