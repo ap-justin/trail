@@ -3,6 +3,7 @@ import { createRoute } from "@hono/zod-openapi";
 import type { Context, ErrorHandler } from "hono";
 import { createMiddleware } from "hono/factory";
 import {
+  botAccessInviteRequestSchema,
   botAccessPollRequestSchema,
   botAccessPollResponseSchema,
   botAccessRequestCreatedSchema,
@@ -16,6 +17,7 @@ import {
   createBotAccessScopeEditRequest,
   createBotAccessSignupRequest,
   createClockLimiter,
+  createServerInviteRequest,
   pollBotAccessRequest,
 } from "../service/bot-access.js";
 import { ValidationError } from "../service/errors.js";
@@ -68,25 +70,30 @@ function rateLimitResponse(c: Context, wait: number, message: string) {
 const createAccessRequest = createRoute({
   method: "post",
   path: "/bot-access/requests",
-  summary: "Start self-service bot signup or request a key scope change",
+  summary:
+    "Start self-service bot signup, request a key scope change, or ask for a server invite",
   description:
-    "Starts a human-approved bot onboarding or key scope-edit flow. Send without Authorization to register a new bot (defaults to inboxOnly: true when scope is omitted), or send Authorization: Bearer <key> with scope to request a permission update for that key. An invalid or revoked key fails authentication with 401 and never falls back to signup.",
+    'Starts a human-approved bot onboarding, key scope-edit or server-invite flow. Send without Authorization to register a new bot (defaults to inboxOnly: true when scope is omitted), or send Authorization: Bearer <key> with scope to request a permission update for that key. An invalid or revoked key fails authentication with 401 and never falls back to signup.\n\nSend `invite` with `scope` (with or without a key) to ask for a server invite: a reusable join token whose `scope` is the most any bot joining through it can get. It is approved with a code like a signup; the poll then returns the token once.\n\nA signup with `inviteToken` from a live invite is approved at once (`status: "approved"`, no userCode or approval link): its scope is clipped to the invite\'s ceiling, and the bot claims its key with the same poll. A scope change from a key that joined through an invite is applied at once (`status: "approved"`) when it stays inside the invite\'s ceiling and the invite is still live; anything above it waits for a code as usual.',
   tags,
   security: [],
   request: { body: jsonBody(botAccessRequestCreateSchema) },
   responses: {
     201: jsonContent(
       botAccessRequestCreatedSchema,
-      "The pending access request with userCode, approvalUrl and a private pollToken",
+      "The access request with a private pollToken. Pending requests carry userCode and approvalUrl; a request approved through an invite carries the invite instead",
     ),
     400: jsonContent(errorSchema, "The body is missing or not valid JSON"),
     401: jsonContent(
       errorSchema,
-      "Authorization header was sent without a valid, unrevoked Bearer bot key",
+      "Authorization header was sent without a valid, unrevoked Bearer bot key, or inviteToken matches no invite (code invalid_invite)",
     ),
     409: jsonContent(
       errorSchema,
-      "A verification code collided, or the authenticated key was revoked after it authenticated; a revoked key sent as Authorization gets a 401",
+      "A verification code collided, the authenticated key was revoked after it authenticated (a revoked key sent as Authorization gets a 401), the invite has no joins left (code invite_full), or a bot already has the name or label asked for when joining through an invite",
+    ),
+    410: jsonContent(
+      errorSchema,
+      "The invite in inviteToken has expired (code invite_expired) or was revoked (code invite_revoked)",
     ),
     413: jsonContent(
       errorSchema,
@@ -115,7 +122,7 @@ const pollAccessRequest = createRoute({
   path: "/bot-access/poll",
   summary: "Poll an access request and claim an approved key once",
   description:
-    "Reuse the request id and pollToken while the status is pending. Stop on denial or expiry. For signup, claim the new API key after approval and before expiresAt. For scope_edit, you can confirm an approved change even after expiresAt. Polling again after a successful claim returns 410 already_claimed.",
+    "Reuse the request id and pollToken while the status is pending. Stop on denial or expiry. For signup, claim the new API key after approval and before expiresAt. For scope_edit, you can confirm an approved change even after expiresAt. For invite, claim the invite token after approval and before expiresAt; keep it secret, since anyone with it can join while the invite is live. Polling again after a successful claim returns 410 already_claimed.",
   tags,
   security: [],
   request: { body: jsonBody(botAccessPollRequestSchema) },
@@ -132,7 +139,7 @@ const pollAccessRequest = createRoute({
     ),
     410: jsonContent(
       errorSchema,
-      "This bot access request has already been claimed (code already_claimed)",
+      "This bot access request has already been claimed (code already_claimed), or the invite it joined through was revoked before the claim (code invite_revoked)",
     ),
     413: jsonContent(
       errorSchema,
@@ -234,6 +241,19 @@ export function botAccessRoutes({
   router.openapi(createAccessRequest, (c) => {
     const body = c.req.valid("json");
     const caller = c.get("actor");
+    if ("invite" in body) {
+      // an invite request works the same with or without a key
+      const parsed = botAccessInviteRequestSchema.safeParse(body);
+      if (!parsed.success) {
+        throw new ValidationError(formatZodIssues(parsed.error));
+      }
+      const created = createServerInviteRequest(
+        db,
+        parsed.data,
+        serviceOptions,
+      );
+      return c.json(toBotAccessCreated(created), 201);
+    }
     if (caller) {
       const parsed = botAccessScopeEditRequestSchema.safeParse(body);
       if (!parsed.success) {
