@@ -65,7 +65,11 @@ export const messagingModes = ["off", "reply_only", "send"] as const;
 export type MessagingMode = (typeof messagingModes)[number];
 export const messagingPeerScopes = ["all", "scoped"] as const;
 export type MessagingPeerScope = (typeof messagingPeerScopes)[number];
-export const botAccessRequestKinds = ["signup", "scope_edit"] as const;
+export const botAccessRequestKinds = [
+  "signup",
+  "scope_edit",
+  "invite",
+] as const;
 export type BotAccessRequestKind = (typeof botAccessRequestKinds)[number];
 export const botAccessRequestStatuses = [
   "pending",
@@ -291,6 +295,56 @@ export const actorPhoto = sqliteTable(
   ],
 );
 
+/**
+ * A server invite: one owner approval that lets the bots of one server join,
+ * and change their own key scope, within `ceiling` without a verification
+ * code each. Only the token's prefix and sha256 hash are stored.
+ */
+export const serverInvite = sqliteTable(
+  "server_invite",
+  {
+    id: id(),
+    name: text("name").notNull(),
+    // the 8 hex characters after trail_inv_, shown to the owner
+    tokenPrefix: text("token_prefix").notNull().unique(),
+    // lowercase hex sha256 of the full token
+    tokenHash: text("token_hash").notNull(),
+    // the widest scope a key joining through this invite may hold; messaging bots by actor id
+    ceiling: text("ceiling", { mode: "json" })
+      .$type<BotAccessScopeSpec>()
+      .notNull(),
+    // most bots that may join; null is no limit
+    maxBots: integer("max_bots"),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    revokedAt: integer("revoked_at", { mode: "timestamp_ms" }),
+    // when the owner last revoked every key that joined through it
+    keysRevokedAt: integer("keys_revoked_at", { mode: "timestamp_ms" }),
+    createdByActorId: text("created_by_actor_id")
+      .notNull()
+      .references(() => actor.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check(
+      "server_invite_name_check",
+      sql`length(${c(t.name)}) between 1 and 80 and ${trimmed(t.name)}`,
+    ),
+    check(
+      "server_invite_token_prefix_check",
+      sql`length(${c(t.tokenPrefix)}) = 8 and ${c(t.tokenPrefix)} not glob '*[^0-9a-f]*'`,
+    ),
+    check(
+      "server_invite_token_hash_check",
+      sql`length(${c(t.tokenHash)}) = 64 and ${c(t.tokenHash)} not glob '*[^0-9a-f]*'`,
+    ),
+    check("server_invite_ceiling_check", jsonObject(t.ceiling)),
+    check(
+      "server_invite_max_bots_check",
+      sql`${c(t.maxBots)} is null or ${c(t.maxBots)} >= 1`,
+    ),
+  ],
+);
+
 export const apiKey = sqliteTable(
   "api_key",
   {
@@ -317,6 +371,8 @@ export const apiKey = sqliteTable(
     messagingPeers: text("messaging_peers", { enum: messagingPeerScopes })
       .notNull()
       .default("all"),
+    // the server invite this key was minted through, if any
+    inviteId: text("invite_id").references(() => serverInvite.id),
   },
   (t) => [
     foreignKey({
@@ -338,6 +394,9 @@ export const apiKey = sqliteTable(
       "api_key_messaging_peers_check",
       oneOf(t.messagingPeers, messagingPeerScopes),
     ),
+    index("api_key_invite_idx")
+      .on(t.inviteId)
+      .where(sql`${c(t.inviteId)} is not null`),
   ],
 );
 
@@ -354,8 +413,8 @@ export const botAccessRequest = sqliteTable(
     status: text("status", { enum: botAccessRequestStatuses })
       .notNull()
       .default("pending"),
-    // human verification code, formatted XXXX-XXXX, e.g. ABCD-EFGH
-    userCode: text("user_code").notNull(),
+    // human verification code, formatted XXXX-XXXX, e.g. ABCD-EFGH; null when a server invite approved it
+    userCode: text("user_code"),
     // lowercase hex sha256 of the caller's poll token
     pollTokenHash: text("poll_token_hash").notNull().unique(),
     failedCodeAttempts: integer("failed_code_attempts").notNull().default(0),
@@ -378,6 +437,12 @@ export const botAccessRequest = sqliteTable(
     claimedAt: integer("claimed_at", { mode: "timestamp_ms" }),
     expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
     createdAt: createdAt(),
+    // on a signup or scope_edit, the server invite that approved it; on an
+    // invite request, the invite its claim minted
+    inviteId: text("invite_id").references(() => serverInvite.id),
+    // an invite request's bot limit and lifetime in days, as asked, then as approved
+    inviteMaxBots: integer("invite_max_bots"),
+    inviteTtlDays: integer("invite_ttl_days"),
   },
   (t) => [
     check(
@@ -390,7 +455,7 @@ export const botAccessRequest = sqliteTable(
     ),
     check(
       "bot_access_request_user_code_check",
-      sql`${c(t.userCode)} glob '[A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]-[A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]'`,
+      sql`case when ${c(t.kind)} <> 'invite' and ${c(t.inviteId)} is not null then ${c(t.userCode)} is null else ${c(t.userCode)} is not null and ${c(t.userCode)} glob '[A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]-[A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]' end`,
     ),
     check(
       "bot_access_request_poll_token_hash_check",
@@ -402,7 +467,7 @@ export const botAccessRequest = sqliteTable(
     ),
     check(
       "bot_access_request_requested_name_check",
-      sql`case when ${c(t.kind)} = 'signup' then ${c(t.requestedName)} is not null and length(${c(t.requestedName)}) > 0 and ${trimmed(t.requestedName)} else ${c(t.requestedName)} is null end`,
+      sql`case when ${c(t.kind)} in ('signup', 'invite') then ${c(t.requestedName)} is not null and length(${c(t.requestedName)}) > 0 and ${trimmed(t.requestedName)} else ${c(t.requestedName)} is null end`,
     ),
     check(
       "bot_access_request_requested_label_check",
@@ -414,11 +479,11 @@ export const botAccessRequest = sqliteTable(
     ),
     check(
       "bot_access_request_approved_name_check",
-      sql`case when ${c(t.kind)} = 'signup' and ${oneOf(t.status, approvedBotAccessStatuses)} then ${c(t.approvedName)} is not null and length(${c(t.approvedName)}) > 0 and ${trimmed(t.approvedName)} else ${c(t.approvedName)} is null end`,
+      sql`case when ${c(t.kind)} in ('signup', 'invite') and ${oneOf(t.status, approvedBotAccessStatuses)} then ${c(t.approvedName)} is not null and length(${c(t.approvedName)}) > 0 and ${trimmed(t.approvedName)} else ${c(t.approvedName)} is null end`,
     ),
     check(
       "bot_access_request_actor_check",
-      sql`case when ${c(t.kind)} = 'scope_edit' then ${c(t.actorId)} is not null when ${c(t.status)} <> 'claimed' then ${c(t.actorId)} is null else 1 end`,
+      sql`case when ${c(t.kind)} = 'scope_edit' then ${c(t.actorId)} is not null when ${c(t.kind)} = 'invite' or ${c(t.status)} <> 'claimed' then ${c(t.actorId)} is null else 1 end`,
     ),
     check(
       "bot_access_request_api_key_check",
@@ -434,7 +499,15 @@ export const botAccessRequest = sqliteTable(
     ),
     check(
       "bot_access_request_decision_check",
-      sql`(${oneOf(t.status, decidedBotAccessStatuses)}) = (${c(t.decidedAt)} is not null) and case when ${c(t.status)} = 'pending' then ${c(t.decidedByActorId)} is null when ${c(t.status)} = 'denied' and ${c(t.failedCodeAttempts)} = 5 then 1 else ${c(t.decidedByActorId)} is not null end`,
+      sql`(${oneOf(t.status, decidedBotAccessStatuses)}) = (${c(t.decidedAt)} is not null) and case when ${c(t.status)} = 'pending' then ${c(t.decidedByActorId)} is null when ${c(t.status)} = 'denied' and ${c(t.failedCodeAttempts)} = 5 then 1 when ${c(t.kind)} <> 'invite' and ${c(t.inviteId)} is not null then ${c(t.decidedByActorId)} is null else ${c(t.decidedByActorId)} is not null end`,
+    ),
+    check(
+      "bot_access_request_invite_check",
+      sql`case when ${c(t.kind)} = 'invite' then (${c(t.status)} = 'claimed') = (${c(t.inviteId)} is not null) else ${c(t.inviteId)} is null or ${oneOf(t.status, approvedBotAccessStatuses)} end`,
+    ),
+    check(
+      "bot_access_request_invite_settings_check",
+      sql`case when ${c(t.kind)} = 'invite' then ${c(t.inviteTtlDays)} is not null and ${c(t.inviteTtlDays)} between 1 and 365 and (${c(t.inviteMaxBots)} is null or ${c(t.inviteMaxBots)} >= 1) else ${c(t.inviteTtlDays)} is null and ${c(t.inviteMaxBots)} is null end`,
     ),
     check(
       "bot_access_request_claimed_at_check",
@@ -445,6 +518,9 @@ export const botAccessRequest = sqliteTable(
       .on(t.apiKeyId)
       .where(sql`${c(t.apiKeyId)} is not null`),
     index("bot_access_request_user_code_idx").on(t.userCode),
+    index("bot_access_request_invite_idx")
+      .on(t.inviteId)
+      .where(sql`${c(t.inviteId)} is not null`),
     uniqueIndex("bot_access_request_pending_user_code_unique")
       .on(t.userCode)
       .where(sql`${c(t.status)} = 'pending'`),

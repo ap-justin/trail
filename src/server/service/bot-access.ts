@@ -733,7 +733,8 @@ export function approveBotAccessRequest(
         throw new GoneError("bot access request has expired", "expired");
       }
 
-      if (!userCodeMatches(input.userCode, row.userCode)) {
+      // only a request an invite approved has no code, and it is never pending
+      if (!userCodeMatches(input.userCode, row.userCode as string)) {
         const attempts = Math.min(
           row.failedCodeAttempts + 1,
           BOT_ACCESS_MAX_FAILED_CODE_ATTEMPTS,
