@@ -551,7 +551,8 @@ function inviteRequest(): BotAccessOwnerRequestView {
   };
 }
 
-test("a pending invite request is seeded from its settings and approves the edited invite", async () => {
+/** Renders a pending invite request; `writes` collects the approve bodies the form sends. */
+async function renderPendingInvite() {
   signedInAs("owner");
   const view = inviteRequest();
   const writes: unknown[] = [];
@@ -564,7 +565,6 @@ test("a pending invite request is seeded from its settings and approves the edit
         status: "approved",
         approvedName: "Better Giving server",
         approvedScope: view.requestedScope,
-        inviteSettings: { ...view.inviteSettings, maxBots: 5 },
         decidedAt: new Date().toISOString(),
       });
     }),
@@ -572,6 +572,18 @@ test("a pending invite request is seeded from its settings and approves the edit
   renderApp(path);
   const user = userEvent.setup();
   const name = await screen.findByLabelText("Invite name");
+  return { user, writes, view, name };
+}
+
+const approvedScope = {
+  products: ["TRL"],
+  projects: [],
+  actions: ["read", "issues"],
+  messaging: { mode: "reply_only", peers: "scoped", bots: [] },
+};
+
+test("a pending invite request is seeded from its settings and approves the edited invite", async () => {
+  const { user, writes, name } = await renderPendingInvite();
   expect(name).toHaveValue("Better Giving server");
   const maxBots = screen.getByRole("spinbutton", { name: "Max bots" });
   expect(maxBots).toHaveValue(10);
@@ -583,23 +595,40 @@ test("a pending invite request is seeded from its settings and approves the edit
   );
   expect(screen.getByText(`1 to 365 days. Ends ${ends}.`)).toBeVisible();
   expect(screen.queryByLabelText("Bot display name")).toBeNull();
+  // every setting is changed, so a form that sends its seeded values fails
+  await user.clear(name);
+  await user.type(name, "CI fleet");
   await user.clear(maxBots);
   await user.type(maxBots, "5");
+  await user.clear(days);
+  await user.type(days, "14");
   await user.type(screen.getByLabelText("Verification code"), "ABCD-EFGH");
   await user.click(screen.getByRole("button", { name: "Approve invite" }));
-  await screen.findByRole("heading", {
-    name: "Invite approved for Better Giving server",
-  });
+  await screen.findByRole("heading", { name: /^Invite approved for/ });
   expect(writes).toEqual([
     {
       userCode: "ABCD-EFGH",
-      scope: {
-        products: ["TRL"],
-        projects: [],
-        actions: ["read", "issues"],
-        messaging: { mode: "reply_only", peers: "scoped", bots: [] },
+      scope: approvedScope,
+      invite: { name: "CI fleet", maxBots: 5, expiresInDays: 14 },
+    },
+  ]);
+});
+
+test("clearing Max bots approves an invite with no limit", async () => {
+  const { user, writes } = await renderPendingInvite();
+  await user.clear(screen.getByRole("spinbutton", { name: "Max bots" }));
+  await user.type(screen.getByLabelText("Verification code"), "ABCD-EFGH");
+  await user.click(screen.getByRole("button", { name: "Approve invite" }));
+  await screen.findByRole("heading", { name: /^Invite approved for/ });
+  expect(writes).toEqual([
+    {
+      userCode: "ABCD-EFGH",
+      scope: approvedScope,
+      invite: {
+        name: "Better Giving server",
+        maxBots: null,
+        expiresInDays: 30,
       },
-      invite: { name: "Better Giving server", maxBots: 5, expiresInDays: 30 },
     },
   ]);
 });

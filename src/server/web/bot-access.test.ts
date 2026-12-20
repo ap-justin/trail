@@ -556,7 +556,22 @@ describe("web /api/web/bot-access/invites routes", () => {
     });
     const claimed = await poll(created);
     expect(claimed.kind).toBe("invite");
-    return claimed.invite as Body;
+    const invite = claimed.invite as Body;
+
+    // once claimed, the token is in that poll response alone: not in the owner's view of the
+    // request, and not in the owner's list or in an edit's response
+    const carriesToken = (text: string) =>
+      text.includes(invite.token) || text.includes(invite.token.slice(19));
+    expect(carriesToken(JSON.stringify(claimed))).toBe(true);
+    const after = await owned("GET", `/requests/${created.id}`);
+    expect(after.status).toBe(200);
+    expect(carriesToken(await after.text())).toBe(false);
+    const listed = await owned("GET", "/invites");
+    expect(carriesToken(await listed.text())).toBe(false);
+    const edited = await owned("PATCH", `/invites/${invite.id}`, {});
+    expect(edited.status).toBe(200);
+    expect(carriesToken(await edited.text())).toBe(false);
+    return invite;
   }
 
   async function join(token: string, name: string) {

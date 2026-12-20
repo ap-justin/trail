@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
-import { actor } from "../db/schema.js";
+import { actor, apiKey, botAccessRequest } from "../db/schema.js";
 import { createPullRequests } from "../github/pull-requests.js";
 import {
   approveBotAccessRequest,
@@ -507,10 +507,21 @@ describe("server invites over REST", () => {
 
   test("an unknown, expired, revoked or full invite is refused with its own code", async () => {
     const ip = "198.51.100.63";
+    const rows = () => [
+      db.select().from(botAccessRequest).all().length,
+      db.select().from(apiKey).all().length,
+    ];
     const join = (token: string, name: string) =>
       create(ip, { name, inviteToken: token });
+    // a refusal leaves no request and no key behind
+    const refuse = async (token: string, name: string) => {
+      const before = rows();
+      const res = await join(token, name);
+      expect(rows()).toEqual(before);
+      return res;
+    };
 
-    const unknown = await join(
+    const unknown = await refuse(
       "trail_inv_00000000_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
       "Unknown Join",
     );
@@ -526,7 +537,7 @@ describe("server invites over REST", () => {
       { maxBots: 1 },
     );
     expect((await join(full.token, "First Full Join")).status).toBe(201);
-    const second = await join(full.token, "Second Full Join");
+    const second = await refuse(full.token, "Second Full Join");
     expect(second.status).toBe(409);
     expect(await second.json()).toMatchObject({
       error: { code: "invite_full" },
@@ -536,7 +547,7 @@ describe("server invites over REST", () => {
       actions: ["read"],
     });
     revokeServerInvite(db, revoked.id, serviceNow());
-    const revokedJoin = await join(revoked.token, "Revoked Join");
+    const revokedJoin = await refuse(revoked.token, "Revoked Join");
     expect(revokedJoin.status).toBe(410);
     expect(await revokedJoin.json()).toMatchObject({
       error: { code: "invite_revoked" },
@@ -551,11 +562,39 @@ describe("server invites over REST", () => {
       { expiresAt: new Date(clockMs - 1000) },
       serviceNow(),
     );
-    const expiredJoin = await join(expired.token, "Expired Join");
+    const expiredJoin = await refuse(expired.token, "Expired Join");
     expect(expiredJoin.status).toBe(410);
     expect(await expiredJoin.json()).toMatchObject({
       error: { code: "invite_expired" },
     });
+  });
+
+  test("unknown invite tokens count against the per-IP request limiter", async () => {
+    const ip = "198.51.100.90";
+    const attempt = () =>
+      create(ip, {
+        name: "Guesser",
+        inviteToken:
+          "trail_inv_00000000_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      });
+    // REQUESTS_PER_IP is private to the route: find the cutoff, bounded well above it
+    let refused = 0;
+    let res = await attempt();
+    while (res.status === 401 && refused < 200) {
+      refused++;
+      res = await attempt();
+    }
+    expect(refused).toBeGreaterThan(0);
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get("retry-after"))).toBeGreaterThan(0);
+
+    // another address is untouched
+    const other = await create("198.51.100.91", {
+      name: "Guesser",
+      inviteToken:
+        "trail_inv_00000000_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    });
+    expect(other.status).toBe(401);
   });
 
   test("a key that joined through an invite changes scope at once inside the ceiling and gets a code above it", async () => {

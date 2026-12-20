@@ -54,7 +54,7 @@ const db = openDatabase(dbPath);
 migrate(db);
 
 const DAY = 24 * 60 * 60_000;
-let nowMs = Date.UTC(2026, 11, 18, 9, 0, 0);
+const nowMs = Date.UTC(2026, 11, 18, 9, 0, 0);
 const now = () => new Date(nowMs);
 const options = { now, publicUrl: "https://trail.example.com" };
 
@@ -443,10 +443,32 @@ describe("asking for an invite", () => {
       .get();
     expect(stored?.createdByActorId).toBe(ownerId);
     expect(stored?.tokenPrefix).toBe(polled.invite.tokenPrefix);
-    expect(JSON.stringify(stored).includes(polled.invite.token)).toBe(false);
-    expect(JSON.stringify(stored).includes(polled.invite.token.slice(19))).toBe(
+    // the claim response is the one place the token appears: the same probe finds it there
+    const carriesToken = (value: unknown) => {
+      const text = JSON.stringify(value);
+      return (
+        text.includes(polled.invite.token) ||
+        text.includes(polled.invite.token.slice(19))
+      );
+    };
+    expect(carriesToken(polled)).toBe(true);
+    expect(carriesToken(stored)).toBe(false);
+    expect(
+      carriesToken(
+        db
+          .select()
+          .from(botAccessRequest)
+          .where(eq(botAccessRequest.id, created.id))
+          .all(),
+      ),
+    ).toBe(false);
+    expect(
+      carriesToken(getBotAccessRequestForOwner(db, created.id, options)),
+    ).toBe(false);
+    expect(carriesToken(getServerInvite(db, polled.invite.id, options))).toBe(
       false,
     );
+    expect(carriesToken(listServerInvites(db, options))).toBe(false);
 
     expect(
       caught(() =>
@@ -806,7 +828,8 @@ describe("joining with an invite", () => {
     expect(keyCount()).toBe(keys);
   });
 
-  test("maxBots counts claimed joins and unclaimed ones in their window, revoked bots included, across connections", () => {
+  // sequential on purpose: better-sqlite3 is synchronous, so this proves the count is read from the file (another connection's join counts), not that joins are atomic
+  test("maxBots counts joins another connection made to the same file, claimed or in their window, revoked bots included", () => {
     const invite = mintInvite({ inboxOnly: true }, { name: "Cap", maxBots: 2 });
     const { polled } = join_(invite.token, "Cap one");
     // a revoked bot still took its place
@@ -1003,11 +1026,21 @@ describe("scope edits from a key that joined through an invite", () => {
 
 describe("owner management of invites", () => {
   test("lists invites newest first with their state, joins and bots", () => {
-    nowMs += 60_000;
+    const older = mintInvite({ products: ["TRL"] }, { name: "Listed older" });
     const invite = mintInvite(
       { products: ["TRL"] },
       { name: "Listed", maxBots: 3, expiresInDays: 10 },
     );
+    // explicit creation times, past every invite other tests made
+    const newest = new Date(nowMs + 2 * DAY);
+    db.update(serverInvite)
+      .set({ createdAt: new Date(newest.getTime() - 60_000) })
+      .where(eq(serverInvite.id, older.id))
+      .run();
+    db.update(serverInvite)
+      .set({ createdAt: newest })
+      .where(eq(serverInvite.id, invite.id))
+      .run();
     const { caller } = join_(invite.token, "Listed bot", { products: ["TRL"] });
     const listed = listServerInvites(db, options);
     expect(listed[0]).toEqual({
@@ -1025,7 +1058,7 @@ describe("owner management of invites", () => {
       expiresAt: new Date(nowMs + 10 * DAY),
       revokedAt: null,
       keysRevokedAt: null,
-      createdAt: now(),
+      createdAt: newest,
       state: "active",
       bots: [
         {
@@ -1044,6 +1077,7 @@ describe("owner management of invites", () => {
         },
       ],
     });
+    expect(listed[1]?.id).toBe(older.id);
     expect(JSON.stringify(listed).includes(invite.token)).toBe(false);
     expect(
       listServerInvites(db, {

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { afterAll, describe, expect, test, vi } from "vitest";
 import {
   formatAbsolute,
   formatDate,
@@ -82,5 +82,96 @@ describe("formatWaited", () => {
   ])("%i ms reads %s, or %s in words", (ms, short, long) => {
     expect(formatWaited(ago(ms), now)).toBe(short);
     expect(formatWaitedLong(ago(ms), now)).toBe(long);
+  });
+});
+
+// Node reads TZ when it is assigned, but the module's Intl formatters bind a zone when they are
+// built, so each zone gets a fresh import. The suite has no TZ pin: a UTC runner would hide an
+// offset sign or half-hour bug, so these cases set the zone themselves.
+describe("viewer's-zone day helpers", () => {
+  const originalTz = process.env.TZ;
+  afterAll(() => {
+    if (originalTz === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTz;
+    vi.resetModules();
+  });
+
+  async function inZone(zone: string) {
+    process.env.TZ = zone;
+    vi.resetModules();
+    return import("@/lib/time");
+  }
+  // newer ICU puts a narrow no-break space before AM/PM
+  const plain = (text: string) => text.replace(/\s/g, " ");
+
+  // a fixed instant, 2026-12-20 20:00 UTC; what day it is depends on the zone
+  const instant = new Date("2026-12-20T20:00:00Z");
+  const anyNow = new Date("2026-12-25T12:00:00Z");
+
+  test.each([
+    ["UTC", "2026-12-20", "2026-12-20T23:59:59.999+00:00", "Dec 20, 8:00 PM"],
+    [
+      "Asia/Kolkata",
+      "2026-12-21",
+      "2026-12-21T23:59:59.999+05:30",
+      "Dec 21, 1:30 AM",
+    ],
+    [
+      "America/St_Johns",
+      "2026-12-20",
+      "2026-12-20T23:59:59.999-03:30",
+      "Dec 20, 4:30 PM",
+    ],
+  ])(
+    "%s: the date of an instant, the end of that day and its day-time",
+    async (zone, ymd, end, dayTime) => {
+      const t = await inZone(zone);
+      expect(t.localYmd(instant)).toBe(ymd);
+      expect(t.endOfLocalDay(ymd)).toBe(end);
+      expect(plain(t.formatDayTime(instant.toISOString(), anyNow))).toBe(
+        dayTime,
+      );
+    },
+  );
+
+  test("a half-hour zone with daylight time takes its summer offset", async () => {
+    const t = await inZone("America/St_Johns");
+    expect(t.endOfLocalDay("2026-07-01")).toBe("2026-07-01T23:59:59.999-02:30");
+  });
+
+  test.each([
+    ["spring forward", "2026-03-08", "2026-03-08T23:59:59.999-04:00"],
+    ["fall back", "2026-11-01", "2026-11-01T23:59:59.999-05:00"],
+  ])(
+    "New York %s: the day's end carries the offset in force at its end",
+    async (_name, ymd, end) => {
+      const t = await inZone("America/New_York");
+      expect(t.endOfLocalDay(ymd)).toBe(end);
+      expect(t.localYmd(new Date(end))).toBe(ymd);
+    },
+  );
+
+  test("New York's repeated hour reads as two clock times of one day", async () => {
+    const t = await inZone("America/New_York");
+    // 05:30Z is 1:30 EDT, 06:30Z is 1:30 EST
+    expect(plain(t.formatDayTime("2026-11-01T05:30:00Z", anyNow))).toBe(
+      "Nov 1, 1:30 AM",
+    );
+    expect(plain(t.formatDayTime("2026-11-01T06:30:00Z", anyNow))).toBe(
+      "Nov 1, 1:30 AM",
+    );
+    expect(t.localYmd(new Date("2026-11-01T06:30:00Z"))).toBe("2026-11-01");
+  });
+
+  test("formatFullDay always carries the year, in the viewer's zone", async () => {
+    const utc = await inZone("UTC");
+    expect(utc.formatFullDay(new Date("2026-12-31T20:00:00Z"))).toBe(
+      "Dec 31, 2026",
+    );
+    // the same instant is already January 1st in Kolkata
+    const kolkata = await inZone("Asia/Kolkata");
+    expect(kolkata.formatFullDay(new Date("2026-12-31T20:00:00Z"))).toBe(
+      "Jan 1, 2027",
+    );
   });
 });

@@ -296,6 +296,22 @@ test("an invite request carries a name and its settings, no actor, and names its
       invite_id: "e1e1e1e1",
     }),
   ).toBe("no error");
+  // an owner decides every invite request; only signups joined through an invite have no decider
+  expect(
+    insertRequest({
+      ...base,
+      id: "i-undecided",
+      status: "claimed",
+      user_code: "AAAA-KKKK",
+      poll_token_hash: token(),
+      invite_ttl_days: 30,
+      approved_name: "Example server",
+      approved_scope: '{"inboxOnly":true}',
+      decided_at: 2,
+      claimed_at: 3,
+      invite_id: "e1e1e1e1",
+    }),
+  ).toBe("SQLITE_CONSTRAINT_CHECK");
   expect(
     insertRequest({
       kind: "signup",
