@@ -23,9 +23,9 @@ import { paths } from "@/lib/paths";
 import { cn } from "@/lib/utils";
 
 // 28px at 1440 (size sm), 44px below like every control, with room either side of the word
-const panelAction = "max-lg:px-3.5";
+export const panelAction = "max-lg:px-3.5";
 
-/** The empty-state layout: icon, title, one line of help, an optional action. */
+/** The empty-state layout: icon, title, an optional line of help, an optional action. */
 export function EmptyState({
   icon: Icon,
   title,
@@ -35,7 +35,7 @@ export function EmptyState({
 }: {
   icon?: LucideIcon;
   title: string;
-  description: ReactNode;
+  description?: ReactNode;
   action?: ReactNode;
   className?: string;
 }) {
@@ -50,11 +50,15 @@ export function EmptyState({
         <EmptyTitle
           role="heading"
           aria-level={2}
-          className="font-semibold tracking-normal"
+          className="max-w-full font-semibold tracking-normal wrap-anywhere"
         >
           {title}
         </EmptyTitle>
-        <EmptyDescription className="max-w-75">{description}</EmptyDescription>
+        {description && (
+          <EmptyDescription className="max-w-75">
+            {description}
+          </EmptyDescription>
+        )}
       </EmptyHeader>
       {action && <EmptyContent>{action}</EmptyContent>}
     </Empty>

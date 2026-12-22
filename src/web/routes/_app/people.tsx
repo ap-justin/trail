@@ -6,7 +6,7 @@ import { PeopleView } from "@/components/people";
 import { PeopleTabs } from "@/components/people-tabs";
 import { ApiError, api } from "@/lib/api";
 import { statusOf } from "@/lib/loadable";
-import { keys } from "@/lib/queries";
+import { botsQuery, keys } from "@/lib/queries";
 import { useAction, useKeyedAction } from "@/lib/use-action";
 
 // id: the person's {username} path segment, a GitHub username or an email address
@@ -28,7 +28,8 @@ function PeoplePage() {
   const { session } = useChrome();
   const queryClient = useQueryClient();
   const people = useQuery({ queryKey: keys.people, queryFn: api.people });
-  // the Server invites tab's count
+  // the other tabs' counts
+  const bots = useQuery(botsQuery);
   const invites = useQuery({
     queryKey: keys.serverInvites,
     queryFn: api.serverInvites,
@@ -55,6 +56,7 @@ function PeoplePage() {
             current="people"
             counts={{
               people: people.data?.items.length,
+              bots: bots.data?.items.length,
               invites: invites.data?.invites.length,
             }}
           />

@@ -7,7 +7,7 @@ import { ServerInvitesView } from "@/components/server-invites";
 import { api } from "@/lib/api";
 import type { ServerInviteView } from "@/lib/api-types";
 import { statusOf } from "@/lib/loadable";
-import { keys } from "@/lib/queries";
+import { botsQuery, keys } from "@/lib/queries";
 
 // `people_`: a page of its own beside People, not inside its layout
 export const Route = createFileRoute("/_app/people_/invites")({
@@ -28,7 +28,9 @@ function ServerInvitesPage() {
     queryKey: keys.serverInvites,
     queryFn: api.serverInvites,
   });
+  // the other tabs' counts
   const people = useQuery({ queryKey: keys.people, queryFn: api.people });
+  const bots = useQuery(botsQuery);
 
   const edit = (
     id: string,
@@ -59,6 +61,7 @@ function ServerInvitesPage() {
             current="invites"
             counts={{
               people: people.data?.items.length,
+              bots: bots.data?.items.length,
               invites: invites.data?.invites.length,
             }}
           />

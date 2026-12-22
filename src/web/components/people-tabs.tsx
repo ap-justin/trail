@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 
 const tabs = [
   { id: "people", label: "People", href: paths.people },
+  { id: "bots", label: "Bots", href: paths.bots },
   { id: "invites", label: "Server invites", href: paths.serverInvites },
 ] as const;
 

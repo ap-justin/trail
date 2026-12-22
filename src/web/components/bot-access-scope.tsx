@@ -10,16 +10,20 @@ import type {
 import { cn } from "@/lib/utils";
 
 type Action = NonNullable<Scope["actions"]>[number];
-const actions = {
+export const actions = {
   read: "View items, comments, and projects",
   issues: "Create and edit items and projects",
   comments: "Post comments on reachable items",
   status_updates: "Post product and project status updates",
   admin: "Manage products, imports and labels",
 } satisfies Record<Action, string>;
-const actionKeys = Object.keys(actions) as Action[];
+export const actionKeys = Object.keys(actions) as Action[];
 
-const levels = { inbox: "Inbox only", scoped: "Scoped", all: "All access" };
+export const levels = {
+  inbox: "Inbox only",
+  scoped: "Scoped",
+  all: "All access",
+};
 type Level = keyof typeof levels;
 export function levelOf(scope: Scope): Level {
   return scope.inboxOnly

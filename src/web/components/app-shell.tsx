@@ -21,7 +21,11 @@ import {
   useState,
 } from "react";
 import { ActorAvatar } from "@/components/actor";
-import { AppLink, type AppLinkProps } from "@/components/app-link";
+import {
+  AppLink,
+  type AppLinkProps,
+  textLinkFocus,
+} from "@/components/app-link";
 import { Logo } from "@/components/logo";
 import { KeyPill, KeyText, TeamBadge } from "@/components/text";
 import { useTheme } from "@/components/theme-provider";
@@ -431,7 +435,10 @@ function ShellHeading({
       {children}
     </nav>
   ) : (
-    <h1 className={className}>{children}</h1>
+    // a focus target for `focusPageHeading`, never in the tab order
+    <h1 tabIndex={-1} className={cn(textLinkFocus, className)}>
+      {children}
+    </h1>
   );
 }
 

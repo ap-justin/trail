@@ -289,6 +289,27 @@ export const waitingOnYouQuery = queryOptions({
   refetchOnWindowFocus: false,
 });
 
+// "always": a read made offline fails and can be tried again, rather than waiting out of
+// sight for the connection; it turns off the reread on reconnect, so that is set back on
+const botsNetwork = {
+  networkMode: "always",
+  refetchOnReconnect: true,
+} as const;
+
+/** Every bot with its reach, for the Bots tab and the count on it. */
+export const botsQuery = queryOptions({
+  queryKey: keys.bots,
+  queryFn: api.bots,
+  ...botsNetwork,
+});
+
+export const botQuery = (id: string) =>
+  queryOptions({
+    queryKey: keys.bot(id),
+    queryFn: () => api.bot(id),
+    ...botsNetwork,
+  });
+
 const nextCursor = (page: { nextCursor: string | null }) => page.nextCursor;
 
 /**
