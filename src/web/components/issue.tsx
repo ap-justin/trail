@@ -290,8 +290,8 @@ const noAssignee: Record<Exclude<WebItemType, "note">, ReactNode> = {
  * is never assigned, prioritised or estimated, so it has no Assignee, Priority or Estimate row.
  * Below lg every property is a full 44px row; Type and Workflow sit in the header there
  * and Created drops, so Status leads. Without a workflow state the header carries Status
- * instead, so Priority leads (Labels on a note). Waiting on follows Workflow at lg and
- * Priority below, while the item waits on someone.
+ * instead, so Priority leads (Labels on a note). Waiting on follows Workflow, or Status
+ * without one, at lg and Priority below, while the item waits on someone.
  */
 function Properties({ issue }: { issue: WebItemView }) {
   const headingId = useId();
