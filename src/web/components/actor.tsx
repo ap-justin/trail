@@ -12,7 +12,7 @@ export const kindNoun = (kind: ActorKind) => kindNouns[kind];
 
 /**
  * The actor's kind as screen-reader text, for a name shown without its avatar. Where
- * the avatar sits beside the name, its shape and accessible name already say it.
+ * the avatar sits beside the name, its accessible name already says it.
  */
 export function ActorBadge({
   kind,

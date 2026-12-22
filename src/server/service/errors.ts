@@ -86,7 +86,7 @@ export class InvalidImageError extends ServiceError {
   override readonly name = "InvalidImageError";
 }
 
-/** A value over its size limit that no body limit caught first: a photo sent over MCP or set with the CLI. */
+/** A value over its size limit that no body limit caught first: a message's text, or a photo sent over MCP or set with the CLI. */
 export class PayloadTooLargeError extends ServiceError {
   readonly code = "payload_too_large";
   override readonly name = "PayloadTooLargeError";

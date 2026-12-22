@@ -108,7 +108,7 @@
   --input: oklch(0.87 0 0);
   --ring: oklch(0.205 0 0);
 
-  /* bots only: the avatar without a photo */
+  /* a bot's avatar while it shows the initial; the logo's top pill and period too */
   --bot: oklch(0.46 0.085 215);
   --bot-muted: oklch(0.95 0.025 215);
   /* a feed row received over SSE in the last 2 seconds */
