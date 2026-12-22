@@ -178,7 +178,7 @@ export function ActorAvatar({
           // hidden, not unmounted, until shown: it still has to load, and a photo the
           // browser draws as its bytes arrive would cover the initials half-drawn
           className={cn(
-            "col-start-1 row-start-1 size-full",
+            "col-start-1 row-start-1 size-full min-h-0",
             bot ? "object-contain" : "object-cover",
             !photoShown && "opacity-0",
           )}

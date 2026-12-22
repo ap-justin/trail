@@ -104,9 +104,12 @@ describe("ActorAvatar", () => {
 
   // nothing drawn around the photo, and nothing that cuts into it
   function expectBare(avatar: Element | null | undefined) {
-    expect(avatar?.className).not.toMatch(
-      /(^|\s)(rounded|bg|border|ring|shadow|outline|overflow)(-|\s|$)/,
-    );
+    const drawn =
+      /(^|\s)(rounded|bg|border|ring|shadow|outline|overflow)(-|\s|$)/;
+    const img = avatar?.querySelector("img");
+    if (!avatar || !img) throw new Error("no photo");
+    expect(avatar.className).not.toMatch(drawn);
+    expect(img.className).not.toMatch(drawn);
   }
 
   test.each(sizes)(
@@ -128,7 +131,11 @@ describe("ActorAvatar", () => {
       for (const img of container.querySelectorAll("img")) fireEvent.load(img);
       expect(bot).toHaveClass(sizeClass);
       expectBare(bot);
-      expect(bot?.querySelector("img")).toHaveClass("object-contain");
+      // pins min-h-0: without it a tall photo stretches the row and spills out, which jsdom can't lay out
+      expect(bot?.querySelector("img")).toHaveClass(
+        "object-contain",
+        "min-h-0",
+      );
       expect(human).toHaveClass(sizeClass, "rounded-full", "overflow-hidden");
       expect(human?.querySelector("img")).toHaveClass("object-cover");
       expectNoBorder(human);

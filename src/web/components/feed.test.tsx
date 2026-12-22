@@ -751,7 +751,7 @@ describe("filters", () => {
 });
 
 describe("row marks", () => {
-  test("no Bot or Human word in any row: the avatar shape is the one kind mark", () => {
+  test("no Bot or Human word in any row: the avatar is the one kind mark", () => {
     renderFeed({
       entries: [
         commentEntry("bot", minutesAgo(1)),

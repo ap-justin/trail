@@ -23,7 +23,7 @@ import {
   resolveKey,
 } from "./service/keys.js";
 import { photoUrlOf, readActorPhoto, setActorPhoto } from "./service/photos.js";
-import { OTHER_PNG, PNG, TEXT, WEBP } from "./test-images.js";
+import { OTHER_PNG, PNG, pngOfSize, TEXT, WEBP } from "./test-images.js";
 
 const dir = mkdtempSync(join(tmpdir(), "trail-cli-"));
 const DATABASE_PATH = join(dir, "trail.db");
@@ -1291,7 +1291,6 @@ test.each([
     ["bot", "title", "someone", "x", "--clear"],
   ],
   ["--clear on another command", ["bot", "rename", "a", "b", "--clear"]],
-  ["bot photo without a bot", ["bot", "photo"]],
   ["bot photo without a file or --clear", ["bot", "photo", "someone"]],
   [
     "bot photo --clear with a file",
@@ -1605,6 +1604,12 @@ test("bot photo stores the file's bytes, replaces them with another file's, then
   expect(again.stdout).toBe(
     `actor  ${id}\nPictured Bot has no photo: nothing to clear\n`,
   );
+});
+
+test("bot photo without a bot names the missing bot, not the missing file", () => {
+  const { code, stderr } = run("bot", "photo");
+  expect(code).toBe(2);
+  expect(stderr).toMatch(/^trail: missing <bot-id-label-or-name>/);
 });
 
 test("bot photo refuses a file it can't read or store with exit 1, keeping the photo the bot has", () => {
@@ -2007,12 +2012,14 @@ test("the script wires the exit status and streams through to the process", () =
 test("bot photo reads the image from stdin when the file is -", () => {
   const id = actorOf(run("bot", "create", "Piped Photo").stdout);
   const cli = new URL("./cli.ts", import.meta.url).pathname;
+  // the largest photo allowed, so it can't arrive in one read of the pipe
+  const image = pngOfSize(256 * 1024);
   const piped = spawnSync(
     process.execPath,
     ["--import", "tsx", cli, "bot", "photo", id, "-"],
-    { env: { ...process.env, DATABASE_PATH }, input: PNG },
+    { env: { ...process.env, DATABASE_PATH }, input: image },
   );
   expect(piped.stderr.toString()).toBe("");
   expect(piped.status).toBe(0);
-  expect(photoOf(id).content).toEqual(Buffer.from(PNG));
+  expect(photoOf(id).content?.equals(image)).toBe(true);
 }, 30_000);
