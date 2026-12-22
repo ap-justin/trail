@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { WebBotLevel, WebBotRowView } from "@/lib/api-types";
 import { matchesBot } from "@/lib/bot-search";
+import { counted } from "@/lib/counted";
 import type { Loadable } from "@/lib/loadable";
 import { paths } from "@/lib/paths";
 import { useMinuteClock } from "@/lib/use-minute-clock";
@@ -29,9 +30,6 @@ const accessOptions: { value: WebBotLevel; label: string }[] = [
   { value: "none", label: "No access" },
 ];
 
-/** "1 bot", "15 bots". */
-export const botCount = (n: number) => `${n} bot${n === 1 ? "" : "s"}`;
-
 // sized to their content; what the column has left over stays at its right
 const tracks =
   "lg:grid lg:grid-cols-[--spacing(7)_--spacing(32)_--spacing(42)_--spacing(40)_--spacing(36)] lg:gap-x-5";
@@ -39,7 +37,7 @@ const tracks =
 const PILLS = 5;
 
 /** What a bot reaches, in one cell: its level, or the products and projects its keys name. */
-export function BotAccessCell({
+function BotAccessCell({
   row,
 }: {
   row: Pick<WebBotRowView, "level" | "allProducts" | "products" | "projects">;
@@ -301,7 +299,7 @@ export function BotsView({
         {status === "ready" && bots.length > 0 && (
           <>
             <p role="status" className="sr-only">
-              {narrowed && botCount(rows.length)}
+              {narrowed && counted(rows.length, "bot")}
             </p>
             {rows.length > 0 ? (
               <>
@@ -313,7 +311,7 @@ export function BotsView({
                 >
                   {narrowed ? (
                     <span aria-hidden="true" className="lg:col-span-2">
-                      {botCount(rows.length)}
+                      {counted(rows.length, "bot")}
                     </span>
                   ) : (
                     <span className="lg:col-span-2">Bot</span>
