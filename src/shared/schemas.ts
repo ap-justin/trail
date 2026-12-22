@@ -2805,7 +2805,7 @@ const webBotReach = {
   bot: webActorSchema,
   level: z.enum(webBotLevels).meta({
     description:
-      "The widest any one live key has. all: every product, project and action. scoped: less than that. inbox: messaging only. none: no live key.",
+      "The widest any one live key has. all: every product, project and action. scoped: less than that. inbox: messaging, bots and inbox webhooks only. none: no live key.",
   }),
   allProducts: z.boolean().meta({
     description: "A live key reaches every product.",
@@ -2823,7 +2823,7 @@ const webBotReach = {
   }),
   productProjects: z.array(webProjectRefSchema).meta({
     description:
-      "The projects it reaches only because they draw from one of its products, A to Z by name. Empty with allProjects.",
+      "The projects it reaches only because they draw from a product its live keys list, A to Z by name. Empty with allProjects.",
   }),
   lastActiveAt: timestamp.nullable().meta({
     description:
@@ -2860,7 +2860,7 @@ export const webBotContactSchema = z.object({
     description:
       "Comments by one on an item the other created or is assigned to.",
   }),
-  total: z.int().meta({ description: "messages, items and comments added." }),
+  total: z.int().meta({ description: "Sum of messages, items and comments." }),
   lastAt: timestamp.meta({
     description: "When the newest of the counted events happened.",
   }),

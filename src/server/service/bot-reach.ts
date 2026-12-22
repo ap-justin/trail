@@ -27,7 +27,7 @@ import { deliveryKey } from "./webhooks.js";
 /** Where a bot's live keys reach together. */
 type BotReach = Omit<WebBotRowView, "bot" | "lastActiveAt" | "worksWith">;
 
-/** A to Z ignoring case. */
+/** A to Z, ignoring case and accents. */
 export const compareNames = new Intl.Collator("en", { sensitivity: "base" })
   .compare;
 

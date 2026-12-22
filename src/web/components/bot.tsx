@@ -510,8 +510,8 @@ function ContactsList({ bot, contacts, now }: ContactsProps) {
 }
 
 /**
- * The bots this one has the most contact with, in the order given: ten, then the rest
- * once asked for. A table at 1440, a list below.
+ * The bots this one works with, in the order given: ten, then the rest once asked for.
+ * A table at 1440, a list below.
  */
 function WorksWith({
   bot,
