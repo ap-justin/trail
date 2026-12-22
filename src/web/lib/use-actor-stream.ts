@@ -10,9 +10,9 @@ const workflowPages = ["project", "projects", "product", "issue"];
 
 /**
  * Keeps every signed-in page's photos and bot titles current, and has the pages that show
- * a workflow read again when a dependency or a project's order changes: an `only=actors` `/events`
- * stream. The feed page's own stream carries those events too, so this one stays closed
- * while a feed page holds its own.
+ * a workflow read again when an item, other than its comments, or a project's order changes:
+ * an `only=actors` `/events` stream. The feed page's own stream carries photos and titles
+ * too, and that page shows no workflow, so this one stays closed while a feed page holds it.
  */
 export function useActorStream() {
   const queryClient = useQueryClient();
@@ -43,7 +43,8 @@ export function useActorStream() {
     });
     readEverything();
   });
-  // the event names no item or project, so every page that shows workflow states is read again
+  // the event names no item or project, so every page that shows workflow states is read again.
+  // One that lands mid-read drops that read for a new one, as it may predate the change
   const onWorkflow = useEffectEvent(() => {
     void queryClient.invalidateQueries({
       predicate: ({ queryKey: [page] }) =>

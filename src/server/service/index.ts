@@ -1125,16 +1125,22 @@ export function createService({
     return { view, cipher: row.secretCipher };
   }
 
-  /** Whether the event changes what an item depends on or a project's step order. */
+  /**
+   * Whether the event can change a workflow a page shows: anything on an item
+   * itself, joining or leaving a project included, a project's step order, or an
+   * import, which writes no event per item. A comment is its own subject, so it
+   * never counts.
+   */
   const movesWorkflow = (event: ActivityEvent) =>
+    event.subjectType === "issue" ||
     event.action === "project.order_updated" ||
-    (event.subjectType === "issue" &&
-      "dependsOn" in (event.payload as Record<string, unknown>));
+    event.action === "product.imported";
 
   /**
    * Runs `write` and the activity event it returns in one immediate
-   * transaction, then publishes the committed event. `write` returns a null
-   * event when there is nothing to record, and the transaction writes nothing.
+   * transaction, then publishes the committed event, and one workflow notice per
+   * product or project whose workflow it moved. `write` returns a null event when
+   * there is nothing to record, and the transaction writes nothing.
    */
   function commit<T>(write: (tx: Tx) => Write<T>): T {
     const { result, events } = db.transaction(
@@ -1152,13 +1158,17 @@ export function createService({
       },
       { behavior: "immediate" },
     );
-    for (const event of events) {
-      bus.publish(event);
-      if (movesWorkflow(event)) {
-        const { productId, projectId } = event;
-        bus.publishWorkflow({ productId, projectId });
-      }
-    }
+    for (const event of events) bus.publish(event);
+    // keyed by what decides who may see it: the product, else the project
+    const moved = new Map(
+      events
+        .filter(movesWorkflow)
+        .map(({ productId, projectId }) => [
+          productId ?? projectId,
+          { productId, projectId },
+        ]),
+    );
+    for (const notice of moved.values()) bus.publishWorkflow(notice);
     return result;
   }
 

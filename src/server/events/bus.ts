@@ -32,9 +32,10 @@ export type AccessNotice = { githubId: number | null; email: string | null };
 export type AccessSubscriber = (notice: AccessNotice) => void;
 
 /**
- * What an item depends on changed (its product's id), or a project's step order
- * did (the project's id). Live-only; it tells open streams to re-read the
- * workflow they show.
+ * An item was created, updated, or added to or removed from a project, or a
+ * product was imported (the product's id), or a project's step order changed (the
+ * project's id alone). Never a comment. Live-only; it tells open streams to
+ * re-read the workflow they show.
  */
 export type WorkflowNotice = Pick<ActivityEvent, "productId" | "projectId">;
 

@@ -12,7 +12,13 @@ import {
   serveWaitingOnYou,
 } from "@/test/app";
 import { FakeEventSource } from "@/test/event-source";
-import { alpha, beta, issue, statusEntry } from "@/test/fixtures";
+import {
+  alpha,
+  beta,
+  issue,
+  projectDetail,
+  statusEntry,
+} from "@/test/fixtures";
 import { server } from "@/test/server";
 import { holding, watchFor } from "@/test/watch-for";
 
@@ -133,6 +139,52 @@ describe("the shell's actor stream", () => {
     stream.workflow();
     await waitFor(() => expect(reads.issue).toBe(2));
     expect(reads.me).toBe(2);
+  });
+
+  test("a workflow event shows the open project page as it is now", async () => {
+    serveCounted();
+    let name = "Before the event";
+    server.use(
+      http.get("/api/web/projects/human-ui", () =>
+        HttpResponse.json(projectDetail({ name })),
+      ),
+      http.get("/api/web/projects/human-ui/status-updates", () =>
+        HttpResponse.json({ items: [], nextCursor: null }),
+      ),
+    );
+    renderApp("/projects/human-ui");
+    const heading = (named: RegExp) =>
+      screen.findAllByRole("heading", { name: named, level: 1 });
+    expect(await heading(/Before the event$/)).not.toHaveLength(0);
+    name = "After the event";
+    FakeEventSource.current.workflow();
+    expect(await heading(/After the event$/)).not.toHaveLength(0);
+  });
+
+  test("a workflow event during a read starts one more, and the older answer never shows", async () => {
+    const { reads, stream } = await openIssue();
+    let answerOlder = () => {};
+    const held = new Promise<void>((resolve) => {
+      answerOlder = resolve;
+    });
+    let asked = 0;
+    server.use(
+      http.get("/api/web/items/TRL-14", async () => {
+        asked += 1;
+        if (asked > 1) return HttpResponse.json(issue({ title: "Newer" }));
+        await held;
+        return HttpResponse.json(issue({ title: "Older" }));
+      }),
+    );
+    stream.workflow();
+    await waitFor(() => expect(asked).toBe(1));
+    stream.workflow();
+    expect(await screen.findByText("Newer")).toBeInTheDocument();
+    answerOlder();
+    await settle();
+    expect(screen.queryByText("Older")).toBeNull();
+    expect(asked).toBe(2);
+    expect(reads.issue).toBe(1);
   });
 
   test("a re-mount after a retry reads nothing the feed's stream covered", async () => {

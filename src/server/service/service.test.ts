@@ -11,7 +11,11 @@ import {
   vi,
 } from "vitest";
 import { migrate, openDatabase } from "../db/client.js";
-import { type ActivityEvent, createEventBus } from "../events/bus.js";
+import {
+  type ActivityEvent,
+  createEventBus,
+  type WorkflowNotice,
+} from "../events/bus.js";
 import {
   atFakeTime,
   projectKey,
@@ -22,6 +26,7 @@ import { ForbiddenError, NotFoundError, ValidationError } from "./errors.js";
 import {
   createService,
   type Issue,
+  type IssuePatch,
   type NamedProduct,
   type ProductView as Product,
 } from "./index.js";
@@ -582,6 +587,85 @@ test("the bus publishes only once the event is visible to other connections", ()
     other.$client.close();
   }
   expect(seenByOther).toEqual([true]);
+});
+
+test("every write that can change an item's workflow state publishes one workflow notice of its product, and a comment, a label or a status update publishes none", () => {
+  const p = service.createProduct(bot, { key: projectKey(), name: "live" });
+  const project = service.createProject(bot, {
+    name: "Live workflow",
+    products: [p.key],
+  });
+  const todo = service.addTodo(bot, { product: p.key, title: "step" });
+  const issue = service.fileIssue(human, { product: p.key, title: "report" });
+  const notices: WorkflowNotice[] = [];
+  const unsubscribe = bus.subscribeWorkflow((n) => notices.push(n));
+  const noticesOf = (write: () => unknown) => {
+    notices.length = 0;
+    write();
+    return notices.map(({ productId, projectId }) => ({
+      productId,
+      projectId,
+    }));
+  };
+  const update = (key: string, changes: IssuePatch) => () =>
+    service.updateItem(bot, key, changes);
+  const ofProduct = [{ productId: p.id, projectId: null }];
+  try {
+    for (const write of [
+      () => service.addTodo(bot, { product: p.key, title: "created" }),
+      update(issue.key, { status: "open", assigneeId: bot.id }),
+      update(issue.key, { status: "canceled" }),
+      update(issue.key, { status: "open" }),
+      update(todo.key, { waitingOn: "Pat", ask: "Pick a color" }),
+      update(todo.key, { ask: "Pick a font" }),
+      update(todo.key, { waitingOn: null }),
+      update(todo.key, { type: "note" }),
+      update(todo.key, { type: "todo" }),
+      update(todo.key, { title: "step, renamed" }),
+    ]) {
+      expect(noticesOf(write), String(write)).toEqual(ofProduct);
+    }
+
+    const both = [todo.key, issue.key];
+    const inProject = [{ productId: p.id, projectId: project.id }];
+    expect(
+      noticesOf(() => service.addToProject(bot, project.slug, both)),
+    ).toEqual(inProject);
+    expect(
+      noticesOf(() =>
+        service.orderProjectItems(bot, project.slug, both.toReversed()),
+      ),
+    ).toEqual([{ productId: null, projectId: project.id }]);
+    expect(
+      noticesOf(() => service.removeFromProject(bot, project.slug, both)),
+    ).toEqual(inProject);
+
+    let imported = "";
+    expect(
+      noticesOf(() => {
+        imported = service.importProject(bot, {
+          externalRef: "live-import",
+          key: projectKey(),
+          name: "imported",
+          issues: [],
+        }).product.id;
+      }),
+    ).toEqual([{ productId: imported, projectId: null }]);
+
+    expect(
+      noticesOf(() => {
+        service.addComment(bot, { issueId: todo.id, body: "on it" });
+        service.createLabel(bot, { productId: p.id, name: "live" });
+        service.createStatusUpdate(bot, {
+          product: p.key,
+          body: "going well",
+          health: "on_track",
+        });
+      }),
+    ).toEqual([]);
+  } finally {
+    unsubscribe();
+  }
 });
 
 test("an update is attributed to the acting bot, not the row's creator", () => {
