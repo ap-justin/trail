@@ -11,6 +11,7 @@ import {
   activityListQuerySchema,
   botAccessScopeEditRequestSchema,
   commentCreateSchema,
+  ITEM_EVENT_DEPENDS_ON,
   importSchema,
   issueCreateSchema,
   issueFileSchema,
@@ -680,7 +681,7 @@ export function registerTools(
     "order_project_items",
     {
       description:
-        "Set the explicit step order of non-note items in a project: listed items take positions 1..N in the order sent, and any other project items keep their relative order after them. Dependencies still set each step's stage: steps are numbered by stage, then by position within it, then by the order items joined. Needs the issues action on a key reaching one of the project's products. Returns the updated project with its live workflow.",
+        "Set the explicit step order of non-note items in a project: listed items take positions 1..N in the order sent, and any other project items keep their relative order after them. Dependencies still set each step's stage: steps are numbered by stage, then by position within it, then by the order items joined. Needs the issues action on a key reaching one of the project's products; naming an item the key couldn't take out of the project with remove_from_project is refused (forbidden_scope). Returns the updated project with its live workflow.",
       inputSchema: () => projectOrderSchema.extend({ project: projectSlug }),
       annotations: update,
     },
@@ -916,7 +917,7 @@ export function registerTools(
   register(
     "list_activity",
     {
-      description: `Read the activity feed, optionally of one product (its key), one project (its slug: its own events and its items joining and leaving) or one actor. To follow it, pass after: "" for the first events, oldest first, then each page's nextCursor as after to get only newer events (never null; an empty page means nothing new yet). Without after, it pages newest first through cursor. A cursor only works with the filters it was issued under. ${NOTE_EVENT_ABOUT}`,
+      description: `Read the activity feed, optionally of one product (its key), one project (its slug: its own events and its items joining and leaving) or one actor. To follow it, pass after: "" for the first events, oldest first, then each page's nextCursor as after to get only newer events (never null; an empty page means nothing new yet). Without after, it pages newest first through cursor. A cursor only works with the filters it was issued under. ${NOTE_EVENT_ABOUT} ${ITEM_EVENT_DEPENDS_ON}`,
       inputSchema: () =>
         z.strictObject({
           after: activityListQuerySchema.shape.after,

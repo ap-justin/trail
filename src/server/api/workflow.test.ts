@@ -204,6 +204,25 @@ test("each dependency ref carries its item's own workflowState, and never whom i
   }
 });
 
+test("a cycle through an item the key can't reach is refused without naming it", async () => {
+  const first = await addTodo("WFA", "Loop start");
+  const hidden = await addTodo("WFB", "Loop elsewhere", {
+    dependsOn: [first.key],
+  });
+  const last = await addTodo("WFA", "Loop end", { dependsOn: [hidden.key] });
+  const scoped = createBot(db, "loop closer", {
+    scope: { products: [prodA.key] },
+  });
+  const res = await request("PATCH", `/api/v1/items/${first.key}`, {
+    key: scoped.key,
+    json: { addDependsOn: [last.key] },
+  });
+  expect(res.status).toBe(422);
+  expect(((await res.json()) as Body).error.message).toBe(
+    `Dependency cycle: ${first.key} -> ${last.key} -> an item this key can't reach -> ${first.key}. Remove a prerequisite to break the loop.`,
+  );
+});
+
 test("an item's refs load in the same number of statements however many it has", async () => {
   const refs = [];
   for (const title of ["one", "two", "three", "four"]) {

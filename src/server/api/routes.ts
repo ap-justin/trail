@@ -101,6 +101,9 @@ export const PROJECT_ADD_SCOPE = `${VIA_PROJECT}; or the project doesn't draw fr
 /** The forbidden_scope 403 of taking items out of a project. */
 export const PROJECT_REMOVE_SCOPE = `${VIA_PROJECT}; or the key reads the project only through its products and doesn't list the item's product (a key listing the item's product, a key listing the project, or the product's owner may remove it)`;
 
+/** The forbidden_scope 403 of reordering a project's items. */
+export const PROJECT_ORDER_SCOPE = `${VIA_PROJECT}; or the key reads the project only through its products and doesn't list a named item's product (a key listing the item's product, a key listing the project, or the product's owner may reorder it)`;
+
 /** The forbidden_scope 403 of a filing on a product the key reads only through such a project. */
 export const VIA_PROJECT_FILING =
   "the key reads the product only through a project drawing from one of its products, so it files nothing on it; the message names the product to file on instead and the grants that would allow it";

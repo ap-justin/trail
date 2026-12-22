@@ -39,6 +39,13 @@ test("create_project defaults to the caller's one product and to the caller as l
     products: [{ key: alpha.product.key, name: "Alpha's product" }],
     hiddenProducts: false,
     counts: { triage: 0, open: 0, in_progress: 0, done: 0, canceled: 0 },
+    workflowCounts: {
+      done: 0,
+      inProgress: 0,
+      ready: 0,
+      blocked: 0,
+      waitingOn: 0,
+    },
     notes: { current: 0, archived: 0 },
     latestStatusUpdate: null,
     createdBy: alpha.actor.id,
@@ -313,11 +320,12 @@ test("post_status_update and list_status_updates take exactly one of product and
   const iota = await productBot("Iota");
   const slug = freshSlug();
   await call(iota.client, "create_project", { name: "updates", slug });
-  const onProject = await call(iota.client, "post_status_update", {
-    project: slug,
-    body: "halfway",
-    health: "at_risk",
-  });
+  const { deprecated, ...onProject } = await call(
+    iota.client,
+    "post_status_update",
+    { project: slug, body: "halfway", health: "at_risk" },
+  );
+  expect(deprecated).toMatch(/dependencies \(dependsOn\) and waiting_on/);
   expect(onProject).toMatchObject({
     product: null,
     project: slug,
@@ -453,7 +461,7 @@ test("a retried create_project with the same idempotency_key returns the first p
   ).toHaveLength(1);
 });
 
-test("a product key sent as project to list_items, the status update tools or list_activity is refused with a pointer to product; add_to_project and remove_from_project point to project slugs", async () => {
+test("a product key sent as project to list_items, the status update tools or list_activity is refused with a pointer to product; add_to_project, remove_from_project and order_project_items point to project slugs", async () => {
   const owner = await productBot("Pointed");
   const key = owner.product.key;
   const told = `not_found: no project ${key}: that is a product key, send it as product (product: "${key}")`;
@@ -473,6 +481,7 @@ test("a product key sent as project to list_items, the status update tools or li
   for (const [tool, route] of [
     ["add_to_project", "POST /projects/{slug}/items"],
     ["remove_from_project", "DELETE /projects/{slug}/items/{key}"],
+    ["order_project_items", "PUT /projects/{slug}/order"],
   ]) {
     expect(
       await callError(owner.client, tool as string, {

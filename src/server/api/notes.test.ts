@@ -313,6 +313,8 @@ test("the OpenAPI spec documents notes on the items routes", async () => {
   expect(Object.keys(payload.properties)).toEqual([
     "about",
     "aboutOthers",
+    "dependsOn",
+    "dependsOnOthers",
     "waitingOn",
     "ask",
     "waitingSince",

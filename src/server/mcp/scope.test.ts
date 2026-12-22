@@ -93,6 +93,10 @@ const keyed: [string, (k: string) => Body][] = [
     "remove_from_project",
     (k) => ({ project: k.toLowerCase(), items: [`${k}-1`] }),
   ],
+  [
+    "order_project_items",
+    (k) => ({ project: k.toLowerCase(), items: [`${k}-1`] }),
+  ],
   ["get_issue", (k) => ({ issueId: `${k}-1` })],
   ["update_issue", (k) => ({ issueId: `${k}-1`, title: "t2" })],
   ["create_issue", (k) => ({ projectId: k, title: "t" })],
@@ -130,6 +134,7 @@ test("a project whose products are all out of the key's reach answers exactly as
     ["update_project", (s) => ({ project: s, name: "renamed" })],
     ["add_to_project", (s) => ({ project: s, items: [item.key] })],
     ["remove_from_project", (s) => ({ project: s, items: [item.key] })],
+    ["order_project_items", (s) => ({ project: s, items: [item.key] })],
   ];
   const as = async (s: string) =>
     Promise.all(tools.map(([tool, args]) => raw(scopedClient, tool, args(s))));
@@ -273,6 +278,11 @@ const gated = (): [string, string, () => Body][] => [
   ],
   [
     "add_to_project",
+    "issues",
+    () => ({ project: projectSlugA, items: [issueA] }),
+  ],
+  [
+    "order_project_items",
     "issues",
     () => ({ project: projectSlugA, items: [issueA] }),
   ],

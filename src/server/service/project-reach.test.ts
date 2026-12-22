@@ -289,6 +289,72 @@ describe("a key scoped to project recon only", () => {
   });
 });
 
+describe("dependencies on items outside the project", () => {
+  const events = (actor: typeof admin, ref: string) =>
+    service
+      .listActivity(actor, { limit: 200 })
+      .items.filter((e) => e.subjectId === service.getItem(admin, ref).id);
+
+  test("an item's events name only the prerequisites the key reaches, and count the rest", () => {
+    const step = service.addTodo(admin, {
+      product: "ATL",
+      title: "step in recon",
+      dependsOn: [atlIn, atlOut, btaOut],
+    }).key;
+    service.addToProject(admin, "recon", [step]);
+    try {
+      // a swap of what the key can't see changes nothing it can read
+      const other = todo("ATL", "atl outside too");
+      service.updateItem(admin, step, {
+        addDependsOn: [other],
+        removeDependsOn: [atlOut],
+      });
+      service.updateItem(admin, step, { removeDependsOn: [atlIn, other] });
+
+      const payloads = (actor: typeof admin) =>
+        events(actor, step)
+          .filter((e) => e.action.startsWith("issue."))
+          .map((e) => [e.action, e.payload]);
+      expect(payloads(alpha.actor)).toEqual([
+        [
+          "issue.updated",
+          {
+            dependsOn: { from: [atlIn], to: [] },
+            dependsOnOthers: { from: 2, to: 1 },
+          },
+        ],
+        [
+          "issue.created",
+          expect.objectContaining({ dependsOn: [atlIn], dependsOnOthers: 2 }),
+        ],
+      ]);
+      expect(payloads(admin)).toHaveLength(3);
+      expect(payloads(admin).at(-1)).toEqual([
+        "issue.created",
+        expect.objectContaining({
+          dependsOn: [atlIn, atlOut],
+          dependsOnOthers: 1,
+        }),
+      ]);
+    } finally {
+      service.removeFromProject(admin, "recon", [step]);
+    }
+  });
+
+  test("a reorder's event names no items, as a reader may not reach them all", () => {
+    service.addToProject(admin, "other", [atlIn]);
+    try {
+      service.orderProjectItems(admin, "other", [atlIn, atlOut]);
+      const [event] = service
+        .listActivity(admin, { limit: 200 })
+        .items.filter((e) => e.action === "project.order_updated");
+      expect(event?.payload).toEqual({ slug: "other" });
+    } finally {
+      service.removeFromProject(admin, "other", [atlIn]);
+    }
+  });
+});
+
 describe("a key with a product and a project", () => {
   const beta = keyed("beta", { products: ["CTX"], projects: ["recon"] });
 

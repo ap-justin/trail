@@ -739,33 +739,41 @@ export const projectItemsRemovedSchema = z
 export const NOTE_EVENT_ABOUT =
   "A note's events name the items it is about by key. On its create event, about is an array of keys, like [\"TRL-3\"], of the items in the note's own product that the reading key reaches (on a webhook, the key its deliveries are checked against), in key order, and aboutOthers counts the rest: items in other products and items the key doesn't reach. An update that changes which of its own product's items it is about, or how many others, a turn into an issue or a todo included (which empties it), carries about {from, to} and aboutOthers {from, to} in the same form; an update that changes neither, or changes only items the reading key doesn't reach (a swap among other products' items, say), carries neither, and is no event at all when it changed nothing else. So about on an event is not the note's full list, and holds keys, not the {key, title, type, status} of an item's about: get_item (GET /items/{key}) on the note lists every item it is about that the key reaches, and that list can change with no event when the change is outside the key's reach.";
 
-const eventAboutKeys = z.array(z.string());
+/** How an item's events carry its dependencies; said wherever NOTE_EVENT_ABOUT is. */
+export const ITEM_EVENT_DEPENDS_ON =
+  "A todo's or an issue's events name what it depends on the same way: dependsOn holds the keys of the prerequisites in the item's own product that the reading key reaches, and dependsOnOthers counts the rest; both are left out of a create with no prerequisites and of an update that changes neither.";
+
+const eventItemKeys = z.array(z.string());
+const eventItemKeysOrChange = z.union([
+  eventItemKeys,
+  z.object({ from: eventItemKeys, to: eventItemKeys }),
+]);
+const eventOthers = z.union([
+  z.int().min(0),
+  z.object({ from: z.int().min(0), to: z.int().min(0) }),
+]);
 const eventWaitChange = z.object({
   from: z.string().nullable(),
   to: z.string().nullable(),
 });
 const activityPayload = z
   .looseObject({
-    about: z
-      .union([
-        eventAboutKeys,
-        z.object({ from: eventAboutKeys, to: eventAboutKeys }),
-      ])
-      .optional()
-      .meta({
-        description:
-          "On a note's events: keys on a create, {from, to} on an update.",
-      }),
-    aboutOthers: z
-      .union([
-        z.int().min(0),
-        z.object({ from: z.int().min(0), to: z.int().min(0) }),
-      ])
-      .optional()
-      .meta({
-        description:
-          "Beside about: how many items it leaves out, as a number or {from, to}.",
-      }),
+    about: eventItemKeysOrChange.optional().meta({
+      description:
+        "On a note's events: keys on a create, {from, to} on an update.",
+    }),
+    aboutOthers: eventOthers.optional().meta({
+      description:
+        "Beside about: how many items it leaves out, as a number or {from, to}.",
+    }),
+    dependsOn: eventItemKeysOrChange.optional().meta({
+      description:
+        "On a todo's or an issue's events: prerequisite keys on a create, {from, to} on an update.",
+    }),
+    dependsOnOthers: eventOthers.optional().meta({
+      description:
+        "Beside dependsOn: how many prerequisites it leaves out, as a number or {from, to}.",
+    }),
     waitingOn: eventWaitChange.optional().meta({
       description:
         "On an issue.updated that set, changed or cleared a wait: whom the item waits on, {from, to}, both given even when only the ask changed. to null is a clear: by waiting_on null, by the move to done or canceled in the same update (payload status), or by a turn into a note.",
@@ -779,7 +787,7 @@ const activityPayload = z
     }),
   })
   .meta({
-    description: `What the event changed or created; its fields depend on action. ${NOTE_EVENT_ABOUT}`,
+    description: `What the event changed or created; its fields depend on action. ${NOTE_EVENT_ABOUT} ${ITEM_EVENT_DEPENDS_ON}`,
   });
 
 export const activityEventSchema = z
@@ -793,7 +801,7 @@ export const activityEventSchema = z
     subjectId: id,
     product: z.string().nullable().meta({
       description:
-        "The key of the product the event is in; null on a project's own events (project.created, project.updated, a project's status update).",
+        "The key of the product the event is in; null on a project's own events (project.created, project.updated, project.order_updated, a project's status update).",
     }),
     projectSlug: z.string().nullable().meta({
       description:
@@ -804,7 +812,7 @@ export const activityEventSchema = z
     }),
     action: z.string().meta({
       description:
-        "Like issue.created, issue.updated, comment.created, product.created, product.updated, product.imported, project.created, project.updated, project.item_added, project.item_removed, status_update.created, label.created; ignore one you don't know.",
+        "Like issue.created, issue.updated, comment.created, product.created, product.updated, product.imported, project.created, project.updated, project.order_updated, project.item_added, project.item_removed, status_update.created, label.created; ignore one you don't know.",
       example: "issue.updated",
     }),
     payload: activityPayload,

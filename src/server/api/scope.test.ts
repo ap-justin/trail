@@ -4,6 +4,7 @@ import { createBot } from "../service/keys.js";
 import { projectKey, setupTestApp } from "../test-app.js";
 import {
   PROJECT_ADD_SCOPE,
+  PROJECT_ORDER_SCOPE,
   PROJECT_REMOVE_SCOPE,
   VIA_PROJECT,
   VIA_PROJECT_FILING,
@@ -656,6 +657,7 @@ test("the spec documents each gated operation's 403 with the action it needs", a
     "POST /projects/{ref}/status-updates": needs("status_updates"),
     "POST /projects/{slug}/items": `${needs("issues")}${viaProject(PROJECT_ADD_SCOPE)}`,
     "DELETE /projects/{slug}/items/{key}": `${needs("issues")}${viaProject(PROJECT_REMOVE_SCOPE)}`,
+    "PUT /projects/{slug}/order": `${needs("issues")}${viaProject(PROJECT_ORDER_SCOPE)}`,
     "GET /webhooks": null,
     "POST /webhooks": needs("read"),
     "GET /webhooks/{id}": needs("read"),

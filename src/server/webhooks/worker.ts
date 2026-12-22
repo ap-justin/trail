@@ -8,7 +8,7 @@ import {
   webhookSubscription,
 } from "../db/schema.js";
 import type { ActivityEvent, EventBus } from "../events/bus.js";
-import { eventForReach } from "../service/visible.js";
+import { eventForReach, namesItems } from "../service/visible.js";
 import {
   deliveryKey,
   isPending,
@@ -50,7 +50,7 @@ export const PURGE_BATCH = 500;
 export const LEFT_PROJECT =
   "not sent: the item left the projects this webhook follows before it went out";
 export const NOTHING_IN_REACH =
-  "not sent: the note's about changed only among items this webhook's key doesn't reach";
+  "not sent: what a note is about or an item depends on changed only among items this webhook's key doesn't reach";
 export const OWN_EVENT = "not sent: this webhook skips its own bot's events";
 
 export type WebhookWorkerOptions = {
@@ -220,8 +220,8 @@ export function createWebhookWorker(options: WebhookWorkerOptions) {
 
   /**
    * The envelope a delivery carries: its message's on an inbox subscription,
-   * else its event's as `keyId`, the key sending it, reads it. `perKey` marks a
-   * note event's, whose about keys depend on that key.
+   * else its event's as `keyId`, the key sending it, reads it. `perKey` marks an
+   * event's that names items, as which it names depends on that key.
    */
   function envelopeOf(
     delivery: Delivery,
@@ -243,7 +243,7 @@ export function createWebhookWorker(options: WebhookWorkerOptions) {
     if (!read) return undefined;
     return {
       envelope: buildEnvelope(db, read, settings.publicUrl),
-      perKey: event.payload.about !== undefined,
+      perKey: namesItems(event.payload),
     };
   }
 

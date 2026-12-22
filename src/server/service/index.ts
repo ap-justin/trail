@@ -1832,12 +1832,7 @@ export function createService({
         tx
           .select({ id: issue.id })
           .from(issue)
-          .where(
-            and(
-              inArray(issue.id, stored),
-              itemsSeenBy(actor),
-            ),
-          )
+          .where(and(inArray(issue.id, stored), itemsSeenBy(actor)))
           .all()
           .map((r) => r.id),
       );
@@ -1981,9 +1976,13 @@ export function createService({
     return [...rows.values()];
   }
 
-  /** Checks that setting `issueId -> wantedIds` introduces no cycle; throws 422 naming the cycle keys. */
+  /**
+   * Refuses prerequisites that would close a loop, with its path. A loop can
+   * run through items the actor doesn't reach, which the path leaves unnamed.
+   */
   function assertNoDependencyCycle(
     tx: Tx,
+    actor: ActingActor,
     issueId: string,
     wantedIds: readonly string[],
   ): void {
@@ -2009,11 +2008,13 @@ export function createService({
         .select({ id: issue.id, key: itemRefColumns.key })
         .from(issue)
         .innerJoin(product, eq(product.id, issue.productId))
-        .where(inArray(issue.id, unique))
+        .where(and(inArray(issue.id, unique), itemsSeenBy(actor)))
         .all()
         .map((r) => [r.id, r.key]),
     );
-    const path = cycle.map((id) => keyMap.get(id) ?? id).join(" -> ");
+    const path = cycle
+      .map((id) => keyMap.get(id) ?? "an item this key can't reach")
+      .join(" -> ");
     throw new ValidationError(
       `Dependency cycle: ${path}. Remove a prerequisite to break the loop.`,
     );
@@ -2054,12 +2055,7 @@ export function createService({
         tx
           .select({ id: issue.id })
           .from(issue)
-          .where(
-            and(
-              inArray(issue.id, stored),
-              itemsReached(db, reachFor(actor), issue.id, issue.productId),
-            ),
-          )
+          .where(and(inArray(issue.id, stored), itemsSeenBy(actor)))
           .all()
           .map((r) => r.id),
       );
@@ -2096,7 +2092,7 @@ export function createService({
       wanted.length === stored.length &&
       wanted.every((id) => stored.includes(id));
     if (same) return undefined;
-    assertNoDependencyCycle(tx, row.id, wanted);
+    assertNoDependencyCycle(tx, actor, row.id, wanted);
     return { ids: wanted, clearIncoming: false };
   }
 
@@ -2230,6 +2226,27 @@ export function createService({
       .map((p) => p.slug);
     throw new ForbiddenScopeError(
       `${target.key}-${row.number} is visible to this key only through ${projectList(slugs)}, which lets it read the item and comment on it (add_comment) and nothing else: to ${doing}, the bot needs a key that lists ${grantsFor(target.key, slugs)}. ${askForGrant(tx, target)}`,
+    );
+  }
+
+  /**
+   * Refuses `doing` on `row`, an item of `target`, when the key reads that
+   * project only through its products and has no grant on the item's product.
+   */
+  function requireMemberWrite(
+    tx: Tx | Db,
+    actor: ActingActor,
+    target: ProjectRow,
+    row: IssueRow,
+    doing: string,
+  ): void {
+    if (projectIdsOf(actor)?.includes(target.id)) return;
+    requireProductGrant(
+      tx,
+      actor,
+      row.productId,
+      (key) =>
+        `${key}-${row.number} is in project ${target.slug}, which this key reads only through its products: to ${doing}, the bot needs a key that lists ${grantsFor(key, [target.slug])}.`,
     );
   }
 
@@ -5351,13 +5368,13 @@ export function createService({
                       )
                       .get() !== undefined;
                   // a non-member is listed unchanged, which needs no grant
-                  if (isMember && !projectIdsOf(actor)?.includes(target.id)) {
-                    requireProductGrant(
+                  if (isMember) {
+                    requireMemberWrite(
                       tx,
                       actor,
-                      row.productId,
-                      (key) =>
-                        `${key}-${row.number} is in project ${target.slug}, which this key reads only through its products: to remove it from ${target.slug}, the bot needs a key that lists ${grantsFor(key, [target.slug])}.`,
+                      target,
+                      row,
+                      `remove it from ${target.slug}`,
                     );
                   }
                   return [row.id, row] as const;
@@ -5444,9 +5461,9 @@ export function createService({
         const existingIds = new Set(existing.map((r) => r.issueId));
         const seen = new Set<string>();
         const namedIds: string[] = [];
-        const namedKeys: string[] = [];
         for (const ref of cleaned) {
           const row = resolveIssueRow(tx, ref, actor);
+          requireItemWrite(tx, actor, row, "reorder it in a project");
           if (row.type === "note") {
             throw new ValidationError(
               `${ref} is a note: only todos and issues have workflow step order`,
@@ -5462,14 +5479,15 @@ export function createService({
               `${ref} appears more than once in items: list each item once`,
             );
           }
+          requireMemberWrite(
+            tx,
+            actor,
+            target,
+            row,
+            `reorder it in ${target.slug}`,
+          );
           seen.add(row.id);
           namedIds.push(row.id);
-          const productKey = tx
-            .select({ key: product.key })
-            .from(product)
-            .where(eq(product.id, row.productId))
-            .get()?.key;
-          namedKeys.push(`${productKey}-${row.number}`);
         }
         const restIds = existing
           .map((r) => r.issueId)
@@ -5503,7 +5521,8 @@ export function createService({
                 subjectId: target.id,
                 projectId: target.id,
                 action: "project.order_updated",
-                payload: { slug: target.slug, order: namedKeys },
+                // no item keys: a project's event reaches keys that don't reach all its items
+                payload: { slug: target.slug },
               }
             : null,
         };
