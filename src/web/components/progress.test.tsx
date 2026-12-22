@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import { BurnUp } from "@/components/burn-up";
 import { ByProduct, ProgressSummary } from "@/components/progress";
-import type { ProjectProgress } from "@/lib/api-types";
+import type { ProjectProgress, WorkflowCountsView } from "@/lib/api-types";
 import { docsSite, openBot, projectDetail, trail } from "@/test/fixtures";
 
 // local-time, so "today" is Nov 28 in any zone the suite runs in
@@ -13,8 +13,26 @@ function progress(overrides: Partial<ProjectProgress> = {}): ProjectProgress {
   return { ...base, ...overrides };
 }
 
-function renderSummary(overrides: Partial<ProjectProgress> = {}) {
-  render(<ProgressSummary progress={progress(overrides)} now={now} />);
+/** Ready takes the open items a test names no other state for. */
+function renderSummary(
+  overrides: Partial<ProjectProgress> = {},
+  states: Partial<WorkflowCountsView> = {},
+) {
+  const shown = progress(overrides);
+  render(
+    <ProgressSummary
+      progress={shown}
+      counts={{
+        done: shown.itemsDone,
+        inProgress: shown.itemsInProgress,
+        ready: shown.itemsOpen,
+        blocked: 0,
+        waitingOn: 0,
+        ...states,
+      }}
+      now={now}
+    />,
+  );
 }
 
 const cell = (label: string) => {
@@ -29,10 +47,16 @@ const legend = () =>
 
 describe("ProgressSummary · Progress", () => {
   test("the done percent from the server, done of scope, and a legend with counts", () => {
-    renderSummary();
+    renderSummary({}, { ready: 6, blocked: 3, waitingOn: 1 });
     const progressCell = cell("Progress");
     expect(progressCell).toHaveTextContent("58% 18 of 31 items done");
-    expect(legend()).toEqual(["Done 18", "In progress 3", "Open 10"]);
+    expect(legend()).toEqual([
+      "Done 18",
+      "In progress 3",
+      "Waiting 1",
+      "Blocked 3",
+      "Ready next 6",
+    ]);
   });
 
   test("the percent is the server's, not recomputed from the counts", () => {
@@ -47,8 +71,11 @@ describe("ProgressSummary · Progress", () => {
     expect(cell("Progress")).toHaveTextContent("1% 1 of 300 items done");
   });
 
-  test("the bar has a segment per non-zero status, sized by count", () => {
-    renderSummary({ itemsDone: 0, itemsInProgress: 3, itemsOpen: 28 });
+  test("the bar has a segment per non-zero state, sized by count", () => {
+    renderSummary(
+      { itemsDone: 0, itemsInProgress: 3, itemsOpen: 28 },
+      { ready: 20, blocked: 8 },
+    );
     const segments = cell("Progress").querySelectorAll("[data-segment]");
     expect(
       [...segments].map((s) => [
@@ -57,11 +84,12 @@ describe("ProgressSummary · Progress", () => {
       ]),
     ).toEqual([
       ["in_progress", "3"],
-      ["open", "28"],
+      ["blocked", "8"],
+      ["ready", "20"],
     ]);
   });
 
-  test("nothing done reads 0% and keeps Done in the legend", () => {
+  test("steps all in one state need no legend: the line above says as much", () => {
     renderSummary({
       itemsDone: 0,
       itemsInProgress: 0,
@@ -69,17 +97,7 @@ describe("ProgressSummary · Progress", () => {
       donePercent: 0,
     });
     expect(cell("Progress")).toHaveTextContent("0% 0 of 31 items done");
-    expect(legend()).toEqual(["Done 0", "Open 31"]);
-  });
-
-  test("everything done drops In progress and Open from the legend", () => {
-    renderSummary({
-      itemsDone: 31,
-      itemsInProgress: 0,
-      itemsOpen: 0,
-      donePercent: 100,
-    });
-    expect(legend()).toEqual(["Done 31"]);
+    expect(screen.queryByRole("list", { name: "Steps by state" })).toBeNull();
   });
 
   test.each([
@@ -282,7 +300,7 @@ describe("ProgressSummary · target", () => {
     expect(screen.getByText("1 day overdue")).toBeInTheDocument();
   });
 
-  test("past the date with nothing unfinished it is a plain date", () => {
+  test("past the date with nothing unfinished it reads Completed", () => {
     renderSummary({
       ...target("2026-11-24"),
       itemsDone: 31,
@@ -290,7 +308,7 @@ describe("ProgressSummary · target", () => {
       itemsOpen: 0,
     });
     const targetCell = cell("Target date");
-    expect(targetCell).toHaveTextContent(/^Target dateNov 24$/);
+    expect(targetCell).toHaveTextContent(/^Target dateNov 24Completed$/);
     expect(targetCell.querySelector(".text-destructive")).toBeNull();
   });
 });

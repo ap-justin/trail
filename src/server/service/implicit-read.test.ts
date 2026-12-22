@@ -176,6 +176,22 @@ describe("on an item it reaches only through recon, a BTA-only key may comment a
     ]);
   });
 
+  test("order_project_items naming the item is a 403 that leaves the order as it was; its own item it still orders", () => {
+    const order = () =>
+      service
+        .getProject(admin, "recon")
+        .workflow?.steps.map((step) => step.key);
+    const stood = order();
+    const error = thrown(() =>
+      service.orderProjectItems(beta, "recon", [btaIn, atlIn]),
+    );
+    expect(error).toBeInstanceOf(ForbiddenScopeError);
+    expect(error.message).toBe(refusal("reorder it in a project"));
+    expect(order()).toEqual(stood);
+    service.orderProjectItems(beta, "recon", [btaIn]);
+    expect(order()).toEqual([btaIn, atlIn]);
+  });
+
   test("assigned to the key's own bot, the item is still comment-only: a status change is the same 403", () => {
     const assignee = service.getItem(admin, atlIn).assignee?.id ?? null;
     service.updateItem(alpha, atlIn, { assigneeId: beta.id });
@@ -268,6 +284,18 @@ describe("remove_from_project on a project the key reads only through its produc
     expect(
       service.removeFromProject(mixed, "atl-list", [both]).removed,
     ).toEqual([both]);
+  });
+
+  test("holds for order_project_items too", () => {
+    const error = thrown(() =>
+      service.orderProjectItems(mixed, "recon", [both]),
+    );
+    expect(error).toBeInstanceOf(ForbiddenScopeError);
+    expect(error.message).toBe(
+      `${both} is in project recon, which this key reads only through its products: to reorder it in recon, the bot needs a key that lists product ATL or project recon. Ask alpha, the owner of ATL, for that grant.`,
+    );
+    service.orderProjectItems(mixed, "recon", [btaIn]);
+    service.orderProjectItems(mixed, "atl-list", [both]);
   });
 
   test("goes through for an item of the key's own product", () => {

@@ -52,6 +52,7 @@ const TOOLS = [
   "list_webhooks",
   "mark_read",
   "message_bot",
+  "order_project_items",
   "post_status_update",
   "remove_from_project",
   "request_scope_change",

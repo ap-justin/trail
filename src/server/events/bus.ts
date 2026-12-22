@@ -31,6 +31,16 @@ export type AccessNotice = { githubId: number | null; email: string | null };
 
 export type AccessSubscriber = (notice: AccessNotice) => void;
 
+/**
+ * An item was created, updated, or added to or removed from a project, or a
+ * product was imported (the product's id), or a project's step order changed (the
+ * project's id alone). Never a comment. Live-only; it tells open streams to
+ * re-read the workflow they show.
+ */
+export type WorkflowNotice = Pick<ActivityEvent, "productId" | "projectId">;
+
+export type WorkflowSubscriber = (notice: WorkflowNotice) => void;
+
 export interface EventBus {
   /** Calls every subscriber in turn; one that throws is logged and skipped. */
   publish(event: ActivityEvent): void;
@@ -48,6 +58,10 @@ export interface EventBus {
   publishAccess(notice: AccessNotice): void;
   /** Returns the unsubscribe function; access notices never reach `subscribe`'s subscribers. */
   subscribeAccess(fn: AccessSubscriber): () => void;
+  /** Calls every workflow subscriber in turn; one that throws is logged and skipped. */
+  publishWorkflow(notice: WorkflowNotice): void;
+  /** Returns the unsubscribe function; workflow notices never reach `subscribe`'s subscribers. */
+  subscribeWorkflow(fn: WorkflowSubscriber): () => void;
 }
 
 function callEach<T>(
@@ -69,6 +83,7 @@ export function createEventBus(): EventBus {
   const actorSubscribers = new Set<ActorSubscriber>();
   const messageSubscribers = new Set<MessageSubscriber>();
   const accessSubscribers = new Set<AccessSubscriber>();
+  const workflowSubscribers = new Set<WorkflowSubscriber>();
   return {
     publish(event) {
       callEach(subscribers, event, `${event.action} ${event.id}`);
@@ -101,6 +116,17 @@ export function createEventBus(): EventBus {
     subscribeAccess(fn) {
       accessSubscribers.add(fn);
       return () => accessSubscribers.delete(fn);
+    },
+    publishWorkflow(notice) {
+      callEach(
+        workflowSubscribers,
+        notice,
+        `workflow ${notice.productId ?? notice.projectId}`,
+      );
+    },
+    subscribeWorkflow(fn) {
+      workflowSubscribers.add(fn);
+      return () => workflowSubscribers.delete(fn);
     },
   };
 }

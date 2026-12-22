@@ -78,10 +78,12 @@ describe("the return address", () => {
   test("a signed-out visit to a deep link signs in back to it", async () => {
     signedInAs("anonymous");
     const sent = serveSignIn();
-    const { router } = renderApp("/projects/TRL?status=done");
+    const { router } = renderApp("/projects/TRL?status=done&view=list");
     await continueWithGitHub();
     await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatchObject({ callbackURL: "/projects/TRL?status=done" });
+    expect(sent[0]).toMatchObject({
+      callbackURL: "/projects/TRL?status=done&view=list",
+    });
     expect(router.state.location.pathname).toBe("/sign-in");
   });
 

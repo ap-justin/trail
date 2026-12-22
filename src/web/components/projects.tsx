@@ -4,13 +4,7 @@ import { ActorAvatar } from "@/components/actor";
 import { RowLink } from "@/components/app-link";
 import { StackedBar } from "@/components/progress";
 import { EmptyState, ListSkeleton, ProjectsError } from "@/components/states";
-import {
-  Age,
-  LatestUpdate,
-  NO_HEALTH,
-  TargetDate,
-  UpdateHealth,
-} from "@/components/status-updates";
+import { Age, TargetDate } from "@/components/status-updates";
 import { KeyPill } from "@/components/text";
 import {
   Table,
@@ -20,6 +14,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { WorkflowCounts } from "@/components/workflow-state";
 import type { WebProjectView } from "@/lib/api-types";
 import { paths } from "@/lib/paths";
 import { useMinuteClock } from "@/lib/use-minute-clock";
@@ -34,15 +29,27 @@ export type ProjectsViewProps = {
   now?: Date;
 };
 
-/** The viewer's products in the project, each key a pill. */
+const KEYS_SHOWN = 3;
+
+/** The viewer's products in the project, each key a pill, then how many more. */
 function ProductKeys({ project }: { project: WebProjectView }) {
+  const more = project.products.slice(KEYS_SHOWN);
   return (
-    <span className="flex flex-wrap items-center gap-x-2">
-      {project.products.map((product) => (
+    <span className="flex flex-wrap items-center gap-1">
+      {project.products.slice(0, KEYS_SHOWN).map((product) => (
         <Fragment key={product.key}>
           <KeyPill>{product.key}</KeyPill>{" "}
         </Fragment>
       ))}
+      {more.length > 0 && (
+        <span
+          title={more.map((product) => product.key).join(", ")}
+          className="text-xs text-muted-foreground"
+        >
+          {`+${more.length}`}
+          <span className="sr-only"> more</span>
+        </span>
+      )}
     </span>
   );
 }
@@ -58,55 +65,6 @@ function ProjectName({ project }: { project: WebProjectView }) {
   );
 }
 
-/**
- * Nothing in scope: how many wait in triage, or No items yet. With scope empty the open
- * count is all triage; a project of only canceled items still reads No items yet.
- */
-function EmptyScope({ project }: { project: WebProjectView }) {
-  return (
-    <span className="text-muted-foreground">
-      {project.openCount > 0
-        ? `${project.openCount} in triage`
-        : "No items yet"}
-    </span>
-  );
-}
-
-const projectBar = (project: WebProjectView) => ({
-  done: project.itemsDone,
-  inProgress: project.itemsInProgress,
-  open: project.itemsInScope - project.itemsDone - project.itemsInProgress,
-});
-
-/** The table's Progress cell: done of scope over a 96px bar. */
-function ProgressCell({ project }: { project: WebProjectView }) {
-  if (project.itemsInScope === 0) return <EmptyScope project={project} />;
-  return (
-    <>
-      <p>{`${project.itemsDone} of ${project.itemsInScope}`}</p>
-      <StackedBar {...projectBar(project)} className="mt-1.5 h-1.5 w-24" />
-    </>
-  );
-}
-
-/** The card's: a full-width bar over done of scope. */
-function ProgressLine({ project }: { project: WebProjectView }) {
-  if (project.itemsInScope === 0)
-    return (
-      <p className="text-xs">
-        <EmptyScope project={project} />
-      </p>
-    );
-  return (
-    <div className="flex flex-col gap-1.5">
-      <StackedBar {...projectBar(project)} className="h-1.5" />
-      <p className="text-xs text-muted-foreground">
-        {`${project.itemsDone} of ${project.itemsInScope} items done`}
-      </p>
-    </div>
-  );
-}
-
 // 16px between columns, 12px at the row's ends
 const head = "h-10 px-2 first:pl-3 last:pr-3";
 const cell = "px-2 first:pl-3 last:pr-3";
@@ -119,17 +77,18 @@ function ProjectsTable({
   now: Date;
 }) {
   return (
-    <Table className="table-fixed max-lg:hidden">
+    <Table className="table-fixed max-xl:hidden">
       <TableHeader>
         <TableRow className="hover:bg-transparent">
-          <TableHead className={cn(head, "w-65")}>Project</TableHead>
-          <TableHead className={cn(head, "w-26")}>Health</TableHead>
-          <TableHead className={cn(head, "w-39")}>Products</TableHead>
-          <TableHead className={cn(head, "w-37")}>Lead</TableHead>
-          <TableHead className={cn(head, "w-22")}>Target</TableHead>
-          <TableHead className={head}>Latest status update</TableHead>
-          <TableHead className={cn(head, "w-34")}>Progress</TableHead>
-          <TableHead className={cn(head, "w-18 text-right")}>Updated</TableHead>
+          <TableHead className={cn(head, "w-72.5")}>Project</TableHead>
+          <TableHead className={cn(head, "w-36.5")}>Products</TableHead>
+          <TableHead className={cn(head, "w-22")}>Lead</TableHead>
+          <TableHead className={cn(head, "w-24.5")}>Target</TableHead>
+          <TableHead className={head}>Workflow</TableHead>
+          <TableHead className={cn(head, "w-32")}>Progress</TableHead>
+          <TableHead className={cn(head, "w-17.5 text-right")}>
+            Updated
+          </TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -143,19 +102,16 @@ function ProjectsTable({
               <ProjectName project={project} />
               <p className="truncate text-muted-foreground">{project.goal}</p>
             </TableCell>
-            <TableCell className={cell}>
-              <UpdateHealth of={project} empty={NO_HEALTH} />
-            </TableCell>
             <TableCell className={cn(cell, "whitespace-normal")}>
               <ProductKeys project={project} />
             </TableCell>
             <TableCell className={cell}>
-              <span className="flex min-w-0 items-center gap-2">
+              <span className="flex min-w-0 items-center gap-1.5">
                 <ActorAvatar actor={project.lead} size="xs" />
                 <span className="truncate">{project.lead.name}</span>
               </span>
             </TableCell>
-            {/* a date in another year carries it and is wider than the 72px column: its year wraps under */}
+            {/* a date in another year carries it and is wider than its column: the year wraps under */}
             <TableCell className={cn(cell, "whitespace-normal")}>
               {project.targetDate ? (
                 <TargetDate date={project.targetDate} now={now} />
@@ -163,15 +119,22 @@ function ProjectsTable({
                 <span className="text-muted-foreground">None</span>
               )}
             </TableCell>
-            <TableCell className={cell}>
-              <LatestUpdate
-                update={project.latestStatusUpdate}
-                now={now}
-                layout="table"
+            <TableCell className={cn(cell, "whitespace-normal")}>
+              <WorkflowCounts
+                counts={project.workflowCounts}
+                triage={project.triageCount}
               />
             </TableCell>
             <TableCell className={cell}>
-              <ProgressCell project={project} />
+              {project.itemsInScope > 0 && (
+                <>
+                  <p>{`${project.itemsDone} of ${project.itemsInScope}`}</p>
+                  <StackedBar
+                    counts={project.workflowCounts}
+                    className="mt-1.5 h-1.5"
+                  />
+                </>
+              )}
             </TableCell>
             <TableCell className={cn(cell, "text-right text-muted-foreground")}>
               <Age iso={project.updatedAt} now={now} />
@@ -191,7 +154,7 @@ function ProjectCards({
   now: Date;
 }) {
   return (
-    <ul className="lg:hidden">
+    <ul className="xl:hidden">
       {projects.map((project) => (
         <li
           key={project.slug}
@@ -201,23 +164,34 @@ function ProjectCards({
           <div className="flex flex-col gap-0.5">
             <div className="flex items-start justify-between gap-2">
               <ProjectName project={project} />
-              <span className="flex h-lh shrink-0 items-center">
-                <UpdateHealth of={project} />
+              <span className="shrink-0 text-xs leading-5 text-muted-foreground">
+                <Age iso={project.updatedAt} now={now} />
               </span>
             </div>
             <p className="text-muted-foreground">{project.goal}</p>
           </div>
-          <LatestUpdate
-            update={project.latestStatusUpdate}
-            now={now}
-            layout="card"
+          <WorkflowCounts
+            counts={project.workflowCounts}
+            triage={project.triageCount}
+            className="gap-x-3 gap-y-1.25"
           />
-          <ProgressLine project={project} />
-          <p className="flex flex-wrap items-center gap-x-2 text-muted-foreground">
-            <ProductKeys project={project} />
+          {project.itemsInScope > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <StackedBar counts={project.workflowCounts} className="h-1.5" />
+              <p className="text-xs text-muted-foreground">
+                {`${project.itemsDone} of ${project.itemsInScope} items done`}
+              </p>
+            </div>
+          )}
+          <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
+            <ProductKeys project={project} />{" "}
+            <span>
+              <span className="sr-only">Lead </span>
+              {project.lead.name}
+            </span>{" "}
             {project.targetDate && (
               <span>
-                · Target <TargetDate date={project.targetDate} now={now} />
+                Target <TargetDate date={project.targetDate} now={now} />
               </span>
             )}
           </p>
@@ -228,8 +202,8 @@ function ProjectCards({
 }
 
 /**
- * The projects the viewer can see a product of: a table at 1024px and up, a card each
- * below. Progress counts the viewer's products only.
+ * The projects the viewer can see a product of: a table at 1280px and up, a card each
+ * below, where the Workflow column would have no room. Progress counts the viewer's products only.
  */
 export function ProjectsView(props: ProjectsViewProps) {
   const now = useMinuteClock(props.now);

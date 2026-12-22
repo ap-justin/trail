@@ -21,4 +21,6 @@ export const deprecations = {
   projectId: "projectId is deprecated: send product with the product's key",
   webhookProjects:
     "projects is deprecated: send products with the products' keys (like TRL)",
+  projectStatusUpdate:
+    "post_status_update for a project (POST /projects/{slug}/status-updates) is deprecated: update items, dependencies (dependsOn) and waiting_on so the project workflow shows live status",
 } as const;

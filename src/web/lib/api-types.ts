@@ -39,4 +39,5 @@ export type {
   WebWaitingOnOptionView,
   WebWaitingOnYouView,
   WebWorkingNowView,
+  WorkflowCountsView,
 } from "../../shared/schemas";

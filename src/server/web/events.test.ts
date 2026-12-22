@@ -707,7 +707,7 @@ test(`a person's actor-only stream past ${ACTOR_STREAMS_PER_PERSON} is a 429, un
   for (const stream of open) await stream.cancel();
 });
 
-test("an actor-only stream gets actor events but no feed entries, and never subscribes to the feed", async () => {
+test("an actor-only stream gets actor and workflow events but no feed entries, and never subscribes to the feed", async () => {
   const p = addProject("ShellOnly");
   const pictured = addBot("shell-pictured");
   const subscribe = vi.spyOn(bus, "subscribe");
@@ -717,6 +717,7 @@ test("an actor-only stream gets actor events but no feed entries, and never subs
       lastEventId: 0,
     });
     await file(p.id, "not for the shell");
+    expect(await stream.next()).toStrictEqual(workflowMessage);
     const { photoUrl } = (await (await putPhoto(pictured.key, PNG)).json()) as {
       photoUrl: string;
     };
@@ -1445,4 +1446,157 @@ test("an import with nothing waiting still sends a waiting event after its work 
     waitingMessage("NOWAIT"),
   ]);
   await stream.cancel();
+});
+
+const workflowMessage = { event: "workflow", data: "{}" };
+
+const orderProject = (slug: string, items: string[]) =>
+  request("PUT", `/api/v1/projects/${slug}/order`, { json: { items } });
+
+test("a dependency or project order change sends an actors-only stream a workflow event that names nothing", async () => {
+  const alpha = addProject("alpha");
+  await request("POST", "/api/v1/projects", {
+    json: { name: "Workflow live", products: [alpha.key] },
+  });
+  const [first, second] = [
+    await todo(alpha.key, "first"),
+    await todo(alpha.key, "second"),
+  ];
+  for (const key of [first, second]) {
+    await request("POST", "/api/v1/projects/workflow-live/items", {
+      json: { items: [key] },
+    });
+  }
+  await orderProject("workflow-live", [first, second]);
+  const stream = await openStream(await addMember("workflow", [alpha.id]), {
+    query: "?only=actors",
+  });
+  const me = actorIdOf("workflow");
+
+  expect((await patchItem(second, { dependsOn: [first] })).status).toBe(200);
+  expect(await stream.next()).toStrictEqual(workflowMessage);
+  expect((await orderProject("workflow-live", [second, first])).status).toBe(
+    200,
+  );
+  expect(await stream.next()).toStrictEqual(workflowMessage);
+  const closer = closeBatch(me);
+  expect(await stream.next()).toStrictEqual(closer);
+  await stream.cancel();
+});
+
+test("swapping one other-product prerequisite for another sends a workflow event and records no activity", async () => {
+  const alpha = addProject("alpha");
+  const beta = addProject("beta");
+  const first = await todo(beta.key, "first");
+  const second = await todo(beta.key, "second");
+  const item = await todo(alpha.key, "waits on beta");
+  expect((await patchItem(item, { dependsOn: [first] })).status).toBe(200);
+  const activity = async () =>
+    (await request("GET", `/api/v1/activity?product=${alpha.key}`)).json();
+  const before = await activity();
+  const stream = await openStream(
+    await addMember("workflow-swap", [alpha.id]),
+    { query: "?only=actors" },
+  );
+
+  expect((await patchItem(item, { dependsOn: [second] })).status).toBe(200);
+  expect(await stream.next()).toStrictEqual(workflowMessage);
+  const closer = closeBatch(actorIdOf("workflow-swap"));
+  expect(await stream.next()).toStrictEqual(closer);
+  expect(await activity()).toEqual(before);
+  await stream.cancel();
+});
+
+test("an item's status change sends a workflow event, a comment on it sends none, and a call that writes many events sends one", async () => {
+  const alpha = addProject("alpha");
+  await request("POST", "/api/v1/projects", {
+    json: { name: "Workflow bulk", products: [alpha.key] },
+  });
+  const items = [
+    await todo(alpha.key, "first"),
+    await todo(alpha.key, "second"),
+    await todo(alpha.key, "third"),
+  ];
+  const [first] = items as [string, ...string[]];
+  const stream = await openStream(
+    await addMember("workflow-status", [alpha.id]),
+    { query: "?only=actors" },
+  );
+  const me = actorIdOf("workflow-status");
+
+  expect((await patchItem(first, { status: "done" })).status).toBe(200);
+  expect(await stream.next()).toStrictEqual(workflowMessage);
+
+  const commented = await request("POST", `/api/v1/items/${first}/comments`, {
+    json: { body: "shipped" },
+  });
+  expect(commented.status).toBe(201);
+  const afterComment = closeBatch(me);
+  expect(await stream.next()).toStrictEqual(afterComment);
+
+  const added = await request("POST", "/api/v1/projects/workflow-bulk/items", {
+    json: { items },
+  });
+  expect(added.status).toBe(200);
+  expect(await stream.next()).toStrictEqual(workflowMessage);
+  const afterBulk = closeBatch(me);
+  expect(await stream.next()).toStrictEqual(afterBulk);
+  await stream.cancel();
+});
+
+test("an item finishing in a product a member can't see sends them no workflow event, though it unblocks one they see", async () => {
+  const hidden = addProject("hidden");
+  const seen = addProject("seen");
+  await request("POST", "/api/v1/projects", {
+    json: { name: "Workflow across", products: [hidden.key, seen.key] },
+  });
+  const blocker = await todo(hidden.key, "blocker");
+  const blocked = await todo(seen.key, "blocked");
+  await request("POST", "/api/v1/projects/workflow-across/items", {
+    json: { items: [blocker, blocked] },
+  });
+  expect((await patchItem(blocked, { dependsOn: [blocker] })).status).toBe(200);
+  const outside = await openStream(
+    await addMember("workflow-across", [seen.id]),
+    { query: "?only=actors" },
+  );
+  const inside = await openStream(ownerCookie, { query: "?only=actors" });
+
+  expect((await patchItem(blocker, { status: "done" })).status).toBe(200);
+  expect(await inside.next()).toStrictEqual(workflowMessage);
+  const closer = closeBatch(actorIdOf("workflow-across"));
+  expect(await outside.next()).toStrictEqual(closer);
+  await inside.cancel();
+  await outside.cancel();
+});
+
+test("a dependency or order change in work a member can't see sends them no workflow event", async () => {
+  const seen = addProject("seen");
+  const hidden = addProject("hidden");
+  await request("POST", "/api/v1/projects", {
+    json: { name: "Workflow hidden", products: [hidden.key] },
+  });
+  const [first, second] = [
+    await todo(hidden.key, "first"),
+    await todo(hidden.key, "second"),
+  ];
+  await request("POST", "/api/v1/projects/workflow-hidden/items", {
+    json: { items: [first, second] },
+  });
+  const outside = await openStream(
+    await addMember("workflow-outside", [seen.id]),
+    { query: "?only=actors" },
+  );
+  const inside = await openStream(ownerCookie, { query: "?only=actors" });
+
+  expect((await patchItem(second, { dependsOn: [first] })).status).toBe(200);
+  expect(await inside.next()).toStrictEqual(workflowMessage);
+  expect((await orderProject("workflow-hidden", [second, first])).status).toBe(
+    200,
+  );
+  expect(await inside.next()).toStrictEqual(workflowMessage);
+  const closer = closeBatch(actorIdOf("workflow-outside"));
+  expect(await outside.next()).toStrictEqual(closer);
+  await inside.cancel();
+  await outside.cancel();
 });

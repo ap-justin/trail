@@ -70,6 +70,10 @@ function props(overrides: Partial<ProjectViewProps> = {}): ProjectViewProps {
     },
     filters: NO_PROJECT_FILTERS,
     onFiltersChange: vi.fn(),
+    view: "list",
+    onViewChange: vi.fn(),
+    stepState: null,
+    onStepFiltersChange: vi.fn(),
     waitingOn: null,
     waitingOnOptions: [],
     onWaitingOnChange: vi.fn(),
@@ -126,7 +130,7 @@ const follows = (first: Node, second: Node) =>
   );
 
 describe("goal and details", () => {
-  test("the goal, then Details: lead with avatar and title, health, the visible products", () => {
+  test("the goal, then Details: lead with avatar and title, the visible products", () => {
     renderProject();
     expect(screen.getByText("Goal")).toBeInTheDocument();
     expect(
@@ -136,33 +140,17 @@ describe("goal and details", () => {
     ).toBeInTheDocument();
     const dl = within(details());
     const terms = dl.getAllByRole("term").map((dt) => dt.textContent);
-    expect(terms).toEqual(["Lead", "Health", "Products"]);
-    const [lead, health, products] = dl.getAllByRole("definition");
+    expect(terms).toEqual(["Lead", "Products"]);
+    const [lead, products] = dl.getAllByRole("definition");
     expect(lead).toHaveTextContent(/Gamma.*Release engineer/);
     expect(
       within(lead as HTMLElement).getByRole("img", { name: "Gamma, bot" }),
     ).toBeVisible();
     expect(lead).not.toHaveTextContent("Bot");
-    expect(health).toHaveTextContent(/^At risk$/);
     expect(products).toHaveTextContent(/Docs site DOC\s*trail TRL/);
   });
 
-  test("no status update drops Health", () => {
-    renderProject({
-      project: {
-        status: "ready",
-        data: projectDetail({ latestStatusUpdate: null, health: "at_risk" }),
-      },
-    });
-    expect(
-      within(details())
-        .getAllByRole("term")
-        .map((dt) => dt.textContent),
-    ).toEqual(["Lead", "Products"]);
-    expect(within(details()).queryByText("At risk")).toBeNull();
-  });
-
-  test("the 375 ledger has Lead alone, after the charts; the groups name the products", () => {
+  test("the 375 ledger has Lead alone, after the progress; the groups name the products", () => {
     renderProject();
     const inline = [...document.querySelectorAll("dl")].find(
       (dl) => !details().contains(dl),
@@ -175,10 +163,7 @@ describe("goal and details", () => {
     ).toEqual(["Lead"]);
     expect(within(inline).queryByText("Products")).toBeNull();
     expect(
-      follows(
-        screen.getByRole("region", { name: "Progress over time" }),
-        inline,
-      ),
+      follows(screen.getByRole("region", { name: "Progress" }), inline),
     ).toBe(true);
     const phoneGroups = [
       ...document.querySelectorAll<HTMLElement>(
@@ -307,7 +292,7 @@ describe("hidden products", () => {
     expect(screen.queryByText(HIDDEN)).toBeNull();
   });
 
-  test("one line under the summary when some are hidden, and nothing of a hidden product anywhere", () => {
+  test("one line in the summary when some are hidden, and nothing of a hidden product anywhere", () => {
     const progress = projectDetail().progress;
     renderProject({
       project: {
@@ -323,13 +308,12 @@ describe("hidden products", () => {
         }),
       },
     });
-    expect(screen.getAllByText(HIDDEN)).toHaveLength(1);
     expect(
-      follows(
-        screen.getByRole("region", { name: "Progress" }),
-        screen.getByText(HIDDEN),
+      within(screen.getByRole("region", { name: "Progress" })).getAllByText(
+        HIDDEN,
+        { exact: false },
       ),
-    ).toBe(true);
+    ).toHaveLength(1);
     const markup = document.body.innerHTML;
     for (const leak of ["OPB", "OpenBot"]) {
       expect(markup).not.toContain(leak);
@@ -494,11 +478,13 @@ describe("product select", () => {
 describe("375", () => {
   const filtersButton = () => screen.getByRole("button", { name: /^Filters/ });
 
-  test("no pane tabs: the list, its footer, then Status updates, one page", () => {
+  test("no pane tabs: the list, its footer, then the past status updates, one page", () => {
     renderProject({ footer: <p>Only the first 500 items are shown.</p> });
     expect(screen.queryByRole("tablist", { name: "Show" })).toBeNull();
     const footer = screen.getByText("Only the first 500 items are shown.");
-    const updates = screen.getByRole("region", { name: "Status updates" });
+    const updates = screen.getByRole("region", {
+      name: /^Past status updates/,
+    });
     expect(
       table().compareDocumentPosition(footer) &
         Node.DOCUMENT_POSITION_FOLLOWING,
@@ -507,9 +493,6 @@ describe("375", () => {
       footer.compareDocumentPosition(updates) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(
-      within(updates).getByRole("heading", { name: "Status updates" }),
-    ).not.toHaveClass("max-lg:sr-only");
   });
 
   test("the status tabs are the phone's row too, every status with its count, and no chips", () => {
@@ -665,9 +648,7 @@ describe("empty and failed", () => {
     expect(
       screen.queryByRole("button", { name: /Show all|New issue/ }),
     ).toBeNull();
-    expect(
-      screen.getByRole("region", { name: "Status updates" }),
-    ).toHaveTextContent("No status update yet");
+    expect(screen.queryByText(/status update/i)).toBeNull();
   });
 
   test("a failed project load says so and retries", async () => {
@@ -768,8 +749,12 @@ describe("empty and failed", () => {
         })}
       />,
     );
+    const section = screen.getByRole("region", {
+      name: /^Past status updates/,
+    });
+    await userEvent.click(within(section).getByRole("button"));
+    // the styles of what is rendered by now
     onTestFinished(await applyCompiledCss(container));
-    const section = screen.getByRole("region", { name: "Status updates" });
     const name = getComputedStyle(within(section).getByText("gamma"));
     expect(name.flexShrink).toBe("0");
     expect(name.maxWidth).toBe("100%");
@@ -794,9 +779,12 @@ describe("empty and failed", () => {
     rerender(
       <ProjectView {...props({ statusUpdates: { status: "loading" } })} />,
     );
-    expect(
-      screen.getByRole("heading", { name: "Status updates" }),
-    ).toHaveFocus();
+    const heading = screen.getByRole("heading", {
+      name: /^Past status updates/,
+    });
+    expect(heading).toHaveFocus();
+    rerender(<ProjectView {...props()} />);
+    expect(heading).toHaveFocus();
   });
 });
 

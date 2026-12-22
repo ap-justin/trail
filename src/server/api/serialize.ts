@@ -17,7 +17,9 @@ import type {
   NamedProductView,
   PageView,
   ProductView,
+  ProjectProgress,
   ProjectView,
+  ProjectWorkflowView,
   SentMessageView,
   ServerInviteView as ServerInviteResponse,
   StatusUpdateView,
@@ -85,7 +87,24 @@ export function toProductRead(
     : { id: row.id, key: row.key, name: row.name };
 }
 
-export function toProject(row: Project): ProjectView {
+type UnfinishedStep = ProjectWorkflowView["steps"][number];
+
+/** A project's workflow without its done steps, which only add up over its life. */
+function toWorkflow({
+  counts,
+  steps,
+}: NonNullable<Project["workflow"]>): ProjectWorkflowView {
+  return {
+    counts,
+    steps: steps.filter((s): s is UnfinishedStep => s.status !== "done"),
+  };
+}
+
+/** A project; with `progress` and `workflow` as a read or a reorder gives them. */
+export function toProject(row: Project): ProjectView & {
+  progress?: ProjectProgress;
+  workflow?: ProjectWorkflowView;
+} {
   return {
     id: row.id,
     slug: row.slug,
@@ -96,6 +115,7 @@ export function toProject(row: Project): ProjectView {
     products: row.products.map((p) => ({ key: p.key, name: p.name })),
     hiddenProducts: row.hiddenProducts,
     counts: row.counts,
+    workflowCounts: row.workflowCounts,
     notes: row.notes,
     latestStatusUpdate:
       row.latestStatusUpdate === null
@@ -108,6 +128,7 @@ export function toProject(row: Project): ProjectView {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     ...(row.progress && { progress: row.progress }),
+    ...(row.workflow && { workflow: toWorkflow(row.workflow) }),
   };
 }
 
@@ -157,6 +178,11 @@ export function toIssue(row: Issue): IssueView {
     ask: row.ask,
     waitingSince: row.waitingSince?.toISOString() ?? null,
     waitingSetBy: row.waitingSetBy,
+    workflowState: row.workflowState,
+    dependsOn: row.dependsOn,
+    blockedBy: row.blockedBy,
+    blocks: row.blocks,
+    hiddenBlockers: row.hiddenBlockers,
     ...(row.access && { access: row.access }),
     ...(row.about && { about: row.about }),
     ...(row.notes && { notes: row.notes }),

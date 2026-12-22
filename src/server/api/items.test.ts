@@ -66,6 +66,11 @@ test("POST /items adds a todo, open and assigned to the product's owner", async 
     ask: null,
     waitingSince: null,
     waitingSetBy: null,
+    workflowState: "ready",
+    dependsOn: [],
+    blockedBy: [],
+    blocks: [],
+    hiddenBlockers: 0,
   });
 });
 

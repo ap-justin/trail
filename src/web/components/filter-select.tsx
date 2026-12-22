@@ -47,17 +47,21 @@ export function FilterSelect<T extends string>({
   options,
   value,
   onChange,
+  className,
 }: {
   label: string;
   fieldLabel?: string;
   allLabel: string;
-  icon: LucideIcon;
+  /** Leads a chip; without one the label stands alone. */
+  icon?: LucideIcon;
   /** Leads a chip's chosen label and stays whole while the label truncates: `Waiting on`. */
   chipLead?: string;
   /** `before` and `after` flank the label in the menu; a chip's trigger shows the label alone. */
   options: { value: T; label: string; before?: ReactNode; after?: ReactNode }[];
   value: T | null;
   onChange: (value: T | null) => void;
+  /** On the chip's trigger. */
+  className?: string;
 }) {
   const items: {
     value: T | null;
@@ -99,9 +103,13 @@ export function FilterSelect<T extends string>({
         // nothing, and the lead sits outside it.
         <SelectTrigger
           aria-label={label}
-          className={cn("font-medium", leadShown ? "min-w-0" : "shrink-0")}
+          className={cn(
+            "font-medium",
+            leadShown ? "min-w-0" : "shrink-0",
+            className,
+          )}
         >
-          <Icon aria-hidden="true" className="size-3.5" />
+          {Icon && <Icon aria-hidden="true" className="size-3.5" />}
           {leadShown && (
             <>
               <span className="shrink-0">{chipLead}</span>{" "}
@@ -203,6 +211,8 @@ export function ProductSelect({
   value,
   onChange,
   fieldLabel,
+  icon = PackageIcon,
+  className,
 }: {
   products: WebProductRefView[];
   /** Set inside the Filters sheet: the word above the trigger. */
@@ -210,13 +220,18 @@ export function ProductSelect({
   /** A product key, or null for all products. */
   value: string | null;
   onChange: (key: string | null) => void;
+  /** Null leaves the chip without its glyph, where a row has no room for one. */
+  icon?: LucideIcon | null;
+  /** On the chip's trigger. */
+  className?: string;
 }) {
   return (
     <FilterSelect
+      className={className}
       label="Filter by product"
       fieldLabel={fieldLabel}
       allLabel="All products"
-      icon={PackageIcon}
+      icon={icon ?? undefined}
       options={products.map((p) => ({
         value: p.key,
         label: p.name,

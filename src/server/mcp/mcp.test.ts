@@ -96,6 +96,7 @@ test("tools/list offers one tool per operation, none naming who writes", async (
       "update_project",
       "add_to_project",
       "remove_from_project",
+      "order_project_items",
       "list_projects",
       "get_project",
       "list_products",
@@ -750,6 +751,7 @@ test("every tool that overwrites or removes is annotated destructive; creates an
     "update_webhook",
     "rotate_webhook_secret",
     "remove_from_project",
+    "order_project_items",
     "delete_webhook",
   ]) {
     expect(destructive(name), name).toBe(true);

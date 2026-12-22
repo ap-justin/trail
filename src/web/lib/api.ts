@@ -265,7 +265,7 @@ export const api = {
     request<{ redirectTo: string }>("/api/preview/sign-in", json("POST", {})),
   signOut: () => request<unknown>("/api/auth/sign-out", json("POST", {})),
   eventsUrl: (filter: FeedFilter) => web(`/events${query(filter)}`),
-  /** Only `actor` events and heartbeats: no feed entries, no replay, its own per-person cap. */
+  /** Only `actor`, `access` and `workflow` events and heartbeats: no feed entries, no replay, its own per-person cap. */
   actorEventsUrl: () => web(`/events${query({ only: "actors" })}`),
 };
 

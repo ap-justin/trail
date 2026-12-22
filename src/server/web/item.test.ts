@@ -88,6 +88,11 @@ test("an issue reads with its type, product and fields, its people as actors, an
     ask: null,
     waitingSince: null,
     waitingSetBy: null,
+    workflowState: "in_progress",
+    dependsOn: [],
+    blockedBy: [],
+    blocks: [],
+    hiddenBlockers: 0,
     about: [],
     notes: [],
     notesCount: { current: 0, archived: 0 },
@@ -440,4 +445,69 @@ test("a created entry stored before events recorded the type reads issue when a 
       key,
     ).toMatchObject({ createdAs });
   }
+});
+
+test("an item names the prerequisites and dependents the viewer sees, and only counts a hidden one that blocks it", async () => {
+  const seen = addProject("Seen flow");
+  const hidden = addProject("Hidden flow");
+  const secret = await seed.item(hidden.key, "todo", { title: "Secret step" });
+  const done = await seed.item(seen.key, "todo", {
+    title: "Done step",
+    status: "done",
+  });
+  const before = await seed.item(seen.key, "todo", { title: "Before" });
+  const key = await seed.item(seen.key, "todo", {
+    title: "Middle",
+    dependsOn: [secret, done, before],
+  });
+  const after = await seed.item(seen.key, "todo", {
+    title: "After",
+    dependsOn: [key],
+  });
+  const secretAfter = await seed.item(hidden.key, "todo", {
+    title: "Secret after",
+    dependsOn: [key],
+  });
+  const member = await addMember("flow-reader", [seen.id]);
+
+  const { body } = await get(`/items/${key}`, member);
+  const ref = (key: string, title: string, workflowState: string) => ({
+    key,
+    title,
+    type: "todo",
+    status: workflowState === "done" ? "done" : "open",
+    product: seen.key,
+    workflowState,
+  });
+  expect(body).toMatchObject({
+    workflowState: "blocked",
+    dependsOn: [ref(done, "Done step", "done"), ref(before, "Before", "ready")],
+    blockedBy: [ref(before, "Before", "ready")],
+    blocks: [ref(after, "After", "blocked")],
+    hiddenBlockers: 1,
+  });
+  expect(JSON.stringify(body)).not.toContain(hidden.key);
+  expect(JSON.stringify(body)).not.toContain("Secret");
+
+  const asOwner = (await get(`/items/${key}`)).body;
+  expect(asOwner.hiddenBlockers).toBe(0);
+  expect(asOwner.blockedBy.map((r: Body) => r.key).sort()).toEqual(
+    [secret, before].sort(),
+  );
+  expect(asOwner.blocks.map((r: Body) => r.key).sort()).toEqual(
+    [after, secretAfter].sort(),
+  );
+});
+
+test("a note has no workflow state and no dependencies", async () => {
+  const p = addProject("Noted flow");
+  const key = await seed.item(p.key, "note");
+  const { body } = await get(`/items/${key}`);
+  expect(body).toMatchObject({
+    workflowState: null,
+    dependsOn: [],
+    blockedBy: [],
+    blocks: [],
+    hiddenBlockers: 0,
+  });
 });

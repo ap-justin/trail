@@ -28,6 +28,7 @@ import {
   type IssueStatus,
   type IssueType,
   issue,
+  issueDependency,
   issueLabel,
   issueLink,
   label,
@@ -43,7 +44,7 @@ import {
   type WebhookSubscriptionKind,
   webhookSubscription,
 } from "../db/schema.js";
-import type { ActivityEvent, EventBus } from "../events/bus.js";
+import type { ActivityEvent, EventBus, WorkflowNotice } from "../events/bus.js";
 import type {
   PullRequestState,
   PullRequests,
@@ -164,6 +165,23 @@ import {
   type WebhookSettings,
   webhooksOf,
 } from "./webhooks.js";
+import {
+  type ActiveWorkflowState,
+  activeWorkflowStates,
+  type DependencyRef,
+  dependenciesOf,
+  deriveWorkflowState,
+  emptyWorkflowCounts,
+  findDependencyCycle,
+  ITEM_DEPENDENCIES_MAX,
+  type ItemWorkflowState,
+  noDependencies,
+  PROJECT_ORDER_MAX,
+  type ProjectWorkflow,
+  projectWorkflow,
+  projectWorkflowCounts,
+  type WorkflowCounts,
+} from "./workflow.js";
 
 export type {
   ImportComment,
@@ -230,6 +248,16 @@ export type Issue = IssueRow & {
   notes?: ItemRef[];
   /** On get_item: every note about the item that the caller reaches, per status. */
   notesCount?: NoteCounts;
+  /** Derived live workflow state; null on a note. */
+  workflowState: ItemWorkflowState | null;
+  /** Reachable prerequisite items this item depends on, in key order. */
+  dependsOn: DependencyRef[];
+  /** Reachable unfinished prerequisite items blocking this item, in key order. */
+  blockedBy: DependencyRef[];
+  /** Reachable downstream items that depend on this item, in key order. */
+  blocks: DependencyRef[];
+  /** Count of unfinished prerequisites the caller cannot reach. */
+  hiddenBlockers: number;
 };
 
 /** An item as another item names it. */
@@ -316,10 +344,13 @@ export type ProjectView = ProjectRow & {
   products: { id: string; key: string; name: string }[];
   hiddenProducts: boolean;
   counts: ItemCounts;
+  workflowCounts: WorkflowCounts;
   notes: NoteCounts;
   latestStatusUpdate: (StatusUpdate & { author: ActorRef }) | null;
   /** On a project read (get_project) only, over the same items as `counts`. */
   progress?: ProjectProgress;
+  /** On a project read or reorder only, its live execution workflow. */
+  workflow?: ProjectWorkflow;
 };
 
 /** A product as get_product reads it: with its notes per status. */
@@ -373,6 +404,8 @@ export type ItemInput = {
   externalRef?: string | null;
   /** a note's: keys of the items it is about */
   about?: string[];
+  /** a todo's or issue's: keys of prerequisite items it depends on */
+  dependsOn?: string[];
   /** an issue's: "handler" files it for the calling bot's handler */
   filed_for?: "handler";
 };
@@ -438,6 +471,12 @@ export type IssuePatch = {
   addAbout?: string[];
   /** removed from the items a note is about; refused beside `about` */
   removeAbout?: string[];
+  /** replaces prerequisite items this item depends on; refused on a note */
+  dependsOn?: string[];
+  /** adds prerequisite items; refused beside `dependsOn` or on a note */
+  addDependsOn?: string[];
+  /** removes prerequisite items; refused beside `dependsOn` or on a note */
+  removeDependsOn?: string[];
   /** the person the item waits on, as free text; set with `ask`, and null stops the wait */
   waitingOn?: string | null;
   /** what the person has to do; alone, it replaces the ask of an item already waiting */
@@ -500,6 +539,10 @@ export type ItemQuery = PageQuery & {
   about?: string;
   /** a name: the items waiting on it, matched trimmed and ignoring the case of A-Z */
   waitingOn?: string;
+  /** when true, only items in workflowState ready (open, unblocked, not waiting_on) */
+  ready?: boolean;
+  /** filter by derived active workflow state */
+  workflowState?: ActiveWorkflowState;
 };
 /**
  * `cursor` pages newest first; `after` resumes oldest first from a cursor ("" is
@@ -567,7 +610,12 @@ export const PROJECT_PRODUCTS_MAX = 50;
 type NewEvent = Omit<typeof activityEvent.$inferInsert, "id" | "createdAt">;
 type Change = { from: unknown; to: unknown };
 /** A write and the events it records, in order; none when nothing changed. */
-type Write<T> = { result: T; event: NewEvent | NewEvent[] | null };
+type Write<T> = {
+  result: T;
+  event: NewEvent | NewEvent[] | null;
+  /** The product whose workflow the write moved, for one its events may not show. */
+  workflow?: WorkflowNotice;
+};
 
 // a product key, a dash and the issue's number: TRL-12
 const issueKeyPattern = /^([A-Za-z0-9]{2,10})-(\d+)$/;
@@ -1083,14 +1131,27 @@ export function createService({
   }
 
   /**
+   * Whether the event can change a workflow a page shows: anything on an item
+   * itself, joining or leaving a project included, a project's step order, or an
+   * import, which writes no event per item. A comment is its own subject, so it
+   * never counts.
+   */
+  const movesWorkflow = (event: ActivityEvent) =>
+    event.subjectType === "issue" ||
+    event.action === "project.order_updated" ||
+    event.action === "product.imported";
+
+  /**
    * Runs `write` and the activity event it returns in one immediate
-   * transaction, then publishes the committed event. `write` returns a null
-   * event when there is nothing to record, and the transaction writes nothing.
+   * transaction, then publishes the committed event, and one workflow notice per
+   * product or project whose workflow it moved: by its events, or as `workflow`
+   * names it. `write` returns a null event when there is nothing to record, though
+   * it may still have written: a swap no event can show records none.
    */
   function commit<T>(write: (tx: Tx) => Write<T>): T {
-    const { result, events } = db.transaction(
+    const { result, events, workflow } = db.transaction(
       (tx) => {
-        const { result, event } = write(tx);
+        const { result, event, workflow } = write(tx);
         const events = event === null ? [] : [event].flat();
         // one insert per event: each reads max(seq) for its own
         const committed = events.map((e) => {
@@ -1099,11 +1160,21 @@ export function createService({
           enqueueIssueEndMail(tx, row, webhooks.now());
           return row;
         });
-        return { result, events: committed };
+        return { result, events: committed, workflow };
       },
       { behavior: "immediate" },
     );
     for (const event of events) bus.publish(event);
+    // keyed by what decides who may see it: the product, else the project
+    const moved = new Map(
+      [...events.filter(movesWorkflow), ...(workflow ? [workflow] : [])].map(
+        ({ productId, projectId }) => [
+          productId ?? projectId,
+          { productId, projectId },
+        ],
+      ),
+    );
+    for (const notice of moved.values()) bus.publishWorkflow(notice);
     return result;
   }
 
@@ -1502,6 +1573,10 @@ export function createService({
     return new Map<string, ActorRef>(rows.map((r) => [r.id, r]));
   }
 
+  /** The rows of `issue` the actor reaches, as a condition. */
+  const itemsSeenBy = (actor: ActingActor) =>
+    itemsReached(db, reachFor(actor), issue.id, issue.productId);
+
   /** Each row with its keys, labels, links, assignee, whom it was filed for and the projects `actor` reaches, in the order given. */
   function hydrate(tx: Tx | Db, rows: IssueRow[], actor: ActingActor): Issue[] {
     if (rows.length === 0) return [];
@@ -1542,22 +1617,34 @@ export function createService({
       rows.filter((r) => r.type === "note").map((r) => r.id),
       actor,
     );
-    return rows.map((row) => ({
-      ...row,
-      key: `${keys.get(row.productId)}-${row.number}`,
-      productKey: keys.get(row.productId) as string,
-      labels: labels.filter((l) => l.issueId === row.id).map((l) => l.name),
-      links: links
-        .filter((l) => l.issueId === row.id)
-        .map(({ url, title }) => ({ url, title })),
-      assignee:
-        row.assigneeId === null ? null : (people.get(row.assigneeId) ?? null),
-      filedFor: nameOf(people, row.filedForId),
-      projects: projects
-        .filter((p) => p.issueId === row.id)
-        .map(({ slug, name }) => ({ slug, name })),
-      ...(row.type === "note" && { about: about.get(row.id) ?? [] }),
-    }));
+    const workIds = rows.filter((r) => r.type !== "note").map((r) => r.id);
+    const deps = dependenciesOf(tx, workIds, itemsSeenBy(actor));
+    return rows.map((row) => {
+      const dep = deps.get(row.id) ?? noDependencies();
+      return {
+        ...row,
+        key: `${keys.get(row.productId)}-${row.number}`,
+        productKey: keys.get(row.productId) as string,
+        labels: labels.filter((l) => l.issueId === row.id).map((l) => l.name),
+        links: links
+          .filter((l) => l.issueId === row.id)
+          .map(({ url, title }) => ({ url, title })),
+        assignee:
+          row.assigneeId === null ? null : (people.get(row.assigneeId) ?? null),
+        filedFor: nameOf(people, row.filedForId),
+        projects: projects
+          .filter((p) => p.issueId === row.id)
+          .map(({ slug, name }) => ({ slug, name })),
+        workflowState: deriveWorkflowState({
+          type: row.type,
+          status: row.status,
+          waitingOn: row.waitingOn,
+          unfinishedBlockerCount: dep.blockedBy.length + dep.hiddenBlockers,
+        }),
+        ...dep,
+        ...(row.type === "note" && { about: about.get(row.id) ?? [] }),
+      };
+    });
   }
 
   /** The items with each pull request link's cached state as its pr, which also queues a refresh of a stale one. */
@@ -1773,12 +1860,7 @@ export function createService({
         tx
           .select({ id: issue.id })
           .from(issue)
-          .where(
-            and(
-              inArray(issue.id, stored),
-              itemsReached(db, reachFor(actor), issue.id, issue.productId),
-            ),
-          )
+          .where(and(inArray(issue.id, stored), itemsSeenBy(actor)))
           .all()
           .map((r) => r.id),
       );
@@ -1879,6 +1961,226 @@ export function createService({
       .run();
   }
 
+  function validDependencies(refs: string[], field: string): string[] {
+    if (refs.length > ITEM_DEPENDENCIES_MAX) {
+      throw new ValidationError(
+        `${field} takes at most ${ITEM_DEPENDENCIES_MAX} items`,
+      );
+    }
+    return refs.map((ref) => nonBlank(ref, field));
+  }
+
+  /** Resolves prerequisite item keys for `dependsOn`/`addDependsOn`, refusing unreachable items, self, and notes. */
+  function dependencyRows(
+    tx: Tx,
+    actor: ActingActor,
+    refs: string[],
+    field: string,
+    selfId?: string,
+  ): IssueRow[] {
+    const rows = new Map<string, IssueRow>();
+    for (const ref of refs) {
+      let row: IssueRow;
+      try {
+        row = resolveIssueRow(tx, ref, actor);
+      } catch (error) {
+        if (!(error instanceof NotFoundError)) throw error;
+        throw new ValidationError(
+          `${field} names ${ref}, which this key doesn't reach or which doesn't exist: send keys like TRL-12 of items get_item finds`,
+        );
+      }
+      if (row.id === selfId) {
+        throw new ValidationError(
+          `${field} names ${ref}, the item itself: an item cannot depend on itself`,
+        );
+      }
+      if (row.type === "note") {
+        throw new ValidationError(
+          `${field} names ${ref}, which is a note: an item can only depend on a todo or an issue`,
+        );
+      }
+      rows.set(row.id, row);
+    }
+    return [...rows.values()];
+  }
+
+  /**
+   * Refuses prerequisites that would close a loop, with its path. A loop can
+   * run through items the actor doesn't reach, which the path leaves unnamed.
+   */
+  function assertNoDependencyCycle(
+    tx: Tx,
+    actor: ActingActor,
+    issueId: string,
+    wantedIds: readonly string[],
+  ): void {
+    const cycle = findDependencyCycle(issueId, wantedIds, (ids) => {
+      const edges = new Map<string, string[]>();
+      if (ids.length === 0) return edges;
+      for (const r of tx
+        .select({
+          issueId: issueDependency.issueId,
+          dependsOnId: issueDependency.dependsOnId,
+        })
+        .from(issueDependency)
+        .where(inArray(issueDependency.issueId, [...ids]))
+        .all()) {
+        edges.set(r.issueId, [...(edges.get(r.issueId) ?? []), r.dependsOnId]);
+      }
+      return edges;
+    });
+    if (cycle === null) return;
+    const unique = [...new Set(cycle)];
+    const keyMap = new Map(
+      tx
+        .select({ id: issue.id, key: itemRefColumns.key })
+        .from(issue)
+        .innerJoin(product, eq(product.id, issue.productId))
+        .where(and(inArray(issue.id, unique), itemsSeenBy(actor)))
+        .all()
+        .map((r) => [r.id, r.key]),
+    );
+    const path = cycle
+      .map((id) => keyMap.get(id) ?? "an item this key can't reach")
+      .join(" -> ");
+    throw new ValidationError(
+      `Dependency cycle: ${path}. Remove a prerequisite to break the loop.`,
+    );
+  }
+
+  /**
+   * Computes the next prerequisite ids for `row` under replace/add/remove (or clears both
+   * directions when `type === "note"`). Returns `undefined` when unchanged.
+   */
+  function wantedDependencies(
+    tx: Tx,
+    actor: ActingActor,
+    row: IssueRow,
+    type: IssueType,
+    forms: { replace?: string[]; add?: string[]; remove?: string[] },
+  ): { ids: string[]; clearIncoming: boolean } | undefined {
+    const stored = tx
+      .select({ id: issueDependency.dependsOnId })
+      .from(issueDependency)
+      .where(eq(issueDependency.issueId, row.id))
+      .all()
+      .map((r) => r.id);
+    if (type === "note") {
+      const hasIncoming =
+        tx
+          .select({ one: sql`1` })
+          .from(issueDependency)
+          .where(eq(issueDependency.dependsOnId, row.id))
+          .get() !== undefined;
+      if (stored.length === 0 && !hasIncoming) return undefined;
+      return { ids: [], clearIncoming: hasIncoming };
+    }
+    const idsOf = (refs: string[], field: string) =>
+      dependencyRows(tx, actor, refs, field, row.id).map((r) => r.id);
+    const unreached = () => {
+      if (stored.length === 0) return [];
+      const reached = new Set(
+        tx
+          .select({ id: issue.id })
+          .from(issue)
+          .where(and(inArray(issue.id, stored), itemsSeenBy(actor)))
+          .all()
+          .map((r) => r.id),
+      );
+      return stored.filter((id) => !reached.has(id));
+    };
+    let kept: string[];
+    let added: string[] = [];
+    if (forms.replace !== undefined) {
+      kept = unreached();
+      added = idsOf(forms.replace, "dependsOn");
+    } else if (forms.add !== undefined || forms.remove !== undefined) {
+      const removed = new Set(
+        (forms.remove ?? []).flatMap((ref) => {
+          try {
+            return [resolveIssueRow(tx, ref, actor).id];
+          } catch (error) {
+            if (error instanceof NotFoundError) return [];
+            throw error;
+          }
+        }),
+      );
+      kept = stored.filter((id) => !removed.has(id));
+      added = idsOf(forms.add ?? [], "addDependsOn");
+    } else {
+      return undefined;
+    }
+    const wanted = [...new Set([...kept, ...added])];
+    if (wanted.length > ITEM_DEPENDENCIES_MAX) {
+      throw new ValidationError(
+        `an item can depend on at most ${ITEM_DEPENDENCIES_MAX} items, and this update would give it ${wanted.length}`,
+      );
+    }
+    const same =
+      wanted.length === stored.length &&
+      wanted.every((id) => stored.includes(id));
+    if (same) return undefined;
+    assertNoDependencyCycle(tx, actor, row.id, wanted);
+    return { ids: wanted, clearIncoming: false };
+  }
+
+  function setDependencies(
+    tx: Tx,
+    actorId: string,
+    issueId: string,
+    depIds: string[],
+    clearIncoming = false,
+  ): void {
+    tx.delete(issueDependency)
+      .where(eq(issueDependency.issueId, issueId))
+      .run();
+    if (clearIncoming) {
+      tx.delete(issueDependency)
+        .where(eq(issueDependency.dependsOnId, issueId))
+        .run();
+    }
+    if (depIds.length === 0) return;
+    tx.insert(issueDependency)
+      .values(
+        depIds.map((dependsOnId) => ({
+          issueId,
+          dependsOnId,
+          createdBy: actorId,
+        })),
+      )
+      .run();
+  }
+
+  /** Same-product prerequisite keys plus count of cross-product ones, for privacy-safe events. */
+  function dependsInEvents(
+    tx: Tx,
+    issueId: string,
+    issueProductId: string,
+  ): { keys: string[]; others: number } {
+    const rows = tx
+      .select({ key: itemRefColumns.key, productId: issue.productId })
+      .from(issueDependency)
+      .innerJoin(issue, eq(issue.id, issueDependency.dependsOnId))
+      .innerJoin(product, eq(product.id, issue.productId))
+      .where(eq(issueDependency.issueId, issueId))
+      .orderBy(asc(product.key), asc(issue.number))
+      .all();
+    const keys = rows
+      .filter((r) => r.productId === issueProductId)
+      .map((r) => r.key);
+    return { keys, others: rows.length - keys.length };
+  }
+
+  /** Next sequential 1-based `position` for inserting into `project_item`. */
+  function nextProjectPosition(tx: Tx, projectId: string): number {
+    const row = tx
+      .select({ maxPos: sql<number | null>`max(${projectItem.position})` })
+      .from(projectItem)
+      .where(eq(projectItem.projectId, projectId))
+      .get();
+    return (row?.maxPos ?? 0) + 1;
+  }
+
   /** Why the actor reaches `row`, an item it reaches; see `ItemAccess`. */
   function accessOf(
     tx: Tx | Db,
@@ -1952,6 +2254,27 @@ export function createService({
       .map((p) => p.slug);
     throw new ForbiddenScopeError(
       `${target.key}-${row.number} is visible to this key only through ${projectList(slugs)}, which lets it read the item and comment on it (add_comment) and nothing else: to ${doing}, the bot needs a key that lists ${grantsFor(target.key, slugs)}. ${askForGrant(tx, target)}`,
+    );
+  }
+
+  /**
+   * Refuses `doing` on `row`, an item of `target`, when the key reads that
+   * project only through its products and has no grant on the item's product.
+   */
+  function requireMemberWrite(
+    tx: Tx | Db,
+    actor: ActingActor,
+    target: ProjectRow,
+    row: IssueRow,
+    doing: string,
+  ): void {
+    if (projectIdsOf(actor)?.includes(target.id)) return;
+    requireProductGrant(
+      tx,
+      actor,
+      row.productId,
+      (key) =>
+        `${key}-${row.number} is in project ${target.slug}, which this key reads only through its products: to ${doing}, the bot needs a key that lists ${grantsFor(key, [target.slug])}.`,
     );
   }
 
@@ -2213,23 +2536,28 @@ export function createService({
     return projectViews(tx, [row], actor)[0] as ProjectView;
   }
 
-  /** `projectView` with its `progress`, as a project read shows it. */
+  /** `projectView` with its `progress` and `workflow`, as a project read shows it. */
   function projectRead(
     tx: Tx | Db,
     row: ProjectRow,
     actor: ActingActor,
   ): ProjectView {
     const view = projectView(tx, row, actor);
-    const reached = itemsReached(
-      db,
-      reachFor(actor),
-      projectItem.issueId,
-      projectItem.productId,
-    );
-    const items = progressItems(tx, [row.id], reached).get(row.id) ?? [];
+    const items =
+      progressItems(
+        tx,
+        [row.id],
+        itemsReached(
+          db,
+          reachFor(actor),
+          projectItem.issueId,
+          projectItem.productId,
+        ),
+      ).get(row.id) ?? [];
     return {
       ...view,
       progress: projectProgress(items, view.products, row.targetDate),
+      workflow: projectWorkflow(tx, row.id, itemsSeenBy(actor)),
     };
   }
 
@@ -2322,6 +2650,11 @@ export function createService({
     const latestOf = new Map(
       latestRows.map((r, i) => [r.projectId, latestViews[i] as StatusUpdate]),
     );
+    const wfCountsOf = projectWorkflowCounts(
+      tx,
+      projectIds,
+      itemsReached(db, reach, projectItem.issueId, projectItem.productId),
+    );
     const refs = actorRefs(tx, [
       ...rows.map((r) => r.leadId),
       ...latestRows.map((r) => r.authorId),
@@ -2336,6 +2669,7 @@ export function createService({
         products,
         hiddenProducts: products.length < all.length,
         counts: countsOf.get(row.id) ?? noItems(),
+        workflowCounts: wfCountsOf.get(row.id) ?? emptyWorkflowCounts(),
         notes: notesOf.get(row.id) ?? noNotes(),
         latestStatusUpdate: latest
           ? { ...latest, author: refs.get(latest.authorId) as ActorRef }
@@ -2834,6 +3168,12 @@ export function createService({
       created.type === "note"
         ? aboutInEvents(tx, created.id, created.productId)
         : undefined;
+    const deps =
+      created.type !== "note"
+        ? dependsInEvents(tx, created.id, created.productId)
+        : undefined;
+    const hasDeps =
+      deps !== undefined && (deps.keys.length > 0 || deps.others > 0);
     return {
       actorId: actor.id,
       subjectType: "issue",
@@ -2854,6 +3194,10 @@ export function createService({
         links: created.links,
         externalRef: created.externalRef,
         ...(about && { about: about.keys, aboutOthers: about.others }),
+        ...(hasDeps && {
+          dependsOn: deps.keys,
+          dependsOnOthers: deps.others,
+        }),
       },
     };
   }
@@ -2919,7 +3263,24 @@ export function createService({
       const projects = projectsSeenBy(db, [item.id], actor).map(
         ({ slug, name }) => ({ slug, name }),
       );
-      const current = { ...item, projects, filedFor: item.filedFor ?? null };
+      const dep =
+        dependenciesOf(
+          db,
+          item.type === "note" ? [] : [item.id],
+          itemsSeenBy(actor),
+        ).get(item.id) ?? noDependencies();
+      const current: WrittenItem = {
+        ...item,
+        projects,
+        filedFor: item.filedFor ?? null,
+        workflowState: deriveWorkflowState({
+          type: item.type,
+          status: item.status,
+          waitingOn: item.waitingOn ?? null,
+          unfinishedBlockerCount: dep.blockedBy.length + dep.hiddenBlockers,
+        }),
+        ...dep,
+      };
       if (item.type !== "note") return current;
       const about = aboutOf(db, [item.id], actor).get(item.id) ?? [];
       return { ...current, about };
@@ -2997,6 +3358,10 @@ export function createService({
     const externalRef = optionalRef(input.externalRef);
     const about =
       input.about === undefined ? undefined : validAbout(input.about, "about");
+    const dependsOn =
+      input.dependsOn === undefined
+        ? undefined
+        : validDependencies(input.dependsOn, "dependsOn");
     const created = currentShape(
       create(actor, options, "issue.create", (tx) => {
         const placed = placement?.(tx) ?? productPlacement(tx);
@@ -3031,6 +3396,11 @@ export function createService({
               "about is a note's field, the items it is about: leave it out of a todo or an issue, and add a note about the item with add_note",
             );
           }
+          if (dependsOn !== undefined && type === "note") {
+            throw new ValidationError(
+              "dependsOn is for todos and issues only, not notes: leave dependsOn out, or use about to link a note to items",
+            );
+          }
           if (
             type === "note" &&
             (input.priority !== undefined || input.estimate !== undefined)
@@ -3060,12 +3430,14 @@ export function createService({
             labels: labelNames,
             links,
             about,
+            ...(dependsOn !== undefined && { dependsOn }),
             filed_for: input.filed_for,
           },
           // as issue.create hashed it before migration 0015, when every create named its product and none a project
           legacyRequest: named &&
             placed.project === undefined &&
-            input.filed_for === undefined && {
+            input.filed_for === undefined &&
+            dependsOn === undefined && {
               projectId: named.id,
               ...sent,
               assigneeId: assignee ?? null,
@@ -3095,6 +3467,12 @@ export function createService({
             const aboutIds =
               type === "note"
                 ? aboutRows(tx, actor, about ?? [], "about").map((r) => r.id)
+                : [];
+            const depIds =
+              type !== "note" && dependsOn !== undefined
+                ? dependencyRows(tx, actor, dependsOn, "dependsOn").map(
+                    (r) => r.id,
+                  )
                 : [];
             if (externalRef !== null) {
               const twin = tx
@@ -3157,6 +3535,8 @@ export function createService({
             setLabels(tx, row, labels);
             setLinks(tx, row.id, links);
             if (type === "note") setAbout(tx, row.id, aboutIds);
+            if (depIds.length > 0)
+              setDependencies(tx, actor.id, row.id, depIds);
             if (into !== undefined) {
               tx.insert(projectItem)
                 .values({
@@ -3164,6 +3544,7 @@ export function createService({
                   issueId: row.id,
                   productId: product.id,
                   addedBy: actor.id,
+                  position: nextProjectPosition(tx, into.id),
                 })
                 .run();
               touchProject(tx, into.id);
@@ -3425,12 +3806,14 @@ export function createService({
     payload: { project: target.slug, key },
   });
 
-  /** A project's edit time moves when its items change, so lists sort it as touched. */
-  function touchProject(tx: Tx, projectId: string) {
-    tx.update(project)
+  /** A project's edit time moves when its items change, so lists sort it as touched. Returns the project as it is now. */
+  function touchProject(tx: Tx, projectId: string): ProjectRow {
+    return tx
+      .update(project)
       .set({ updatedAt: new Date() })
       .where(eq(project.id, projectId))
-      .run();
+      .returning()
+      .get() as ProjectRow;
   }
 
   /** Product changes, owner by bot, as the product event payload carries them. */
@@ -4025,6 +4408,27 @@ export function createService({
         patch.removeAbout === undefined
           ? undefined
           : validAbout(patch.removeAbout, "removeAbout");
+      if (
+        patch.dependsOn !== undefined &&
+        (patch.addDependsOn !== undefined ||
+          patch.removeDependsOn !== undefined)
+      ) {
+        throw new ValidationError(
+          "dependsOn replaces the whole set, so it cannot go with addDependsOn or removeDependsOn: send dependsOn alone to replace the set, or addDependsOn and removeDependsOn to change part of it",
+        );
+      }
+      const dependsOnSent =
+        patch.dependsOn === undefined
+          ? undefined
+          : validDependencies(patch.dependsOn, "dependsOn");
+      const addDependsOn =
+        patch.addDependsOn === undefined
+          ? undefined
+          : validDependencies(patch.addDependsOn, "addDependsOn");
+      const removeDependsOn =
+        patch.removeDependsOn === undefined
+          ? undefined
+          : validDependencies(patch.removeDependsOn, "removeDependsOn");
       const labelNames =
         patch.labels === undefined ? undefined : validLabelNames(patch.labels);
       const replacementLinks =
@@ -4120,6 +4524,15 @@ export function createService({
           if (!holdsANotesRank(patch)) {
             throw new ValidationError(
               `${becomes}, and a note has no priority or estimate: leave both out, and file an issue (file_issue) for work someone has to do, listing it in the note's about`,
+            );
+          }
+          if (
+            dependsOnSent !== undefined ||
+            addDependsOn !== undefined ||
+            removeDependsOn !== undefined
+          ) {
+            throw new ValidationError(
+              `${becomes}, and a note has no dependencies: leave dependsOn, addDependsOn and removeDependsOn out, or use about to link a note to items`,
             );
           }
           assigneeId = null;
@@ -4257,7 +4670,20 @@ export function createService({
           aboutIds === undefined
             ? undefined
             : aboutInEvents(tx, row.id, row.productId);
-        if (isEmpty(changes) && aboutBefore === undefined) {
+        const depChange = wantedDependencies(tx, actor, row, type, {
+          replace: dependsOnSent,
+          add: addDependsOn,
+          remove: removeDependsOn,
+        });
+        const depsBefore =
+          depChange === undefined
+            ? undefined
+            : dependsInEvents(tx, row.id, row.productId);
+        if (
+          isEmpty(changes) &&
+          aboutBefore === undefined &&
+          depChange === undefined
+        ) {
           return { result: withSkipped(current, skipped), event: null };
         }
         const updatedRow = tx
@@ -4274,6 +4700,15 @@ export function createService({
         if (labels && "labels" in changes) setLabels(tx, row, labels);
         if (links && "links" in changes) setLinks(tx, row.id, links);
         if (aboutIds !== undefined) setAbout(tx, row.id, aboutIds);
+        if (depChange !== undefined) {
+          setDependencies(
+            tx,
+            actor.id,
+            row.id,
+            depChange.ids,
+            depChange.clearIncoming,
+          );
+        }
         const written = hydrateOne(tx, updatedRow, actor);
         if (aboutBefore) {
           const after = aboutInEvents(tx, row.id, row.productId);
@@ -4285,6 +4720,19 @@ export function createService({
             changes.about = { from: aboutBefore.keys, to: after.keys };
             changes.aboutOthers = {
               from: aboutBefore.others,
+              to: after.others,
+            };
+          }
+        }
+        if (depsBefore) {
+          const after = dependsInEvents(tx, row.id, row.productId);
+          if (
+            !sameJson(depsBefore.keys, after.keys) ||
+            depsBefore.others !== after.others
+          ) {
+            changes.dependsOn = { from: depsBefore.keys, to: after.keys };
+            changes.dependsOnOthers = {
+              from: depsBefore.others,
               to: after.others,
             };
           }
@@ -4301,6 +4749,9 @@ export function createService({
                 action: "issue.updated",
                 payload: changes,
               },
+          ...(depChange !== undefined && {
+            workflow: { productId: row.productId, projectId: null },
+          }),
         };
       });
       return withPullRequest(updated);
@@ -4885,6 +5336,7 @@ export function createService({
             );
           }
         }
+        let nextPos = nextProjectPosition(tx, target.id);
         for (const item of items) {
           if (inProject.has(item.id)) {
             unchanged.push(item.key);
@@ -4902,6 +5354,7 @@ export function createService({
               issueId: item.id,
               productId: item.productId,
               addedBy: actor.id,
+              position: nextPos++,
             })
             .run();
           added.push(item.key);
@@ -4909,9 +5362,13 @@ export function createService({
             membership(actor, target, item, "project.item_added", item.key),
           );
         }
-        if (added.length > 0) touchProject(tx, target.id);
+        const touched = added.length > 0 ? touchProject(tx, target.id) : target;
         return {
-          result: { project: projectView(tx, target, actor), added, unchanged },
+          result: {
+            project: projectView(tx, touched, actor),
+            added,
+            unchanged,
+          },
           event: events,
         };
       });
@@ -4948,13 +5405,13 @@ export function createService({
                       )
                       .get() !== undefined;
                   // a non-member is listed unchanged, which needs no grant
-                  if (isMember && !projectIdsOf(actor)?.includes(target.id)) {
-                    requireProductGrant(
+                  if (isMember) {
+                    requireMemberWrite(
                       tx,
                       actor,
-                      row.productId,
-                      (key) =>
-                        `${key}-${row.number} is in project ${target.slug}, which this key reads only through its products: to remove it from ${target.slug}, the bot needs a key that lists ${grantsFor(key, [target.slug])}.`,
+                      target,
+                      row,
+                      `remove it from ${target.slug}`,
                     );
                   }
                   return [row.id, row] as const;
@@ -4985,14 +5442,124 @@ export function createService({
             membership(actor, target, item, "project.item_removed", item.key),
           );
         }
-        if (removed.length > 0) touchProject(tx, target.id);
+        const touched =
+          removed.length > 0 ? touchProject(tx, target.id) : target;
         return {
           result: {
-            project: projectView(tx, target, actor),
+            project: projectView(tx, touched, actor),
             removed,
             unchanged,
           },
           event: events,
+        };
+      });
+    },
+
+    /**
+     * Sets explicit 1-based step order (`project_item.position`) for non-note items
+     * in a project. Named items take positions 1..k in the given order; remaining
+     * project items keep their existing relative order after them.
+     */
+    orderProjectItems(
+      actor: ActingActor,
+      slug: string,
+      itemRefs: string[],
+    ): ProjectView {
+      if (itemRefs.length === 0) {
+        throw new ValidationError(
+          "items must list at least one item key to order",
+        );
+      }
+      if (itemRefs.length > PROJECT_ORDER_MAX) {
+        throw new ValidationError(
+          `order_project_items takes at most ${PROJECT_ORDER_MAX} items`,
+        );
+      }
+      const cleaned = itemRefs.map((r) => nonBlank(r, "items"));
+      const takes = "order_project_items (PUT /projects/{slug}/order)";
+      requireProjectWrite(actor, "reorder items in a project", slug, takes);
+      return commit((tx) => {
+        const target = resolveProject(tx, slug, actor, takes);
+        const existing = tx
+          .select({
+            issueId: projectItem.issueId,
+            position: projectItem.position,
+          })
+          .from(projectItem)
+          .where(eq(projectItem.projectId, target.id))
+          .orderBy(
+            asc(projectItem.position),
+            asc(projectItem.createdAt),
+            asc(projectItem.issueId),
+          )
+          .all();
+        const existingIds = new Set(existing.map((r) => r.issueId));
+        const seen = new Set<string>();
+        const namedIds: string[] = [];
+        for (const ref of cleaned) {
+          const row = resolveIssueRow(tx, ref, actor);
+          requireItemWrite(tx, actor, row, "reorder it in a project");
+          if (row.type === "note") {
+            throw new ValidationError(
+              `${ref} is a note: only todos and issues have workflow step order`,
+            );
+          }
+          if (!existingIds.has(row.id)) {
+            throw new ValidationError(
+              `${ref} is not in project ${target.slug}: add it with add_to_project first`,
+            );
+          }
+          if (seen.has(row.id)) {
+            throw new ValidationError(
+              `${ref} appears more than once in items: list each item once`,
+            );
+          }
+          requireMemberWrite(
+            tx,
+            actor,
+            target,
+            row,
+            `reorder it in ${target.slug}`,
+          );
+          seen.add(row.id);
+          namedIds.push(row.id);
+        }
+        const restIds = existing
+          .map((r) => r.issueId)
+          .filter((id) => !seen.has(id));
+        const finalOrder = [...namedIds, ...restIds];
+        let changed = false;
+        const posById = new Map(existing.map((r) => [r.issueId, r.position]));
+        for (let i = 0; i < finalOrder.length; i++) {
+          const issueId = finalOrder[i] as string;
+          const nextPos = i + 1;
+          if (posById.get(issueId) !== nextPos) {
+            changed = true;
+            tx.update(projectItem)
+              .set({ position: nextPos })
+              .where(
+                and(
+                  eq(projectItem.projectId, target.id),
+                  eq(projectItem.issueId, issueId),
+                ),
+              )
+              .run();
+          }
+        }
+        const touched = changed ? touchProject(tx, target.id) : target;
+        return {
+          result: projectRead(tx, touched, actor),
+          event: changed
+            ? {
+                actorId: actor.id,
+                subjectType: "project",
+                subjectId: target.id,
+                projectId: target.id,
+                action: "project.order_updated",
+                // no item keys: a project's event reaches keys that don't reach all its items
+                payload: { slug: target.slug },
+              }
+            : null,
         };
       });
     },
@@ -5184,6 +5751,51 @@ export function createService({
           "waiting_on is blank: send the name of a person items wait on, like Justin",
         );
       }
+      if (query.workflowState !== undefined) {
+        if (!activeWorkflowStates.includes(query.workflowState)) {
+          throw new ValidationError(
+            `workflow_state must be one of ${activeWorkflowStates.join(", ")}`,
+          );
+        }
+      }
+      if (
+        (query.ready === true || query.workflowState !== undefined) &&
+        type === "note"
+      ) {
+        throw new ValidationError(
+          "notes have no workflow state: drop ready and workflow_state when listing notes",
+        );
+      }
+      const hasUnfinishedBlocker = sql`exists (select 1 from ${issueDependency} d join ${issue} prereq on prereq.id = d.depends_on_id where d.issue_id = ${issue.id} and prereq.status in ('triage', 'open', 'in_progress'))`;
+      const workflowFilterOf = (state: ActiveWorkflowState): SQL => {
+        switch (state) {
+          case "done":
+            return eq(issue.status, "done");
+          case "waiting_on":
+            return and(
+              inArray(issue.status, ["open", "in_progress"]),
+              isNotNull(issue.waitingOn),
+            ) as SQL;
+          case "blocked":
+            return and(
+              inArray(issue.status, ["open", "in_progress"]),
+              isNull(issue.waitingOn),
+              hasUnfinishedBlocker,
+            ) as SQL;
+          case "in_progress":
+            return and(
+              eq(issue.status, "in_progress"),
+              isNull(issue.waitingOn),
+              sql`not (${hasUnfinishedBlocker})`,
+            ) as SQL;
+          case "ready":
+            return and(
+              eq(issue.status, "open"),
+              isNull(issue.waitingOn),
+              sql`not (${hasUnfinishedBlocker})`,
+            ) as SQL;
+        }
+      };
       const filters = [
         itemsReached(db, reachFor(actor), issue.id, issue.productId),
         query.product === undefined
@@ -5227,6 +5839,10 @@ export function createService({
               resolveAssignee(db, query.assignee, "to filter by"),
             ),
         waitingOn === undefined ? undefined : waitingOnIs(waitingOn),
+        query.ready === true ? workflowFilterOf("ready") : undefined,
+        query.workflowState === undefined
+          ? undefined
+          : workflowFilterOf(query.workflowState),
       ];
       const rows = page(
         issue,

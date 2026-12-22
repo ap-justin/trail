@@ -20,6 +20,7 @@ import type {
   ActivityEvent,
   ActorUpdate,
   EventBus,
+  WorkflowNotice,
 } from "../events/bus.js";
 import type { FeedFilters } from "../service/paging.js";
 import { entriesByEvent, type IssueChanges, productRefs } from "./entries.js";
@@ -38,8 +39,9 @@ const STREAMS_PER_PERSON = {
   // a few feed pages plus a reconnect's overlap: each stream projects every event
   // through the one SQLite connection, and re-checks its session
   feed: 5,
-  // one per open tab: an actors-only stream queries nothing per event, only its
-  // session re-check every HEARTBEAT_MS, so 20 tabs cost one read a person per 0.75 s
+  // one per open tab: 20 tabs' session re-checks every HEARTBEAT_MS cost one read a
+  // person per 0.75 s, and a member's stream also reads their products once per
+  // workflow notice, plus the project's for a reorder
   actors: 20,
 } as const;
 
@@ -100,7 +102,7 @@ const streamEvents = createRoute({
     200: {
       content: { "text/event-stream": { schema: z.string() } },
       description:
-        "Feed entries as they happen, each event's seq its id; Last-Event-ID resumes after that seq. A `reset` event means the client is too far behind: refetch /feed. An `actor` event, `{actorId, photoUrl, title}` with no id, says an actor's photo or a bot's title was set, replaced or removed, and carries both as they are now (each null when unset; title always null on a person), so the latest event for an actor is its whole state: sent whatever the stream's filters, but only to a viewer who can see that actor (the person who runs this trail sees all; a member sees themselves, bots acting in their products and people who share a product with them), and it is not a feed entry, so Last-Event-ID never replays it. A `work` event, `{productKey}` with no id, says what /working-now shows for that product may have changed: an item was created in progress, moved into or out of in_progress, or otherwise updated (a new title or assignee, say) while in progress, or the product was imported. Sent whatever the stream's filters, after any entry the batch carries (one per product per batch), only for a product the viewer sees, so a client can re-read /working-now; it is never replayed. A `waiting` event, `{productKey}` with no id, says what /waiting-on-you shows for that product may have changed: a wait was set, its ask changed, or it was cleared (by hand, by the move to done or canceled, or by a turn into a note), an item that waits was otherwise updated (a new title, say), a product was renamed while one of its items waits, or the product was imported. Sent the same way as `work`, after it when both are, so a client can re-read /waiting-on-you; it is never replayed. An `access` event, `{}` with no id, says the products the viewer's invite lists were set (possibly to the same list), so a client can re-read /me, /feed, /working-now and /waiting-on-you, or the invite was removed, in which case the stream ends after it, a reconnect is refused, and /me, the one re-read that answers, shows no one signed in. Sent only to that member's own streams, whatever their filters, never to the owner or anyone else, and never replayed. With only=actors the stream carries `actor` and `access` events and heartbeats alone.",
+        "Feed entries as they happen, each event's seq its id; Last-Event-ID resumes after that seq. A `reset` event means the client is too far behind: refetch /feed. An `actor` event, `{actorId, photoUrl, title}` with no id, says an actor's photo or a bot's title was set, replaced or removed, and carries both as they are now (each null when unset; title always null on a person), so the latest event for an actor is its whole state: sent whatever the stream's filters, but only to a viewer who can see that actor (the person who runs this trail sees all; a member sees themselves, bots acting in their products and people who share a product with them), and it is not a feed entry, so Last-Event-ID never replays it. A `work` event, `{productKey}` with no id, says what /working-now shows for that product may have changed: an item was created in progress, moved into or out of in_progress, or otherwise updated (a new title or assignee, say) while in progress, or the product was imported. Sent whatever the stream's filters, after any entry the batch carries (one per product per batch), only for a product the viewer sees, so a client can re-read /working-now; it is never replayed. A `waiting` event, `{productKey}` with no id, says what /waiting-on-you shows for that product may have changed: a wait was set, its ask changed, or it was cleared (by hand, by the move to done or canceled, or by a turn into a note), an item that waits was otherwise updated (a new title, say), a product was renamed while one of its items waits, or the product was imported. Sent the same way as `work`, after it when both are, so a client can re-read /waiting-on-you; it is never replayed. An `access` event, `{}` with no id, says the products the viewer's invite lists were set (possibly to the same list), so a client can re-read /me, /feed, /working-now and /waiting-on-you, or the invite was removed, in which case the stream ends after it, a reconnect is refused, and /me, the one re-read that answers, shows no one signed in. Sent only to that member's own streams, whatever their filters, never to the owner or anyone else, and never replayed. With only=actors the stream carries `actor`, `access` and `workflow` events and heartbeats alone. A `workflow` event, `{}` with no id, is sent on those streams only: an item was created, updated (its status, wait, type or dependencies, say), or added to or removed from a project, or a product was imported, in a product the viewer sees, or the order changed in a project the viewer sees, so a client can re-read the project or item it shows. A comment sends none, and neither does an item finishing in a product the viewer can't see, even when it unblocks one they can. One write sends at most one. It names no item, product or project, and is never replayed.",
     },
     404: jsonContent(errorSchema, "No such product or project to filter by"),
     429: jsonContent(
@@ -137,7 +139,7 @@ function productsNow(db: Db, member: Member): Set<string> | "all" {
  */
 function mayShow(
   db: Db,
-  event: ActivityEvent,
+  event: Pick<ActivityEvent, "productId" | "projectId">,
   visible: Set<string> | "all",
 ): boolean {
   if (event.productId !== null) {
@@ -433,6 +435,16 @@ export function eventRoutes(
       };
       // an actors-only stream never hears feed events, so never projects one
       const unsubscribe = kind === "feed" ? bus.subscribe(onEvent) : () => {};
+      // one flag however many changes queue, as for access; the feed's pages show no workflow
+      let workflowChanged = false;
+      const onWorkflow = (notice: WorkflowNotice) => {
+        if (workflowChanged) return;
+        if (!mayShow(db, notice, productsNow(db, member))) return;
+        workflowChanged = true;
+        wake();
+      };
+      const unsubscribeWorkflow =
+        kind === "actors" ? bus.subscribeWorkflow(onWorkflow) : () => {};
       // keyed by actor and last-wins, so it stays one entry per actor however
       // far the client falls behind
       const actorUpdates = new Map<string, ActorUpdate>();
@@ -550,6 +562,11 @@ export function eventRoutes(
             if (!(await stillLetIn()) || ended) return;
             continue;
           }
+          if (workflowChanged) {
+            workflowChanged = false;
+            await stream.writeSSE({ event: "workflow", data: "{}" });
+            continue;
+          }
           if (actorUpdates.size > 0) {
             const updates = [...actorUpdates.values()];
             actorUpdates.clear();
@@ -573,6 +590,7 @@ export function eventRoutes(
         unsubscribe();
         unsubscribeActors();
         unsubscribeAccess();
+        unsubscribeWorkflow();
         shutdown.removeEventListener("abort", end);
       }
     };

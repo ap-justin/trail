@@ -13,6 +13,7 @@ import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { migrate, openDatabase } from "../db/client.js";
 import { webhookDelivery, webhookSubscription } from "../db/schema.js";
+import { createBot } from "../service/keys.js";
 import { isPending, unfollowedDeliveries } from "../service/webhooks.js";
 import { projectKey, setupTestApp, testWebhookSettings } from "../test-app.js";
 import { deriveSecretKey, sealSecret } from "./secret.js";
@@ -407,6 +408,54 @@ test("a 500 then a 200 retries under the same delivery id, and holds later deliv
   );
   expect(first).toMatchObject({ status: "delivered", attempts: 2 });
   void one;
+});
+
+test("a retry names only the prerequisites its key still reaches", async () => {
+  reset();
+  const product = await newProject();
+  const { slug } = await api("POST", "/projects", {
+    name: "Retried plan",
+    products: [product],
+  });
+  const first = await api("POST", "/items", {
+    type: "todo",
+    product,
+    title: "first",
+  });
+  const second = await api("POST", "/items", {
+    type: "todo",
+    product,
+    title: "second",
+  });
+  await api("POST", `/projects/${slug}/items`, {
+    items: [first.key, second.key],
+  });
+  const follower = createBot(db, "plan follower", {
+    scope: { projects: [slug] },
+  });
+  const res = await request("POST", "/api/v1/webhooks", {
+    json: { url: HOOK, secret: SECRET, projects: [slug] },
+    key: follower.key,
+  });
+  expect(res.status).toBe(201);
+
+  await api("PATCH", `/items/${second.key}`, { addDependsOn: [first.key] });
+  statuses.push(500);
+  const w = worker();
+  await w.tick();
+  await api("DELETE", `/projects/${slug}/items/${first.key}`);
+  await until(w, () => received.length >= 2);
+  const payloads = received.map((r) => JSON.parse(r.body).data.payload);
+  expect(payloads.slice(0, 2)).toEqual([
+    {
+      dependsOn: { from: [], to: [first.key] },
+      dependsOnOthers: { from: 0, to: 0 },
+    },
+    {
+      dependsOn: { from: [], to: [] },
+      dependsOnOthers: { from: 0, to: 1 },
+    },
+  ]);
 });
 
 test("a 401, 403 or 404 from a receiver mid-deploy is retried, and the delivery goes out", async () => {

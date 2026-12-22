@@ -1,4 +1,4 @@
-import { PackageIcon } from "lucide-react";
+import { PackageIcon, WorkflowIcon } from "lucide-react";
 import { type ReactNode, useId, useRef } from "react";
 import { ActorAvatar, BotTitle } from "@/components/actor";
 import { AppLink, textLinkFocus, textLinkTap } from "@/components/app-link";
@@ -18,6 +18,13 @@ import {
 import { type NotesRead, NotesSection } from "@/components/notes";
 import { ByProduct, ProgressSummary } from "@/components/progress";
 import {
+  type ProjectPageView,
+  ProjectViewToggle,
+  ProjectWorkflow,
+  StepFilterControls,
+  type StepFilters,
+} from "@/components/project-workflow";
+import {
   EmptyState,
   ErrorState,
   ItemListError,
@@ -25,17 +32,17 @@ import {
 } from "@/components/states";
 import {
   AsideHeading,
-  StatusUpdateList,
+  PastStatusUpdates,
   TargetDate,
-  UpdateHealth,
 } from "@/components/status-updates";
 import { KeyPill } from "@/components/text";
+import { buttonVariants } from "@/components/ui/button";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
+import type { UnfinishedState } from "@/components/workflow-state";
 import type {
   WebItemCountsView,
   WebProjectDetailView,
   WebProjectItemsView,
-  WebProjectView,
   WebStatusUpdatePageView,
   WebWaitingOnOptionView,
 } from "@/lib/api-types";
@@ -56,6 +63,12 @@ export const NO_PROJECT_FILTERS: ProjectItemFilters = {
 
 export type ProjectViewProps = {
   project: Loadable<WebProjectDetailView>;
+  /** The steps by stage, or the project's items as a filtered list. */
+  view: ProjectPageView;
+  onViewChange: (view: ProjectPageView) => void;
+  /** The Workflow view's state filter; its product filter is `filters.product`. */
+  stepState: UnfinishedState | null;
+  onStepFiltersChange: (filters: StepFilters) => void;
   /** The groups under `filters`; `counts` follow the product filter alone. */
   items: Loadable<WebProjectItemsView>;
   /**
@@ -80,7 +93,7 @@ export type ProjectViewProps = {
   onRetryItems: () => void;
   onRetryNotes: () => void;
   onRetryStatusUpdates: () => void;
-  /** Under the list, before Status updates below lg. */
+  /** Under the list. */
   footer?: ReactNode;
   /** The clock relative times are read against; ticks each minute when omitted. */
   now?: Date;
@@ -111,28 +124,15 @@ export function ProjectHeading({ project }: { project: { name: string } }) {
   );
 }
 
-/** The heading's accessory: health at the right of the Projects line below lg, only with a status update. */
-export function ProjectHealth({ project }: { project: WebProjectView }) {
-  return (
-    <UpdateHealth
-      of={project}
-      className="max-lg:mt-0.5 max-lg:ml-auto max-lg:self-start"
-    />
-  );
-}
-
-/** With nothing in scope no numbers or graphs are drawn, so the line speaks of items. */
-const hiddenProductsLine = (inScope: number) =>
-  inScope > 0
-    ? "The numbers and graphs here cover only the products you can see."
-    : "Items from products you can't see are not shown.";
+const HIDDEN_FROM_FIGURES =
+  "The numbers and graphs here cover only the products you can see.";
 
 /**
- * Lead, Target, Health and Products as a ledger. `aside` (1024px and up): a 72px label
- * column, the lead's title under the name, each product's name and key. `inline` (below):
- * Lead and Target alone in 36px rows on an 80px column, the title in line; Health rides
- * the heading there and the groups name the products. With items in scope the target is
- * the progress summary's, not a row here.
+ * Lead, Target and Products as a ledger. `aside` (1024px and up): a 68px label column, the
+ * lead's title under the name, each product's name and key. `inline` (below): Lead alone in
+ * a 36px row on an 80px column, the title in line. With items in scope the target is the
+ * progress summary's; with none it is a row here, and `inline` adds the products' keys,
+ * which no step or group names.
  */
 function ProjectDetails({
   project,
@@ -145,15 +145,14 @@ function ProjectDetails({
 }) {
   const aside = layout === "aside";
   const label = "text-muted-foreground";
-  const target =
-    project.progress.itemsInScope === 0 ? project.targetDate : null;
+  const unstarted = project.progress.itemsInScope === 0;
   return (
     <dl
       className={cn(
         "grid gap-x-2",
         aside
-          ? "grid-cols-[--spacing(18)_1fr] items-start gap-y-2.5 pt-2.5"
-          : "auto-rows-[minmax(--spacing(9),auto)] grid-cols-[--spacing(20)_1fr] items-center",
+          ? "grid-cols-[--spacing(17)_minmax(0,1fr)] items-start gap-y-2.5 pt-2.5"
+          : "auto-rows-[minmax(--spacing(9),auto)] grid-cols-[--spacing(20)_minmax(0,1fr)] items-center",
       )}
     >
       <dt className={label}>Lead</dt>
@@ -164,19 +163,11 @@ function ProjectDetails({
           <BotTitle actor={project.lead} />
         </span>
       </dd>
-      {target && (
+      {unstarted && project.targetDate && (
         <>
           <dt className={label}>Target</dt>
           <dd>
-            <TargetDate date={target} now={now} />
-          </dd>
-        </>
-      )}
-      {aside && project.latestStatusUpdate && project.health && (
-        <>
-          <dt className={label}>Health</dt>
-          <dd>
-            <UpdateHealth of={project} />
+            <TargetDate date={project.targetDate} now={now} />
           </dd>
         </>
       )}
@@ -192,6 +183,16 @@ function ProjectDetails({
                 <span className="truncate">{product.name}</span>{" "}
                 <KeyPill>{product.key}</KeyPill>
               </span>
+            ))}
+          </dd>
+        </>
+      )}
+      {!aside && unstarted && (
+        <>
+          <dt className={label}>Products</dt>
+          <dd className="flex flex-wrap items-center gap-2">
+            {project.products.map((product) => (
+              <KeyPill key={product.key}>{product.key}</KeyPill>
             ))}
           </dd>
         </>
@@ -292,6 +293,35 @@ function NoWork() {
   );
 }
 
+/** No steps yet: what waits in triage, one press away in the list, or the list itself. */
+function NoSteps({ project }: { project: WebProjectDetailView }) {
+  const triage = project.progress.itemsTriage;
+  const list = `${paths.project(project.slug)}?view=list`;
+  return (
+    <EmptyState
+      icon={WorkflowIcon}
+      title="No workflow steps yet"
+      description={
+        triage > 0
+          ? "Items appear here as steps once a bot accepts them from triage."
+          : "Items appear here as steps once bots add them to this project."
+      }
+      action={
+        <AppLink
+          // with nothing in scope, every open item is one in triage
+          href={triage > 0 ? `${list}&status=open` : list}
+          className={cn(
+            buttonVariants({ variant: "outline", size: "sm" }),
+            "max-lg:px-3.5",
+          )}
+        >
+          {triage > 0 ? `View ${triage} in triage` : "View list"}
+        </AppLink>
+      }
+    />
+  );
+}
+
 /** Progress over time beside By product on a wide column (a 520px chart, By product in the rest); stacked on a narrow one. */
 function ProgressCharts({
   project,
@@ -301,7 +331,7 @@ function ProgressCharts({
   now: Date;
 }) {
   return (
-    <div className="@container mt-2 lg:mt-4">
+    <div className="@container px-4 pt-2 pb-4 lg:px-2">
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 @3xl:grid-cols-[--spacing(130)_minmax(0,1fr)]">
         <BurnUp history={project.history} now={now} />
         <ByProduct products={project.progress.byProduct} />
@@ -310,17 +340,10 @@ function ProgressCharts({
   );
 }
 
-function ProjectBody(
-  props: Omit<ProjectViewProps, "project" | "onRetryProject"> & {
-    project: WebProjectDetailView;
-    now: Date;
-  },
-) {
+/** The project's items grouped by product under their filters, its charts over them and its notes under them. */
+function ProjectList(props: ProjectBodyProps) {
   const { project, items, filters, onFiltersChange, now } = props;
-  const detailsHeading = useId();
-  const updatesHeading = useId();
   const listRef = useRef<HTMLDivElement>(null);
-  const updatesHeadingRef = useRef<HTMLHeadingElement>(null);
   // no items at all leaves nothing to filter; none under a product filter is a filter
   // result, and notes alone keep the filters that list them
   const empty =
@@ -350,143 +373,173 @@ function ProjectBody(
   );
 
   return (
-    <div className="flex flex-col lg:flex-row lg:gap-8 lg:px-6 lg:py-4">
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div
-          className={cn(
-            "flex flex-col gap-3 px-4 pt-2 pb-4 lg:gap-2 lg:px-2 lg:pt-0 lg:pb-3.5",
-            empty && "lg:border-b",
-          )}
+    <>
+      {project.progress.itemsInScope > 0 && (
+        <ProgressCharts project={project} now={now} />
+      )}
+      {empty ? (
+        <NoItems />
+      ) : (
+        <Tabs
+          value={statusTabValue(filters)}
+          onValueChange={(value) => {
+            const status = statusFilterOf(String(value));
+            if (status !== filters.status)
+              onFiltersChange({ ...filters, status });
+          }}
+          className="gap-1"
         >
-          <div>
-            <p className="text-xs text-muted-foreground max-lg:sr-only">Goal</p>
-            <p className="max-w-155 max-lg:text-muted-foreground">
-              {project.goal}
-            </p>
-          </div>
-          {project.progress.itemsInScope > 0 && (
+          <ItemFilterBar
+            filters={filters}
+            // they count every item, not those waiting on the name
+            counts={props.waitingOn === null ? counts : null}
+            onFiltersChange={(next) => onFiltersChange({ ...filters, ...next })}
+            select={
+              <>
+                {productSelect()}
+                {waitingFilter && waitingSelect()}
+              </>
+            }
+            sheet={{
+              select: (
+                <>
+                  {productSelect("Product")}
+                  {waitingFilter && waitingSelect("Waiting on")}
+                </>
+              ),
+              activeCount: [filters.product, props.waitingOn].filter(
+                (filter) => filter !== null,
+              ).length,
+            }}
+          />
+          {/* one panel, keyed to whichever tab is current, so the list is that tab's panel */}
+          <TabsContent
+            ref={listRef}
+            value={statusTabValue(filters)}
+            tabIndex={-1}
+            className="outline-none"
+          >
+            <ItemsBody
+              items={items}
+              filters={filters}
+              onFiltersChange={onFiltersChange}
+              waitingOn={props.waitingOn}
+              onWaitingOnChange={props.onWaitingOnChange}
+              onRetryItems={props.onRetryItems}
+              focusList={() => listRef.current?.focus()}
+              now={now}
+            />
+          </TabsContent>
+        </Tabs>
+      )}
+      {props.footer}
+      {/* notes never wait, so a waiting-on filter has none to show */}
+      {filters.type !== "note" && props.waitingOn === null && (
+        <NotesSection
+          notes={props.notes}
+          counts={props.noteCounts}
+          // a project's notes run A to Z by product, newest first within one
+          order={filters.product === null ? "first" : "newest"}
+          onShowArchived={() => {
+            listRef.current?.focus();
+            onFiltersChange({ ...filters, type: "note", status: "archived" });
+          }}
+          onRetry={props.onRetryNotes}
+          now={now}
+          className="mt-6"
+        />
+      )}
+    </>
+  );
+}
+
+type ProjectBodyProps = Omit<ProjectViewProps, "project" | "onRetryProject"> & {
+  project: WebProjectDetailView;
+  now: Date;
+};
+
+function ProjectBody(props: ProjectBodyProps) {
+  const { project, view, filters, now } = props;
+  const detailsHeading = useId();
+  const { steps, counts } = project.workflow;
+  const inScope = project.progress.itemsInScope;
+  // with every step done there is no state left to filter to
+  const stepFilters = {
+    state: counts.done < inScope ? props.stepState : null,
+    product: filters.product,
+  };
+  return (
+    <div className="flex flex-col lg:flex-row lg:gap-9 lg:px-6 lg:pt-4 lg:pb-7">
+      <div className="@container flex min-w-0 flex-1 flex-col">
+        <div className="flex flex-col px-4 pt-2 lg:px-2 lg:pt-0">
+          <p className="text-xs text-muted-foreground max-lg:sr-only">Goal</p>
+          <p className="max-w-160 max-lg:text-muted-foreground">
+            {project.goal}
+          </p>
+          {inScope > 0 && (
             <ProgressSummary
               progress={project.progress}
+              counts={counts}
+              note={project.hiddenProducts ? HIDDEN_FROM_FIGURES : null}
               now={now}
-              className="mt-1 lg:mt-3"
+              className="mt-4 lg:mt-4.5"
             />
           )}
-          {project.hiddenProducts && (
-            <p className="text-xs text-muted-foreground">
-              {hiddenProductsLine(project.progress.itemsInScope)}
+          {inScope === 0 && project.hiddenProducts && (
+            <p className="mt-2 text-xs text-muted-foreground">
+              Items from products you can't see are not shown.
             </p>
           )}
-          {project.progress.itemsInScope > 0 && (
-            <ProgressCharts project={project} now={now} />
-          )}
-          <div className="lg:hidden">
+          <div className="mt-3 lg:hidden">
             <ProjectDetails project={project} layout="inline" now={now} />
           </div>
         </div>
-        {empty ? (
-          <NoItems />
-        ) : (
-          <Tabs
-            value={statusTabValue(filters)}
-            onValueChange={(value) => {
-              const status = statusFilterOf(String(value));
-              if (status !== filters.status)
-                onFiltersChange({ ...filters, status });
-            }}
-            className="gap-1"
-          >
-            <ItemFilterBar
-              filters={filters}
-              // they count every item, not those waiting on the name
-              counts={props.waitingOn === null ? counts : null}
-              onFiltersChange={(next) =>
-                onFiltersChange({ ...filters, ...next })
-              }
-              select={
-                <>
-                  {productSelect()}
-                  {waitingFilter && waitingSelect()}
-                </>
-              }
-              sheet={{
-                select: (
-                  <>
-                    {productSelect("Product")}
-                    {waitingFilter && waitingSelect("Waiting on")}
-                  </>
-                ),
-                activeCount: [filters.product, props.waitingOn].filter(
-                  (filter) => filter !== null,
-                ).length,
-              }}
-            />
-            {/* one panel, keyed to whichever tab is current, so the list is that tab's panel */}
-            <TabsContent
-              ref={listRef}
-              value={statusTabValue(filters)}
-              tabIndex={-1}
-              className="outline-none"
-            >
-              <ItemsBody
-                items={items}
-                filters={filters}
-                onFiltersChange={onFiltersChange}
-                waitingOn={props.waitingOn}
-                onWaitingOnChange={props.onWaitingOnChange}
-                onRetryItems={props.onRetryItems}
-                focusList={() => listRef.current?.focus()}
-                now={now}
+        {/* the list keeps the way back to the workflow, even with no steps in it */}
+        {(inScope > 0 || view === "list") && (
+          <div className="flex flex-wrap items-center gap-2.5 px-4 pt-4 pb-2 lg:px-2 lg:pt-6">
+            <ProjectViewToggle view={view} onViewChange={props.onViewChange} />
+            {view === "workflow" && (
+              <StepFilterControls
+                steps={steps}
+                products={project.products}
+                filters={stepFilters}
+                onFiltersChange={props.onStepFiltersChange}
               />
-            </TabsContent>
-          </Tabs>
+            )}
+          </div>
         )}
-        {props.footer}
-        {/* notes never wait, so a waiting-on filter has none to show */}
-        {filters.type !== "note" && props.waitingOn === null && (
-          <NotesSection
-            notes={props.notes}
-            counts={props.noteCounts}
-            // a project's notes run A to Z by product, newest first within one
-            order={filters.product === null ? "first" : "newest"}
-            onShowArchived={() => {
-              listRef.current?.focus();
-              onFiltersChange({ ...filters, type: "note", status: "archived" });
-            }}
-            onRetry={props.onRetryNotes}
-            now={now}
-            className="mt-6"
+        {view === "list" ? (
+          <ProjectList {...props} />
+        ) : inScope === 0 ? (
+          <NoSteps project={project} />
+        ) : (
+          <ProjectWorkflow
+            steps={steps}
+            filters={stepFilters}
+            onClearFilters={() =>
+              props.onStepFiltersChange({ state: null, product: null })
+            }
+            className="px-4 pt-4 lg:px-0"
           />
         )}
       </div>
-      <aside className="flex flex-col gap-5 max-lg:pt-5 max-lg:pb-6 lg:w-75 lg:shrink-0">
+      <aside className="flex flex-col gap-6 max-lg:pt-5 max-lg:pb-6 lg:w-67 lg:shrink-0">
         <section aria-labelledby={detailsHeading} className="max-lg:hidden">
           <AsideHeading id={detailsHeading}>Details</AsideHeading>
           <ProjectDetails project={project} layout="aside" now={now} />
         </section>
-        <section aria-labelledby={updatesHeading}>
-          <AsideHeading
-            ref={updatesHeadingRef}
-            id={updatesHeading}
-            className="max-lg:px-4"
-          >
-            Status updates
-          </AsideHeading>
-          <StatusUpdateList
-            updates={props.statusUpdates}
-            onRetry={() => {
-              updatesHeadingRef.current?.focus();
-              props.onRetryStatusUpdates();
-            }}
-          />
-        </section>
+        <PastStatusUpdates
+          updates={props.statusUpdates}
+          onRetry={props.onRetryStatusUpdates}
+        />
       </aside>
     </div>
   );
 }
 
 /**
- * A project: its goal and progress, then its items grouped by product and filtered by
- * product, type and status, beside Details and status updates. Only the viewer's products
+ * A project: its goal and progress, then its steps by stage or its items as a list grouped
+ * by product, beside Details and the past status updates. Only the viewer's products
  * ever show; when the project has others, one line says the figures cover only those,
  * never which are missing.
  */

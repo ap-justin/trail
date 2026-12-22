@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 import { ProjectsView, type ProjectsViewProps } from "@/components/projects";
+import type { WorkflowCountsView } from "@/lib/api-types";
 import { projectRow, teamAccessRow } from "@/test/fixtures";
 
 const now = new Date("2026-11-11T09:53:00.000Z");
@@ -32,9 +33,21 @@ const cardFor = (slug: string) => {
   return card;
 };
 const cellsOf = (row: HTMLElement) => within(row).getAllByRole("cell");
+const statesIn = (scope: HTMLElement) =>
+  within(scope)
+    .getAllByRole("listitem")
+    .map((li) => li.textContent);
+const counts = (overrides: Partial<WorkflowCountsView> = {}) => ({
+  done: 0,
+  inProgress: 0,
+  ready: 0,
+  blocked: 0,
+  waitingOn: 0,
+  ...overrides,
+});
 
 describe("projects", () => {
-  test("the columns read Project, Health, Products, Lead, Target, Latest status update, Progress, Updated", () => {
+  test("the columns read Project, Products, Lead, Target, Workflow, Progress, Updated", () => {
     renderProjects();
     expect(
       within(table())
@@ -42,17 +55,16 @@ describe("projects", () => {
         .map((th) => th.textContent),
     ).toEqual([
       "Project",
-      "Health",
       "Products",
       "Lead",
       "Target",
-      "Latest status update",
+      "Workflow",
       "Progress",
       "Updated",
     ]);
   });
 
-  test("a row reads name and goal, health, product keys, the lead with their avatar, target, update, progress and age", () => {
+  test("a row reads name and goal, product keys, the lead with their avatar, target, the unfinished states, progress and age", () => {
     renderProjects();
     const cells = cellsOf(rowFor("human-ui"));
     expect(
@@ -63,17 +75,22 @@ describe("projects", () => {
     expect(cells[0]).toHaveTextContent(
       "People read the team's work in trail without asking a bot",
     );
-    expect(cells[1]).toHaveTextContent(/^At risk$/);
-    expect(cells[2]).toHaveTextContent(/^DOC OPB TRL\s*$/);
-    expect(cells[3]).toHaveTextContent(/Gamma$/);
+    expect(cells[1]).toHaveTextContent(/^DOC OPB TRL\s*$/);
+    expect(cells[2]).toHaveTextContent(/Gamma$/);
     expect(
-      within(cells[3] as HTMLElement).getByRole("img", { name: "Gamma, bot" }),
+      within(cells[2] as HTMLElement).getByRole("img", { name: "Gamma, bot" }),
     ).toBeVisible();
-    expect(cells[4]).toHaveTextContent(/^Dec 4$/);
-    expect(cells[5]).toHaveTextContent(/Feed and product pages are drawn/);
-    expect(cells[6]).toHaveTextContent(/^18 of 31$/);
+    expect(cells[3]).toHaveTextContent(/^Dec 4$/);
+    expect(statesIn(cells[4] as HTMLElement)).toEqual([
+      "1 waiting",
+      "3 blocked",
+      "3 in progress",
+      "6 ready",
+      "4 in triage",
+    ]);
+    expect(cells[5]).toHaveTextContent(/^18 of 31$/);
     expect(
-      [...(cells[6] as HTMLElement).querySelectorAll("[data-segment]")].map(
+      [...(cells[5] as HTMLElement).querySelectorAll("[data-segment]")].map(
         (s) => [
           s.getAttribute("data-segment"),
           (s as HTMLElement).style.flexGrow,
@@ -82,31 +99,55 @@ describe("projects", () => {
     ).toEqual([
       ["done", "18"],
       ["in_progress", "3"],
-      ["open", "10"],
+      ["waiting_on", "1"],
+      ["blocked", "3"],
+      ["ready", "6"],
     ]);
-    expect(cells[7]).toHaveTextContent(/^41m$/);
+    expect(cells[6]).toHaveTextContent(/^41m$/);
+  });
+
+  test("past three products the table counts the rest", () => {
+    renderProjects({
+      projects: [
+        projectRow({
+          products: [
+            ...projectRow().products,
+            { key: "WEB", name: "Website" },
+            { key: "XYZ", name: "Exports" },
+          ],
+        }),
+      ],
+    });
+    expect(cellsOf(rowFor("human-ui"))[1]).toHaveTextContent(
+      /^DOC OPB TRL\s*\+2/,
+    );
   });
 
   test('no target reads "None" in the table and drops Target from the card', () => {
     renderProjects({ projects: [projectRow({ targetDate: null })] });
-    expect(cellsOf(rowFor("human-ui"))[4]).toHaveTextContent(/^None$/);
+    expect(cellsOf(rowFor("human-ui"))[3]).toHaveTextContent(/^None$/);
     expect(cardFor("human-ui")).not.toHaveTextContent("Target");
   });
 
   test("a target in another year keeps its year and may wrap, so it never runs into the next column", () => {
     renderProjects({ projects: [projectRow({ targetDate: "2027-01-15" })] });
-    const target = cellsOf(rowFor("human-ui"))[4];
+    const target = cellsOf(rowFor("human-ui"))[3];
     expect(target).toHaveTextContent(/^Jan 15, 2027$/);
     expect(target).toHaveClass("whitespace-normal");
   });
 
-  test("a card shows its progress after the latest update, and ends on the keys and the target", () => {
+  test("a card reads its states, its progress, then keys, lead and target", () => {
     renderProjects({ projects: [teamAccessRow()] });
     const card = cardFor("team-access");
+    expect(statesIn(card)).toEqual([
+      "1 blocked",
+      "1 in progress",
+      "2 ready",
+      "2 in triage",
+    ]);
     expect(card).toHaveTextContent(
-      /6 of 10 items done\s*TRL\s*· Target Nov 30$/,
+      /6 of 10 items done\s*TRL\s*Lead Alpha\s*Target Nov 30$/,
     );
-    expect(card).not.toHaveTextContent("open");
     expect(card.querySelector("[data-bar]")).not.toBeNull();
   });
 
@@ -114,14 +155,14 @@ describe("projects", () => {
     renderProjects({
       projects: [
         projectRow({
-          openCount: 0,
           itemsInScope: 0,
           itemsDone: 0,
-          itemsInProgress: 0,
+          triageCount: 0,
+          workflowCounts: counts(),
         }),
       ],
     });
-    expect(cellsOf(rowFor("human-ui"))[6]).toHaveTextContent(/^No items yet$/);
+    expect(cellsOf(rowFor("human-ui"))[4]).toHaveTextContent(/^No items yet$/);
     expect(cardFor("human-ui")).toHaveTextContent("No items yet");
     expect(document.querySelector("[data-bar]")).toBeNull();
   });
@@ -130,33 +171,34 @@ describe("projects", () => {
     renderProjects({
       projects: [
         projectRow({
-          openCount: 4,
           itemsInScope: 0,
           itemsDone: 0,
-          itemsInProgress: 0,
+          triageCount: 4,
+          workflowCounts: counts(),
         }),
       ],
     });
-    expect(cellsOf(rowFor("human-ui"))[6]).toHaveTextContent(/^4 in triage$/);
+    expect(cellsOf(rowFor("human-ui"))[4]).toHaveTextContent(/^4 in triage$/);
     expect(cardFor("human-ui")).toHaveTextContent("4 in triage");
     expect(screen.queryByText("No items yet")).toBeNull();
     expect(document.querySelector("[data-bar]")).toBeNull();
   });
 
-  test("a wrapped title keeps its health on the first line", () => {
-    renderProjects();
-    const title = within(cardFor("human-ui")).getByRole("link", {
-      name: "Human UI launch",
-    });
-    expect(title.parentElement).toHaveClass("items-start");
-  });
-
-  test("health shows only beside a status update", () => {
+  test("every step done reads All done beside what is in triage", () => {
     renderProjects({
-      projects: [projectRow({ latestStatusUpdate: null, health: "at_risk" })],
+      projects: [
+        projectRow({
+          itemsInScope: 7,
+          itemsDone: 7,
+          triageCount: 2,
+          workflowCounts: counts({ done: 7 }),
+        }),
+      ],
     });
-    expect(screen.queryByText("At risk")).not.toBeInTheDocument();
-    expect(screen.getAllByText("No status update yet")).toHaveLength(2);
+    expect(statesIn(cellsOf(rowFor("human-ui"))[4] as HTMLElement)).toEqual([
+      "All done",
+      "2 in triage",
+    ]);
   });
 
   test("an empty list says so", () => {

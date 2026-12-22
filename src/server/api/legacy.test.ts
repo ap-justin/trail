@@ -344,16 +344,23 @@ test("a ref that is both a project's slug and a product's key, from before slugs
   ).toMatchObject({ key: "LEG", name: "legacy" });
 });
 
-test("a slug no product key matches names the project, its answers carrying no deprecated note", async () => {
+test("a slug no product key matches names the project, its answers carrying no legacy alias note", async () => {
   const project = await json(
     await request("POST", "/api/v1/projects", {
       json: { name: "leg plan", slug: "leg-plan", products: ["LEG"] },
     }),
   );
   expect(project).not.toHaveProperty("deprecated");
-  // a read adds progress to what the create returned
+  // a read adds progress and workflow to what the create returned
   expect(await json(await request("GET", "/api/v1/projects/leg-plan"))).toEqual(
-    { ...project, progress: expect.objectContaining({ itemsInScope: 0 }) },
+    {
+      ...project,
+      progress: expect.objectContaining({ itemsInScope: 0 }),
+      workflow: {
+        counts: { done: 0, inProgress: 0, ready: 0, blocked: 0, waitingOn: 0 },
+        steps: [],
+      },
+    },
   );
   const posted = await json(
     await request("POST", "/api/v1/projects/leg-plan/status-updates", {
@@ -361,7 +368,7 @@ test("a slug no product key matches names the project, its answers carrying no d
     }),
   );
   expect(posted).toMatchObject({ project: "leg-plan", product: null });
-  expect(posted).not.toHaveProperty("deprecated");
+  expect(posted.deprecated).toMatch(/post_status_update for a project/i);
 });
 
 test("GET /projects lists projects, never products", async () => {

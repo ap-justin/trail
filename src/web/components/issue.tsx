@@ -20,6 +20,7 @@ import {
 } from "react";
 import { ActorAvatar, ActorName } from "@/components/actor";
 import { AppLink, textLinkFocus, textLinkTap } from "@/components/app-link";
+import { ItemDependencies } from "@/components/item-dependencies";
 import { Markdown } from "@/components/markdown";
 import { IssueError, IssueSkeleton, NotFoundPanel } from "@/components/states";
 import {
@@ -35,6 +36,7 @@ import {
 import { KeyPill, KeyText, LabelChip } from "@/components/text";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { stepStateOf, WorkflowStateLabel } from "@/components/workflow-state";
 import type {
   EntryView,
   WebActorView,
@@ -161,6 +163,7 @@ const createdBy: Record<WebItemType, string> = {
 function Header({ issue }: { issue: WebItemView }) {
   const lead = "max-lg:order-1";
   const rest = "max-lg:order-3";
+  const state = stepStateOf(issue);
   const filedFor =
     issue.type === "issue" && issue.filedFor?.name !== issue.creator.name
       ? issue.filedFor
@@ -189,10 +192,17 @@ function Header({ issue }: { issue: WebItemView }) {
           </span>
         )}
       </p>
-      <StatusLabel
-        status={issue.status}
-        className="ml-auto text-sm lg:hidden max-lg:order-1"
-      />
+      {state === null ? (
+        <StatusLabel
+          status={issue.status}
+          className="ml-auto text-sm lg:hidden max-lg:order-1"
+        />
+      ) : (
+        <WorkflowStateLabel
+          state={state}
+          className="ml-auto lg:hidden max-lg:order-1"
+        />
+      )}
     </header>
   );
 }
@@ -284,6 +294,7 @@ const noAssignee: Record<Exclude<WebItemType, "note">, ReactNode> = {
 function Properties({ issue }: { issue: WebItemView }) {
   const headingId = useId();
   const waitingOn = waitingOnOf(issue);
+  const state = stepStateOf(issue);
   return (
     <section aria-labelledby={headingId} className="max-lg:px-4 max-lg:py-3.5">
       <h2 id={headingId} className="mb-1 font-medium lg:mb-3">
@@ -293,9 +304,18 @@ function Properties({ issue }: { issue: WebItemView }) {
         <Property label="Type" className="max-lg:hidden">
           <ItemType type={issue.type} />
         </Property>
-        <Property label="Status" className="max-lg:hidden">
+        {/* below lg the title's line carries the workflow state, or the status without one */}
+        <Property
+          label="Status"
+          className={cn(state === null && "max-lg:hidden")}
+        >
           <StatusLabel status={issue.status} className="text-sm" />
         </Property>
+        {state !== null && (
+          <Property label="Workflow" className="max-lg:hidden">
+            <WorkflowStateLabel state={state} />
+          </Property>
+        )}
         {waitingOn !== null && (
           <Property label="Waiting on" className="max-lg:hidden">
             <span className="min-w-0 break-words">{waitingOn}</span>
@@ -365,26 +385,26 @@ function Properties({ issue }: { issue: WebItemView }) {
           {issue.projects.length === 0 ? (
             none
           ) : (
-            // below lg one comma-separated line, without the folder glyphs
-            <ul className="flex flex-wrap gap-x-1 lg:flex-col lg:gap-1">
+            <ul className="flex min-w-0 flex-col lg:gap-1">
               {issue.projects.map((project) => (
-                <li
-                  key={project.slug}
-                  className="flex items-center max-lg:not-last:after:content-[',']"
-                >
+                <li key={project.slug} className="flex">
                   <AppLink
                     href={paths.project(project.slug)}
                     className={cn(
                       textLinkFocus,
                       textLinkTap,
-                      "flex items-center gap-2 hover:underline",
+                      "flex min-w-0 items-start gap-2 max-lg:items-start max-lg:py-3 hover:underline",
                     )}
                   >
-                    <FolderIcon
-                      aria-hidden="true"
-                      className="size-3.5 shrink-0 text-muted-foreground max-lg:hidden"
-                    />
-                    {project.name}
+                    <span className="flex h-lh shrink-0 items-center">
+                      <FolderIcon
+                        aria-hidden="true"
+                        className="size-3.5 text-muted-foreground"
+                      />
+                    </span>
+                    <span className="min-w-0 wrap-anywhere">
+                      {project.name}
+                    </span>
                   </AppLink>
                 </li>
               ))}
@@ -1087,7 +1107,7 @@ export function IssueView(props: IssueViewProps) {
   }
   const data = issue.data;
   return (
-    <div className="flex flex-col lg:grid lg:grid-cols-[minmax(0,--spacing(190))_--spacing(70)] lg:grid-rows-[auto_auto_auto_auto_1fr] lg:gap-x-12 lg:px-8 lg:py-6">
+    <div className="flex flex-col lg:grid lg:grid-cols-[minmax(0,--spacing(190))_--spacing(70)] lg:grid-rows-[auto_auto_auto_auto_auto_1fr] lg:gap-x-12 lg:px-8 lg:py-6">
       <Header issue={data} />
       <WaitingCallout issue={data} />
       {data.description.trim() !== "" && (
@@ -1095,7 +1115,8 @@ export function IssueView(props: IssueViewProps) {
           {data.description}
         </Markdown>
       )}
-      <aside className="lg:col-start-2 lg:row-span-5 lg:row-start-1">
+      <ItemDependencies item={data} className="px-4 py-3.5 lg:mt-5.5 lg:p-0" />
+      <aside className="lg:col-start-2 lg:row-span-6 lg:row-start-1">
         <Properties issue={data} />
         <Links links={data.links} />
         <ItemRefs heading="About" items={data.about} />

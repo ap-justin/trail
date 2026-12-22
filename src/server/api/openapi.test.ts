@@ -58,6 +58,7 @@ test("GET /api/v1/openapi.json serves the spec without a key", async () => {
       "POST /projects/{ref}/labels",
       "POST /projects/{ref}/status-updates",
       "POST /projects/{slug}/items",
+      "PUT /projects/{slug}/order",
       "POST /teams",
       "DELETE /projects/{slug}/items/{key}",
       "GET /webhooks",
@@ -141,6 +142,7 @@ test("the spec lists the error statuses each operation can return", async () => 
     "POST /projects/{ref}/labels": created,
     "POST /projects/{ref}/status-updates": created,
     "POST /projects/{slug}/items": withForbidden(withNotFound(write("200"))),
+    "PUT /projects/{slug}/order": withForbidden(withNotFound(write("200"))),
     "DELETE /projects/{slug}/items/{key}": withForbidden(withNotFound(list)),
     // without the read action it lists only the inbox webhooks
     "GET /webhooks": list,
@@ -274,6 +276,7 @@ test("the legacy issue and label routes are marked deprecated, and their replace
       "POST /issues/{id}/comments",
       "GET /projects/{ref}/labels",
       "POST /projects/{ref}/labels",
+      "POST /projects/{ref}/status-updates",
     ].sort(),
   );
   // POST /projects stays: only its key field, which creates a product, is deprecated

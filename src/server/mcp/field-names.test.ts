@@ -131,7 +131,14 @@ const pairs: {
     tool: "add_note",
     rest: "post /items",
     toolOnly: ["idempotency_key"],
-    restOnly: ["type", "estimate", "priority", "assignee", "filed_for"],
+    restOnly: [
+      "type",
+      "estimate",
+      "priority",
+      "assignee",
+      "filed_for",
+      "dependsOn",
+    ],
   },
   { tool: "update_item", rest: "patch /items/{key}", toolOnly: ["item"] },
   { tool: "list_items", rest: "get /items" },
@@ -171,6 +178,11 @@ const pairs: {
   {
     tool: "add_to_project",
     rest: "post /projects/{slug}/items",
+    toolOnly: ["project"],
+  },
+  {
+    tool: "order_project_items",
+    rest: "put /projects/{slug}/order",
     toolOnly: ["project"],
   },
   { tool: "create_webhook", rest: "post /webhooks" },

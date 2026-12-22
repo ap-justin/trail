@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { createBot } from "../service/keys.js";
+import { setActorPhoto } from "../service/photos.js";
 import { atFakeTimeAsync, setupTestApp } from "../test-app.js";
 import { type Body, webSeed } from "./test-seed.js";
 
@@ -85,6 +86,14 @@ describe("GET /projects", () => {
       itemsDone: 1,
       itemsInProgress: 0,
       itemsInScope: 3,
+      triageCount: 1,
+      workflowCounts: {
+        done: 1,
+        inProgress: 0,
+        ready: 2,
+        blocked: 0,
+        waitingOn: 0,
+      },
       updatedAt: expect.any(String),
     });
     expect(body.nextCursor).toBeNull();
@@ -512,5 +521,104 @@ describe("project progress", () => {
     const { body } = await get("/projects/seen-only", member);
     expect(body.history).toEqual([]);
     expect(body.progress.itemsInScope).toBe(0);
+  });
+});
+
+describe("a project's workflow", () => {
+  const PNG = Uint8Array.from(
+    Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"),
+  );
+  let photoUrl: string;
+  let first: string;
+  let second: string;
+  let hidden: string;
+  let outside: string;
+  beforeAll(async () => {
+    const pictured = addBot("pictured");
+    photoUrl = setActorPhoto(db, pictured.actor.id, PNG).photoUrl;
+    hidden = await item(gamma.key, "todo", { title: "Hidden work" });
+    outside = await item(beta.key, "todo", { title: "Outside work" });
+    first = await item(alpha.key, "todo", {
+      title: "First",
+      assignee: "pictured",
+      dependsOn: [hidden],
+    });
+    second = await item(beta.key, "todo", {
+      title: "Second",
+      dependsOn: [first, outside],
+    });
+    const asked = await item(alpha.key, "todo", { title: "Asked" });
+    const waits = await request("PATCH", `/api/v1/items/${asked}`, {
+      json: { waiting_on: "Sam", ask: "Pick a region" },
+    });
+    expect(waits.status).toBe(200);
+    const finished = await item(alpha.key, "todo", {
+      title: "Finished",
+      status: "done",
+    });
+    await project(
+      "Flow",
+      [alpha.key, beta.key, gamma.key],
+      [second, first, hidden, asked, finished],
+    );
+  });
+
+  test("a member reads its steps in order, done ones included, a hidden prerequisite as a count alone", async () => {
+    const { body } = await get("/projects/flow", member);
+    const { counts, steps } = body.workflow;
+    expect(counts).toEqual({
+      done: 1,
+      inProgress: 0,
+      ready: 0,
+      blocked: 2,
+      waitingOn: 1,
+    });
+    expect(
+      steps.map((s: Body) => [s.step, s.stage, s.title, s.workflowState]),
+    ).toEqual([
+      [1, 1, "First", "blocked"],
+      [2, 1, "Asked", "waiting_on"],
+      [3, 1, "Finished", "done"],
+      [4, 2, "Second", "blocked"],
+    ]);
+    expect(steps[0]).toMatchObject({
+      key: first,
+      product: alpha.key,
+      assignee: { name: "pictured", kind: "bot", photoUrl },
+      dependsOn: [],
+      blockedBy: [],
+      hiddenBlockers: 1,
+      blocks: [second],
+    });
+    expect(steps[1]).toMatchObject({ waitingOn: "Sam", ask: "Pick a region" });
+    expect(steps[3]).toMatchObject({
+      dependsOn: [first],
+      blockedBy: [
+        { key: first, inProject: true },
+        { key: outside, inProject: false },
+      ],
+      hiddenBlockers: 0,
+    });
+    const json = await text("/projects/flow", member);
+    expect(json).not.toContain(gamma.key);
+    expect(json).not.toContain("Hidden work");
+  });
+
+  test("the owner reads the prerequisite a member doesn't see", async () => {
+    const { body } = await get("/projects/flow", ownerCookie);
+    const step = body.workflow.steps.find((s: Body) => s.key === first);
+    expect(step).toMatchObject({
+      dependsOn: [hidden],
+      blockedBy: [{ key: hidden, title: "Hidden work" }],
+      hiddenBlockers: 0,
+    });
+  });
+
+  test("the list's counts are the page's", async () => {
+    const list = await get("/projects", member);
+    const page = await get("/projects/flow", member);
+    const row = list.body.items.find((p: Body) => p.slug === "flow");
+    expect(row.workflowCounts).toEqual(page.body.workflow.counts);
+    expect(page.body.workflowCounts).toEqual(page.body.workflow.counts);
   });
 });

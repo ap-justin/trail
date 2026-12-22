@@ -11,6 +11,7 @@ import {
   activityListQuerySchema,
   botAccessScopeEditRequestSchema,
   commentCreateSchema,
+  ITEM_EVENT_DEPENDS_ON,
   importSchema,
   issueCreateSchema,
   issueFileSchema,
@@ -30,6 +31,7 @@ import {
   productUpdateSchema,
   projectCreateSchema,
   projectItemsSchema,
+  projectOrderSchema,
   projectUpdateSchema,
   statusUpdateCreateSchema,
   teamCreateSchema,
@@ -458,7 +460,7 @@ export function registerTools(
   register(
     "list_items",
     {
-      description: `List items newest first, filtered by any of product, project, type (todo, issue or note), status, assignee, about and waiting_on, a page at a time: pass nextCursor back as cursor until it is null. Without type it lists issues and todos only; notes need type "note" or about, with status "current" or "archived" if any. about, an item's key like TRL-12, lists every note about that item this key reaches, archived ones too, paged like any list: it implies type "note", so type "todo" or "issue" beside it is refused. Your product's triage: product and status "triage". A project's open todos: project, type "todo" and status "open". A project's current notes: project, type "note" and status "current". Only items this key reaches are listed: every item of its products, and the items of its projects and of the projects drawing from its products, whichever product they are in (list_projects lists them; send project for the items of one). Each row carries waitingOn, ask, waitingSince and waitingSetBy. ${WAITING_ON}`,
+      description: `List items newest first, filtered by any of product, project, type (todo, issue or note), status, assignee, about, waiting_on, ready and workflow_state, a page at a time: pass nextCursor back as cursor until it is null. Without type it lists issues and todos only; notes need type "note" or about, with status "current" or "archived" if any. about, an item's key like TRL-12, lists every note about that item this key reaches, archived ones too, paged like any list: it implies type "note", so type "todo" or "issue" beside it is refused. Send ready true to list only open items whose prerequisites are satisfied and that wait on nobody (workflowState ready), or workflow_state for done, in_progress, ready, blocked or waiting_on (both refused with type "note" or about). Your product's triage: product and status "triage". A project's open todos: project, type "todo" and status "open". A project's current notes: project, type "note" and status "current". Only items this key reaches are listed: every item of its products, and the items of its projects and of the projects drawing from its products, whichever product they are in (list_projects lists them; send project for the items of one). Each row carries waitingOn, ask, waitingSince and waitingSetBy, plus workflowState, dependsOn, blockedBy, blocks and hiddenBlockers. ${WAITING_ON}`,
       inputSchema: () =>
         z.strictObject({
           product: product.optional(),
@@ -468,14 +470,24 @@ export function registerTools(
           assignee: itemListQuerySchema.shape.assignee,
           about: itemListQuerySchema.shape.about,
           waiting_on: itemListQuerySchema.shape.waiting_on,
+          ready: z.boolean().optional().meta({
+            description:
+              "When true, lists only open items whose prerequisites are satisfied and that wait on nobody (workflowState ready). Refused with type note or about.",
+          }),
+          workflow_state: itemListQuerySchema.shape.workflow_state,
           ...page,
         }),
       annotations: read,
     },
-    ({ waiting_on, ...query }) =>
+    ({ waiting_on, ready, workflow_state, ...query }) =>
       run("list_items", () =>
         toPage(
-          service.listItems(actor, { ...query, waitingOn: waiting_on }),
+          service.listItems(actor, {
+            ...query,
+            waitingOn: waiting_on,
+            ready: ready === true ? true : undefined,
+            workflowState: workflow_state,
+          }),
           toIssue,
         ),
       ),
@@ -589,7 +601,7 @@ export function registerTools(
   register(
     "get_project",
     {
-      description: `Get a project by slug: goal, lead, target date, its products this key reaches (hiddenProducts true when it draws from others you can't see), counts (its issues and todos per status) and notes (its notes, current and archived) over the products shown, and its latest status update. ${PROGRESS_READS} List its items with list_items and project. Deprecated: a product key (like TRL) that matches no slug returns that product, carrying deprecated; use get_product for that.`,
+      description: `Get a project by slug: goal, lead, target date, its products this key reaches (hiddenProducts true when it draws from others you can't see), counts (its issues and todos per status) and notes (its notes, current and archived) over the products shown, and its latest status update. ${PROGRESS_READS} Its workflow holds counts (its items per workflow state) and steps: its open and in_progress items in the order to work on them, each with its stage, its state, what blocks it and who it waits on. Done steps are left out of steps, though counts and the step numbers include them: list them with list_items, project and workflow_state done. List its items with list_items and project. Deprecated: a product key (like TRL) that matches no slug returns that product, carrying deprecated; use get_product for that.`,
       inputSchema: () => z.strictObject(projectArg),
       annotations: read,
     },
@@ -663,6 +675,20 @@ export function registerTools(
         const result = service.removeFromProject(actor, project, items);
         return { ...result, project: toProject(result.project) };
       }),
+  );
+
+  register(
+    "order_project_items",
+    {
+      description:
+        "Set the explicit step order of non-note items in a project: listed items take positions 1..N in the order sent, and any other project items keep their relative order after them. Dependencies still set each step's stage: steps are numbered by stage, then by position within it, then by the order items joined. Needs the issues action on a key reaching one of the project's products; naming an item the key couldn't take out of the project with remove_from_project is refused (forbidden_scope). Returns the updated project with its live workflow.",
+      inputSchema: () => projectOrderSchema.extend({ project: projectSlug }),
+      annotations: update,
+    },
+    ({ project, items }) =>
+      run("order_project_items", () =>
+        toProject(service.orderProjectItems(actor, project, items)),
+      ),
   );
 
   register(
@@ -768,7 +794,7 @@ export function registerTools(
   register(
     "post_status_update",
     {
-      description: `Post a dated status update with its health (on_track, at_risk or off_track) on exactly one of a product (its key) or a project (its slug). ${STATUS_UPDATE_HOLDS} Needs the status_updates action on a key reaching the product, or one of the project's products. externalRef is kept on a product's update only, and refused on a project's: send idempotency_key there to make the post safe to retry.`,
+      description: `Deprecated for projects: update live items, dependencies (dependsOn) and waiting_on so the project workflow shows live status (project calls still work for compatibility and carry deprecated). Post a dated status update with its health (on_track, at_risk or off_track) on exactly one of a product (its key) or a project (its slug). ${STATUS_UPDATE_HOLDS} Needs the status_updates action on a key reaching the product, or one of the project's products. externalRef is kept on a product's update only, and refused on a project's: send idempotency_key there to make the post safe to retry.`,
       inputSchema: () =>
         statusUpdateCreateSchema.extend({
           ...statusTarget,
@@ -783,6 +809,11 @@ export function registerTools(
           project,
           projectId,
         });
+        const deprecation =
+          note ??
+          (target.project !== undefined
+            ? deprecations.projectStatusUpdate
+            : undefined);
         return noted(
           toStatusUpdate(
             service.createStatusUpdate(
@@ -791,7 +822,7 @@ export function registerTools(
               { idempotencyKey: idempotency_key },
             ),
           ),
-          note,
+          deprecation,
         );
       }),
   );
@@ -886,7 +917,7 @@ export function registerTools(
   register(
     "list_activity",
     {
-      description: `Read the activity feed, optionally of one product (its key), one project (its slug: its own events and its items joining and leaving) or one actor. To follow it, pass after: "" for the first events, oldest first, then each page's nextCursor as after to get only newer events (never null; an empty page means nothing new yet). Without after, it pages newest first through cursor. A cursor only works with the filters it was issued under. ${NOTE_EVENT_ABOUT}`,
+      description: `Read the activity feed, optionally of one product (its key), one project (its slug: its own events and its items joining and leaving) or one actor. To follow it, pass after: "" for the first events, oldest first, then each page's nextCursor as after to get only newer events (never null; an empty page means nothing new yet). Without after, it pages newest first through cursor. A cursor only works with the filters it was issued under. ${NOTE_EVENT_ABOUT} ${ITEM_EVENT_DEPENDS_ON}`,
       inputSchema: () =>
         z.strictObject({
           after: activityListQuerySchema.shape.after,

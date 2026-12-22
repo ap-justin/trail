@@ -196,14 +196,6 @@ export function eventsReached(db: Db, reach: Reach): SQL | undefined {
   );
 }
 
-/** A note's about on its events: as it stands on a create, as it changed on an update. */
-type About =
-  | { about: string[]; aboutOthers: number }
-  | {
-      about: { from: string[]; to: string[] };
-      aboutOthers: { from: number; to: number };
-    };
-
 /**
  * TRL-12 as its product key and number; none for a string no item's key could
  * be (product_key_check keeps `-` out of a product key; 012 is not 12's key).
@@ -216,43 +208,33 @@ function splitItemKey(key: string): { product: string; number: number }[] {
     : [];
 }
 
-/**
- * A note event as `reach` may read it. The stored `about` names the note's
- * own product's items, which a product follower reaches whole, so it reads
- * the event as stored; a key reaching the product only through a project gets
- * just the keys of the items it reaches, the rest added to `aboutOthers`. An
- * update whose about change it can't see reads without `about`, as the writer
- * drops a swap among other products' items; null when that leaves nothing, so
- * the key reads no event at all. Any other event as stored.
- */
-export function eventForReach<
-  E extends {
-    subjectType: string;
-    productId: string | null;
-    payload: Record<string, unknown>;
-  },
->(db: Db, reach: Reach, event: E): E | null {
-  if (
-    reach === null ||
-    event.subjectType !== "issue" ||
-    event.payload.about === undefined ||
-    (event.productId !== null && reach.products.includes(event.productId))
-  )
-    return event;
-  const stored = event.payload as About;
-  const created = Array.isArray(stored.about);
-  const keys = created
-    ? { from: stored.about as string[], to: stored.about as string[] }
-    : (stored.about as { from: string[]; to: string[] });
-  const others = created
-    ? { from: stored.aboutOthers as number, to: stored.aboutOthers as number }
-    : (stored.aboutOthers as { from: number; to: number });
-  const named = [...new Set([...keys.from, ...keys.to])];
-  if (named.length === 0) return event;
-  const parts = named.flatMap(splitItemKey);
-  // keys × numbers over-fetches pairs nobody named; `shown` drops them. Kept as
+/** The payload fields that name items by key, each with the field counting the rest. */
+const itemKeyFields = [
+  ["about", "aboutOthers"],
+  ["dependsOn", "dependsOnOthers"],
+] as const;
+
+/** One such pair on an event: as it stands on a create, as it changed on an update. */
+type Named = {
+  keys: string[] | { from: string[]; to: string[] };
+  others: number | { from: number; to: number };
+};
+
+/** Whether an event names items by key, so that what it says depends on who reads it. */
+export const namesItems = (payload: Record<string, unknown>) =>
+  itemKeyFields.some(([keys]) => payload[keys] !== undefined);
+
+/** The items of `keys` that `reach` covers. */
+function reachedKeys(
+  db: Db,
+  reach: Reach,
+  keys: readonly string[],
+): Set<string> {
+  if (keys.length === 0) return new Set();
+  const parts = keys.flatMap(splitItemKey);
+  // keys × numbers over-fetches pairs nobody named, which match no key asked about. Kept as
   // two lists so product.key and issue_product_number_unique serve the lookup
-  const reached = new Set(
+  return new Set(
     db
       .select({ key: product.key, number: issue.number })
       .from(product)
@@ -267,27 +249,72 @@ export function eventForReach<
       .all()
       .map((r) => `${r.key}-${r.number}`),
   );
-  const shown = (side: string[]) => side.filter((k) => reached.has(k));
-  const from = shown(keys.from);
-  const to = shown(keys.to);
-  const fromOthers = others.from + keys.from.length - from.length;
-  const toOthers = others.to + keys.to.length - to.length;
+}
+
+/**
+ * An event as `reach` may read it. The keys stored in a note's `about` and an
+ * item's `dependsOn` are of items in the event's own product, which a product
+ * follower reaches whole, so it reads the event as stored; a key reaching the
+ * product only through a project gets just the keys of the items it reaches,
+ * the rest added to the count beside them. An update whose change to them it
+ * can't see reads without them, as the writer drops a swap among other
+ * products' items; null when that leaves nothing, so the key reads no event
+ * at all. Any other event as stored.
+ */
+export function eventForReach<
+  E extends {
+    subjectType: string;
+    productId: string | null;
+    payload: Record<string, unknown>;
+  },
+>(db: Db, reach: Reach, event: E): E | null {
   if (
-    !created &&
-    fromOthers === toOthers &&
-    from.length === to.length &&
-    from.every((key, i) => key === to[i])
-  ) {
-    const { about: _about, aboutOthers: _others, ...rest } = event.payload;
-    return Object.keys(rest).length === 0 ? null : { ...event, payload: rest };
+    reach === null ||
+    event.subjectType !== "issue" ||
+    !namesItems(event.payload) ||
+    (event.productId !== null && reach.products.includes(event.productId))
+  )
+    return event;
+  const fields = itemKeyFields.flatMap(([keysField, othersField]) => {
+    const keys = event.payload[keysField] as Named["keys"] | undefined;
+    const others = event.payload[othersField] as Named["others"];
+    if (keys === undefined) return [];
+    const created = Array.isArray(keys);
+    return {
+      keysField,
+      othersField,
+      created,
+      keys: created ? { from: keys, to: keys } : keys,
+      others:
+        typeof others === "number" ? { from: others, to: others } : others,
+    };
+  });
+  const reached = reachedKeys(db, reach, [
+    ...new Set(fields.flatMap(({ keys }) => [...keys.from, ...keys.to])),
+  ]);
+  const shown = (side: string[]) => side.filter((k) => reached.has(k));
+  const payload: Record<string, unknown> = { ...event.payload };
+  for (const { keysField, othersField, created, keys, others } of fields) {
+    const from = shown(keys.from);
+    const to = shown(keys.to);
+    const fromOthers = others.from + keys.from.length - from.length;
+    const toOthers = others.to + keys.to.length - to.length;
+    if (created) {
+      payload[keysField] = to;
+      payload[othersField] = toOthers;
+    } else if (
+      fromOthers === toOthers &&
+      from.length === to.length &&
+      from.every((key, i) => key === to[i])
+    ) {
+      delete payload[keysField];
+      delete payload[othersField];
+    } else {
+      payload[keysField] = { from, to };
+      payload[othersField] = { from: fromOthers, to: toOthers };
+    }
   }
-  const about: About = created
-    ? { about: to, aboutOthers: toOthers }
-    : {
-        about: { from, to },
-        aboutOthers: { from: fromOthers, to: toOthers },
-      };
-  return { ...event, payload: { ...event.payload, ...about } };
+  return Object.keys(payload).length === 0 ? null : { ...event, payload };
 }
 
 // One message for a reference that is missing and one the caller can't see, so a 404 never tells them apart.

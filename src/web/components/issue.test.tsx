@@ -90,7 +90,7 @@ describe("properties", () => {
   test("show status, priority, estimate, assignee with avatar, labels and project", () => {
     renderIssue();
     const props = screen.getByRole("region", { name: "Properties" });
-    expect(within(props).getByText("In progress")).toBeInTheDocument();
+    expect(propertyValue("Status")).toHaveTextContent(/^In progress$/);
     expect(within(props).getByText("High")).toBeInTheDocument();
     expect(within(props).getByText("6 h")).toBeInTheDocument();
     expect(within(props).getByText("Alpha")).toBeInTheDocument();
@@ -920,14 +920,32 @@ describe("reading order", () => {
     });
   });
 
-  test("the header carries the item's status for the phone, where Properties drops it", () => {
-    renderIssue();
+  test("the header carries the workflow state for the phone, and Properties the status", () => {
+    renderIssue({
+      issue: {
+        status: "ready",
+        data: issue({ status: "open", workflowState: "blocked" }),
+      },
+    });
     const header = screen.getByRole("banner");
-    expect(within(header).getByText("In progress")).toHaveClass("lg:hidden");
-    expect(
-      propertyValue("Status").parentElement?.className.split(" "),
-    ).toContain("max-lg:hidden");
+    expect(within(header).getByText("Blocked")).toHaveClass("lg:hidden");
+    expect(within(header).queryByText("Open")).toBeNull();
+    expect(propertyValue("Status")).toHaveTextContent(/^Open$/);
+    expect(propertyValue("Workflow")).toHaveTextContent(/^Blocked$/);
   });
+
+  test.each(["triage", "canceled"] as const)(
+    "an item in %s has no workflow row: its status is all there is",
+    (status) => {
+      renderIssue({
+        issue: {
+          status: "ready",
+          data: issue({ status, workflowState: status }),
+        },
+      });
+      expect(termsOf(propertiesRegion())).not.toContain("Workflow");
+    },
+  );
 
   test("at lg the header is one unwrapped column, so the byline sits under the full-width title", () => {
     renderIssue();
@@ -940,11 +958,12 @@ describe("reading order", () => {
 });
 
 describe("item type", () => {
-  test("properties run Type, Status, Priority, Estimate, Assignee, Labels, Product, Projects, Created, Updated", () => {
+  test("properties run Type, Status, Workflow, Priority, Estimate, Assignee, Labels, Product, Projects, Created, Updated", () => {
     renderIssue();
     expect(termsOf(propertiesRegion())).toEqual([
       "Type",
       "Status",
+      "Workflow",
       "Priority",
       "Estimate",
       "Assignee",
@@ -1161,24 +1180,6 @@ describe("projects property", () => {
       name: "trail TRL",
     });
     expect(within(link).getByText("TRL")).toHaveClass("font-mono");
-  });
-
-  test("below lg each project's trailing comma sits centred beside its 44px link", () => {
-    renderIssue({
-      issue: {
-        status: "ready",
-        data: issue({ projects: [teamAccess, humanUi] }),
-      },
-    });
-    for (const row of within(propertyValue("Projects")).getAllByRole(
-      "listitem",
-    )) {
-      expect(row).toHaveClass(
-        "flex",
-        "items-center",
-        "max-lg:not-last:after:content-[',']",
-      );
-    }
   });
 
   test("the Product and Projects links are 44px tap targets below lg", () => {
@@ -1732,14 +1733,15 @@ describe("waiting on a person", () => {
     expect(getComputedStyle(nameLine).overflowWrap).toBe("break-word");
   });
 
-  test("the rail names whom after Status at lg, and after Priority below", () => {
+  test("the rail names whom after Workflow at lg, and after Priority below", () => {
     renderIssue({ issue: ready(waitingIssue()) });
     const props = screen.getByRole("region", { name: "Properties" });
     const terms = [...props.querySelectorAll("dt")];
     const labels = terms.map((dt) => dt.textContent);
-    expect(labels.slice(0, 5)).toEqual([
+    expect(labels.slice(0, 6)).toEqual([
       "Type",
       "Status",
+      "Workflow",
       "Waiting on",
       "Priority",
       "Waiting on",

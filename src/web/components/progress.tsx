@@ -1,8 +1,12 @@
 import { type CSSProperties, type ReactNode, useId } from "react";
-import { StatusIcon } from "@/components/status";
 import { AsideHeading } from "@/components/status-updates";
 import { KeyPill } from "@/components/text";
-import type { ProjectProgress } from "@/lib/api-types";
+import {
+  countedStates,
+  WorkflowStateIcon,
+  workflowStateLabel,
+} from "@/components/workflow-state";
+import type { ProjectProgress, WorkflowCountsView } from "@/lib/api-types";
 import { daysUntil, formatDate } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
@@ -16,27 +20,18 @@ export function formatHours(hours: number): string {
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
 /**
- * Done, in progress and open as one bar of rounded segments 2px apart, each as long as
- * its count; a status with none draws nothing. The figures are said in words beside it.
+ * The workflow counts as one bar of rounded segments 2px apart, each as long as its count;
+ * a state with none draws nothing. The figures are said in words beside it.
  */
 export function StackedBar({
-  done,
-  inProgress,
-  open,
+  counts,
   className,
   style,
 }: {
-  done: number;
-  inProgress: number;
-  open: number;
+  counts: WorkflowCountsView;
   className?: string;
   style?: CSSProperties;
 }) {
-  const segments = [
-    { status: "done", count: done, ink: "bg-success" },
-    { status: "in_progress", count: inProgress, ink: "bg-warning" },
-    { status: "open", count: open, ink: "bg-accent" },
-  ].filter((s) => s.count > 0);
   return (
     <div
       aria-hidden="true"
@@ -44,12 +39,12 @@ export function StackedBar({
       className={cn("flex gap-0.5", className)}
       style={style}
     >
-      {segments.map((s) => (
+      {countedStates(counts).map(({ state, count, bar }) => (
         <span
-          key={s.status}
-          data-segment={s.status}
-          className={cn("h-full rounded-full", s.ink)}
-          style={{ flexGrow: s.count, flexBasis: 0 }}
+          key={state}
+          data-segment={state}
+          className={cn("h-full rounded-full", bar)}
+          style={{ flexGrow: count, flexBasis: 0 }}
         />
       ))}
     </div>
@@ -77,20 +72,22 @@ function uncountedLine(triage: number, canceled: number): string | null {
   return `${parts.join(" and ")} ${verb} counted.`;
 }
 
-function ProgressCell({ progress }: { progress: ProjectProgress }) {
-  const legend = [
-    { status: "done", label: "Done", count: progress.itemsDone, always: true },
-    {
-      status: "in_progress",
-      label: "In progress",
-      count: progress.itemsInProgress,
-      always: false,
-    },
-    { status: "open", label: "Open", count: progress.itemsOpen, always: false },
-  ] as const;
-  const uncounted = uncountedLine(progress.itemsTriage, progress.itemsCanceled);
+function ProgressCell({
+  progress,
+  counts,
+  note,
+}: {
+  progress: ProjectProgress;
+  counts: WorkflowCountsView;
+  note: string | null;
+}) {
+  const legend = countedStates(counts);
+  const notes = [
+    uncountedLine(progress.itemsTriage, progress.itemsCanceled),
+    note,
+  ].filter((line) => line !== null);
   return (
-    <div className="col-span-2 @3xl:col-span-1">
+    <div className="col-span-2 @2xl:col-span-1">
       <CellLabel>Progress</CellLabel>
       <p className="flex items-baseline gap-2">
         <span className="text-display leading-tight font-semibold">
@@ -98,24 +95,25 @@ function ProgressCell({ progress }: { progress: ProjectProgress }) {
         </span>{" "}
         <span>{`${progress.itemsDone} of ${progress.itemsInScope} items done`}</span>
       </p>
-      <StackedBar
-        done={progress.itemsDone}
-        inProgress={progress.itemsInProgress}
-        open={progress.itemsOpen}
-        className="mt-2.5 mb-2 h-2"
-      />
-      <ul className="flex flex-wrap gap-x-3.5 gap-y-1 text-xs">
-        {legend
-          .filter((l) => l.always || l.count > 0)
-          .map((l) => (
-            <li key={l.status} className="inline-flex items-center gap-1">
-              <StatusIcon status={l.status} />
-              {`${l.label} ${l.count}`}
+      <StackedBar counts={counts} className="mt-2.5 mb-2 h-2" />
+      {/* one state is the whole bar, which the line above already says */}
+      {legend.length > 1 && (
+        <ul
+          aria-label="Steps by state"
+          className="flex flex-wrap gap-x-2.5 gap-y-1.25 text-xs"
+        >
+          {legend.map(({ state, count }) => (
+            <li key={state} className="inline-flex items-center gap-1">
+              <WorkflowStateIcon state={state} />
+              {`${workflowStateLabel(state)} ${count}`}
             </li>
           ))}
-      </ul>
-      {uncounted && (
-        <p className="mt-1.5 text-xs text-muted-foreground">{uncounted}</p>
+        </ul>
+      )}
+      {notes.length > 0 && (
+        <p className="mt-1.5 text-xs text-muted-foreground">
+          {notes.join(" ")}
+        </p>
       )}
     </div>
   );
@@ -205,7 +203,8 @@ function TargetCell({
       >
         {days === 0 ? "Today" : formatDate(date, now)}
       </time>
-      {days > 0 && (
+      {!unfinished && <p className="mt-1 text-success">Completed</p>}
+      {unfinished && days > 0 && (
         <p className="mt-1 text-muted-foreground">
           {`in ${days} ${plural(days, "day", "days")}`}
         </p>
@@ -226,18 +225,23 @@ function TargetCell({
  */
 export function ProgressSummary({
   progress,
+  counts,
+  note = null,
   now,
   className,
 }: {
   progress: ProjectProgress;
+  counts: WorkflowCountsView;
+  /** A line under the figures on what they leave out, after the triage and canceled one. */
+  note?: string | null;
   /** The viewer's clock, for the days to the target. */
   now: Date;
   className?: string;
 }) {
   return (
     <section aria-label="Progress" className={cn("@container", className)}>
-      <div className="grid grid-cols-[minmax(0,1fr)_--spacing(31)] gap-x-5 gap-y-4 @3xl:grid-cols-[--spacing(85)_--spacing(62.5)_minmax(0,1fr)] @3xl:gap-x-6">
-        <ProgressCell progress={progress} />
+      <div className="grid grid-cols-[minmax(0,1fr)_--spacing(31)] gap-4 @2xl:grid-cols-[minmax(0,1fr)_--spacing(58)_--spacing(32)] @2xl:gap-x-6">
+        <ProgressCell progress={progress} counts={counts} note={note} />
         <HoursCell progress={progress} />
         <TargetCell progress={progress} now={now} />
       </div>
@@ -287,9 +291,14 @@ export function ByProduct({
               </span>
             </div>
             <StackedBar
-              done={product.done}
-              inProgress={product.inProgress}
-              open={product.open}
+              // a product's counts are by status, so everything open is one segment
+              counts={{
+                done: product.done,
+                inProgress: product.inProgress,
+                ready: product.open,
+                blocked: 0,
+                waitingOn: 0,
+              }}
               className="mt-1.5 h-1.5"
               style={{
                 width: `${(product.inScope / largest) * 100}%`,

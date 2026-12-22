@@ -276,6 +276,11 @@ export function issue(overrides: Partial<WebItemView> = {}): WebItemView {
     ask: null,
     waitingSince: null,
     waitingSetBy: null,
+    workflowState: "in_progress",
+    dependsOn: [],
+    blockedBy: [],
+    blocks: [],
+    hiddenBlockers: 0,
     about: [],
     notes: [],
     notesCount: { current: 0, archived: 0 },
@@ -439,6 +444,7 @@ export function note(overrides: Partial<WebItemView> = {}): WebItemView {
     links: [],
     assignee: null,
     creator: alpha,
+    workflowState: null,
     about: [
       {
         key: "TRL-14",
@@ -697,17 +703,106 @@ export function projectRow(
     itemsDone: 18,
     itemsInProgress: 3,
     itemsInScope: 31,
+    triageCount: 4,
+    workflowCounts: {
+      done: 18,
+      inProgress: 3,
+      ready: 6,
+      blocked: 3,
+      waitingOn: 1,
+    },
     updatedAt: "2026-11-11T09:12:00.000Z",
     ...overrides,
   };
 }
 
+type WorkflowStepView = WebProjectDetailView["workflow"]["steps"][number];
+
+/** A ready first step in trail, Alpha's. */
+export function workflowStep(
+  overrides: Partial<WorkflowStepView> = {},
+): WorkflowStepView {
+  return {
+    step: 1,
+    stage: 1,
+    position: null,
+    key: "TRL-40",
+    title: "Read steps from the project",
+    type: "todo",
+    product: trail.key,
+    status: "open",
+    workflowState: "ready",
+    priority: 3,
+    estimate: 2,
+    assignee: alpha,
+    waitingOn: null,
+    ask: null,
+    waitingSince: null,
+    dependsOn: [],
+    blockedBy: [],
+    hiddenBlockers: 0,
+    blocks: [],
+    ...overrides,
+  };
+}
+
+/** The launch project's 31 steps, as `projectRow` counts them: two finished stages, then two open. */
+export function launchSteps(): WorkflowStepView[] {
+  const stages: [number, WorkflowStepView["workflowState"], number][] = [
+    [1, "done", 10],
+    [2, "done", 8],
+    [3, "waiting_on", 1],
+    [3, "in_progress", 3],
+    [3, "ready", 6],
+    [4, "blocked", 3],
+  ];
+  return stages
+    .flatMap(([stage, workflowState, count]) =>
+      Array.from({ length: count }, () => ({ stage, workflowState })),
+    )
+    .map(({ stage, workflowState }, index) => {
+      const step = index + 1;
+      const waits = workflowState === "waiting_on";
+      const blocker = { key: "TRL-119", title: "Launch step 19" };
+      return workflowStep({
+        step,
+        stage,
+        key: `TRL-${100 + step}`,
+        title: `Launch step ${step}`,
+        workflowState,
+        status:
+          workflowState === "done" || workflowState === "in_progress"
+            ? workflowState
+            : "open",
+        ...(waits && {
+          waitingOn: "Sam",
+          ask: "Choose the launch day",
+          waitingSince: "2026-11-10T09:00:00.000Z",
+        }),
+        ...(workflowState === "blocked" && {
+          dependsOn: [blocker.key],
+          blockedBy: [
+            {
+              ...blocker,
+              status: "open",
+              product: trail.key,
+              inProject: true,
+            },
+          ],
+        }),
+        blocks: waits ? ["TRL-129", "TRL-130", "TRL-131"] : [],
+      });
+    });
+}
+
 export function projectDetail(
   overrides: Partial<WebProjectDetailView> = {},
 ): WebProjectDetailView {
+  const row = projectRow();
   return {
-    ...projectRow(),
+    ...row,
     hiddenProducts: false,
+    workflow: { counts: row.workflowCounts, steps: launchSteps() },
     progress: {
       itemsInScope: 31,
       itemsDone: 18,
@@ -777,6 +872,14 @@ export const teamAccessRow = (): WebProjectView =>
     itemsDone: 6,
     itemsInProgress: 1,
     itemsInScope: 10,
+    triageCount: 2,
+    workflowCounts: {
+      done: 6,
+      inProgress: 1,
+      ready: 2,
+      blocked: 1,
+      waitingOn: 0,
+    },
   });
 
 /** TRL on its own page: a repo, an owner and two projects. */

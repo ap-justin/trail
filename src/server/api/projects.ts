@@ -12,6 +12,7 @@ import {
   projectItemsAddedSchema,
   projectItemsRemovedSchema,
   projectItemsSchema,
+  projectOrderSchema,
   projectReadSchema,
   projectSchema,
   projectUpdateSchema,
@@ -37,6 +38,7 @@ import {
   notFoundError,
   OWNER_CREATES_LABELS,
   PROJECT_ADD_SCOPE,
+  PROJECT_ORDER_SCOPE,
   PROJECT_REMOVE_SCOPE,
   projectItemParam,
   projectParam,
@@ -77,10 +79,12 @@ const readOf = (found: ProjectOrProduct<ProductView | NamedProduct>) => {
   if (found.kind === "product") {
     return deprecated(toProductRead(found.product), deprecations.product);
   }
-  // the service types progress optional on every ProjectView; a read always sets it
-  const { progress } = found.project;
-  if (progress === undefined) throw new Error("project read without progress");
-  return { ...toProject(found.project), progress };
+  // the service types progress and workflow optional on every ProjectView; a read always sets them
+  const { progress, workflow, ...project } = toProject(found.project);
+  if (progress === undefined || workflow === undefined) {
+    throw new Error("project read without progress or workflow");
+  }
+  return { ...project, progress, workflow };
 };
 
 const WHO_CHANGES =
@@ -192,11 +196,31 @@ const removeItem = createRoute({
   },
 });
 
+const orderProjectItems = createRoute({
+  method: "put",
+  path: "/projects/{slug}/order",
+  summary: "Set the explicit step order of items in a project",
+  description: `${WHO_CHANGES} Listed non-note items belonging to the project take positions 1..N in the order sent; any other project items keep their relative order after them. Dependencies still set each step's stage: steps are numbered by stage, then by position within it, then by the order items joined. From a project the key doesn't list, it orders only items of the products it lists or its bot owns.`,
+  tags,
+  request: { params: projectSlugParam, body: jsonBody(projectOrderSchema) },
+  responses: {
+    200: jsonContent(
+      projectReadSchema,
+      "The project with updated live workflow order",
+    ),
+    ...forbiddenError("issues", { scope: PROJECT_ORDER_SCOPE }),
+    ...writeErrors,
+    ...notFoundError,
+  },
+});
+
 const postStatusUpdate = createRoute({
   method: "post",
   path: "/projects/{ref}/status-updates",
-  summary: "Post a project status update: a body and a health",
-  description: `${STATUS_UPDATE_HOLDS} Needs the status_updates action on a key that reaches one of the project's products. externalRef is refused here with a 422, since only a product's update keeps one: send the Idempotency-Key header to make the post safe to retry. Deprecated: a product key that matches no slug posts on that product, carrying deprecated; use POST /products/{key}/status-updates.`,
+  summary:
+    "Deprecated for projects: post a project status update (update items, dependencies and waiting_on instead)",
+  description: `Deprecated for projects: live project items, dependencies (dependsOn) and waiting_on now drive the project's live status view, so responses carry deprecated. ${STATUS_UPDATE_HOLDS} Needs the status_updates action on a key that reaches one of the project's products. externalRef is refused here with a 422, since only a product's update keeps one: send the Idempotency-Key header to make the post safe to retry. Deprecated: a product key that matches no slug posts on that product, carrying deprecated; use POST /products/{key}/status-updates.`,
+  deprecated: true,
   tags,
   request: {
     params: projectParam,
@@ -351,6 +375,19 @@ export function projectRoutes(service: Service) {
       const result = service.removeFromProject(c.var.actor, slug, [key]);
       return c.json({ ...result, project: toProject(result.project) }, 200);
     })
+    .openapi(orderProjectItems, (c) => {
+      const { progress, workflow, ...project } = toProject(
+        service.orderProjectItems(
+          c.var.actor,
+          c.req.valid("param").slug,
+          c.req.valid("json").items,
+        ),
+      );
+      if (progress === undefined || workflow === undefined) {
+        throw new Error("project order without progress or workflow");
+      }
+      return c.json({ ...project, progress, workflow }, 200);
+    })
     .openapi(postStatusUpdate, (c) => {
       const { target, note } = targetOf(c.var.actor, c.req.valid("param").ref);
       const created = toStatusUpdate(
@@ -360,8 +397,11 @@ export function projectRoutes(service: Service) {
           { idempotencyKey: c.req.valid("header")["idempotency-key"] },
         ),
       );
+      const deprecation =
+        note ??
+        ("project" in target ? deprecations.projectStatusUpdate : undefined);
       return c.json(
-        note === undefined ? created : deprecated(created, note),
+        deprecation === undefined ? created : deprecated(created, deprecation),
         201,
       );
     })
