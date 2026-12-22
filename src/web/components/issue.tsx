@@ -304,7 +304,7 @@ function Properties({ issue }: { issue: WebItemView }) {
         <Property label="Type" className="max-lg:hidden">
           <ItemType type={issue.type} />
         </Property>
-        {/* below lg the title's line carries the workflow state, or the status without one */}
+        {/* below lg the key's line carries the workflow state, or the status without one */}
         <Property
           label="Status"
           className={cn(state === null && "max-lg:hidden")}

@@ -417,7 +417,7 @@ export const issueSchema = z
     }),
     hiddenBlockers: z.int().meta({
       description:
-        "Count of unfinished prerequisites this key cannot reach; when above 0 the item is blocked even if blockedBy is empty.",
+        "Count of unfinished prerequisites this key cannot reach; when above 0, an open or in_progress item waiting on nobody is blocked even if blockedBy is empty.",
     }),
     about: z.array(itemRefSchema).optional().meta({
       description:
