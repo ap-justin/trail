@@ -794,7 +794,7 @@ export function registerTools(
   register(
     "post_status_update",
     {
-      description: `Deprecated for projects: update live items, dependencies (dependsOn) and waiting_on so the project workflow shows live status (project calls still work for compatibility and carry deprecated). Post a dated status update with its health (on_track, at_risk or off_track) on exactly one of a product (its key) or a project (its slug). ${STATUS_UPDATE_HOLDS} Needs the status_updates action on a key reaching the product, or one of the project's products. externalRef is kept on a product's update only, and refused on a project's: send idempotency_key there to make the post safe to retry.`,
+      description: `Deprecated for projects: update items, dependencies (dependsOn) and waiting_on so the project workflow shows live status (project calls still work for compatibility and carry deprecated). Post a dated status update with its health (on_track, at_risk or off_track) on exactly one of a product (its key) or a project (its slug). ${STATUS_UPDATE_HOLDS} Needs the status_updates action on a key reaching the product, or one of the project's products. externalRef is kept on a product's update only, and refused on a project's: send idempotency_key there to make the post safe to retry.`,
       inputSchema: () =>
         statusUpdateCreateSchema.extend({
           ...statusTarget,

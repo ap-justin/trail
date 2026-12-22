@@ -158,7 +158,8 @@ const createdBy: Record<WebItemType, string> = {
 /**
  * At lg the title, then one byline: type, key, who filed it, for whom, and when. Below
  * lg the byline dissolves into the header's flex row so type and key lead above the
- * title, with the status at their right, and the rest follows under it.
+ * title, with the workflow state at their right, or the status without one, and the
+ * rest follows under it.
  */
 function Header({ issue }: { issue: WebItemView }) {
   const lead = "max-lg:order-1";
@@ -287,9 +288,10 @@ const noAssignee: Record<Exclude<WebItemType, "note">, ReactNode> = {
  * Read-only on purpose: people never change status, priority, labels, assignee or
  * estimate, so nothing here is a control, has a hover state or carries a chevron. A note
  * is never assigned, prioritised or estimated, so it has no Assignee, Priority or Estimate row.
- * Below lg every property is a full 44px row; Type and Status sit in the header there
- * and Created drops, so Priority leads (Labels on a note). Waiting on follows Status at
- * lg and Priority below, while the item waits on someone.
+ * Below lg every property is a full 44px row; Type and Workflow sit in the header there
+ * and Created drops, so Status leads. Without a workflow state the header carries Status
+ * instead, so Priority leads (Labels on a note). Waiting on follows Workflow, or Status
+ * without one, at lg and Priority below, while the item waits on someone.
  */
 function Properties({ issue }: { issue: WebItemView }) {
   const headingId = useId();
@@ -304,7 +306,7 @@ function Properties({ issue }: { issue: WebItemView }) {
         <Property label="Type" className="max-lg:hidden">
           <ItemType type={issue.type} />
         </Property>
-        {/* below lg the title's line carries the workflow state, or the status without one */}
+        {/* below lg the key's line carries the workflow state, or the status without one */}
         <Property
           label="Status"
           className={cn(state === null && "max-lg:hidden")}

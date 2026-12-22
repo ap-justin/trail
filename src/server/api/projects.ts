@@ -219,7 +219,7 @@ const postStatusUpdate = createRoute({
   path: "/projects/{ref}/status-updates",
   summary:
     "Deprecated for projects: post a project status update (update items, dependencies and waiting_on instead)",
-  description: `Deprecated for projects: live project items, dependencies (dependsOn) and waiting_on now drive the project's live status view, so responses carry deprecated. ${STATUS_UPDATE_HOLDS} Needs the status_updates action on a key that reaches one of the project's products. externalRef is refused here with a 422, since only a product's update keeps one: send the Idempotency-Key header to make the post safe to retry. Deprecated: a product key that matches no slug posts on that product, carrying deprecated; use POST /products/{key}/status-updates.`,
+  description: `Deprecated for projects: update items, dependencies (dependsOn) and waiting_on instead so the project workflow shows live status. A post still works, and its response carries deprecated. ${STATUS_UPDATE_HOLDS} Needs the status_updates action on a key that reaches one of the project's products. externalRef is refused here with a 422, since only a product's update keeps one: send the Idempotency-Key header to make the post safe to retry. Deprecated: a product key that matches no slug posts on that product, carrying deprecated; use POST /products/{key}/status-updates.`,
   deprecated: true,
   tags,
   request: {

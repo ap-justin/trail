@@ -176,7 +176,6 @@ export function findDependencyCycle(
     for (const node of frontier) {
       for (const prereq of edges.get(node) ?? []) {
         if (prereq === issueId) {
-          // reconstruct path: issueId -> ... -> node -> issueId
           const chain: string[] = [issueId];
           let cur: string | undefined = node;
           while (cur !== undefined && cur !== issueId) {
@@ -241,10 +240,10 @@ const compareOrder = (
 
 /**
  * Builds a project's live workflow counts and execution steps from its visible
- * in-scope items and all dependency edges touching them. Intra-project
- * dependencies drive `stage` (parallel wave); steps are numbered by stage, then
- * `project_item.position`, then join order, so numbers run unbroken through the
- * stages.
+ * in-scope items and the edges to all their prerequisites, in the project or
+ * not. Intra-project dependencies drive `stage` (parallel wave); steps are
+ * numbered by stage, then `project_item.position`, then join order, so numbers
+ * run unbroken through the stages.
  */
 export function buildProjectWorkflow(
   nodes: readonly WorkflowNodeInput[],
