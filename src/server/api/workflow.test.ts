@@ -1,4 +1,5 @@
-import { beforeAll, expect, test } from "vitest";
+import { beforeAll, expect, test, vi } from "vitest";
+import { issueSchema } from "../../shared/schemas.js";
 import { createBot } from "../service/keys.js";
 import { setupTestApp } from "../test-app.js";
 
@@ -145,6 +146,81 @@ test("notes refuse dependencies and converting an item to a note clears both dir
   ).json()) as Body;
   expect(downstreamAfter.workflowState).toBe("ready");
   expect(downstreamAfter.dependsOn).toEqual([]);
+});
+
+test("each dependency ref carries its item's own workflowState, and never whom it waits on or what for", async () => {
+  const hidden = await addTodo("WFB", "Elsewhere");
+  const ready = await addTodo("WFA", "Ready ref");
+  const waiting = await addTodo("WFA", "Waiting ref", {
+    dependsOn: [ready.key],
+  });
+  await request("PATCH", `/api/v1/items/${waiting.key}`, {
+    json: { waiting_on: "Sam", ask: "Approve the plan" },
+  });
+  const blocked = await addTodo("WFA", "Blocked ref", {
+    dependsOn: [hidden.key],
+  });
+  const started = await addTodo("WFA", "Started ref");
+  await request("PATCH", `/api/v1/items/${started.key}`, {
+    json: { status: "in_progress" },
+  });
+  const done = await addTodo("WFA", "Done ref");
+  await request("PATCH", `/api/v1/items/${done.key}`, {
+    json: { status: "done" },
+  });
+  const item = await addTodo("WFA", "Named by refs", {
+    dependsOn: [ready.key, waiting.key, blocked.key, started.key, done.key],
+  });
+  const after = await addTodo("WFA", "After it", { dependsOn: [item.key] });
+
+  const reader = createBot(db, "refs reader", {
+    scope: { products: [prodA.key] },
+  });
+  const read = async (key: string) =>
+    (await (
+      await request("GET", `/api/v1/items/${key}`, { key: reader.key })
+    ).json()) as Body;
+  const body = await read(item.key);
+  const states = (refs: Body[]) =>
+    Object.fromEntries(refs.map((r) => [r.key, r.workflowState]));
+  expect(states(body.dependsOn)).toEqual({
+    [ready.key]: "ready",
+    [waiting.key]: "waiting_on",
+    [blocked.key]: "blocked",
+    [started.key]: "in_progress",
+    [done.key]: "done",
+  });
+  expect(states(body.blockedBy)).toEqual({
+    [ready.key]: "ready",
+    [waiting.key]: "waiting_on",
+    [blocked.key]: "blocked",
+    [started.key]: "in_progress",
+  });
+  expect(states(body.blocks)).toEqual({ [after.key]: "blocked" });
+  expect(issueSchema.safeParse(body).error).toBeUndefined();
+  expect(JSON.stringify(body)).not.toMatch(/Sam|Approve the plan/);
+  for (const ref of body.dependsOn) {
+    expect((await read(ref.key)).workflowState).toBe(ref.workflowState);
+  }
+});
+
+test("an item's refs load in the same number of statements however many it has", async () => {
+  const refs = [];
+  for (const title of ["one", "two", "three", "four"]) {
+    refs.push((await addTodo("WFA", title)).key);
+  }
+  const few = await addTodo("WFA", "Few", { dependsOn: refs.slice(0, 1) });
+  const many = await addTodo("WFA", "Many", { dependsOn: refs });
+  const statements = async (key: string) => {
+    const prepare = vi.spyOn(db.$client, "prepare");
+    try {
+      await request("GET", `/api/v1/items/${key}`);
+      return prepare.mock.calls.length;
+    } finally {
+      prepare.mockRestore();
+    }
+  };
+  expect(await statements(many.key)).toBe(await statements(few.key));
 });
 
 test("project workflow computes stages, step ordering, counts, ready filter, and hidden blockers", async () => {

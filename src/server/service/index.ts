@@ -168,20 +168,19 @@ import {
 import {
   type ActiveWorkflowState,
   activeWorkflowStates,
-  buildProjectWorkflow,
   type DependencyRef,
+  dependenciesOf,
   deriveWorkflowState,
   emptyWorkflowCounts,
   findDependencyCycle,
   ITEM_DEPENDENCIES_MAX,
   type ItemWorkflowState,
-  isBlockingStatus,
-  loadDependencyEdges,
+  noDependencies,
   PROJECT_ORDER_MAX,
   type ProjectWorkflow,
+  projectWorkflow,
   projectWorkflowCounts,
   type WorkflowCounts,
-  type WorkflowNodeInput,
 } from "./workflow.js";
 
 export type {
@@ -1546,6 +1545,10 @@ export function createService({
     return new Map<string, ActorRef>(rows.map((r) => [r.id, r]));
   }
 
+  /** The rows of `issue` the actor reaches, as a condition. */
+  const itemsSeenBy = (actor: ActingActor) =>
+    itemsReached(db, reachFor(actor), issue.id, issue.productId);
+
   /** Each row with its keys, labels, links, assignee, whom it was filed for and the projects `actor` reaches, in the order given. */
   function hydrate(tx: Tx | Db, rows: IssueRow[], actor: ActingActor): Issue[] {
     if (rows.length === 0) return [];
@@ -1587,14 +1590,9 @@ export function createService({
       actor,
     );
     const workIds = rows.filter((r) => r.type !== "note").map((r) => r.id);
-    const deps = dependenciesOf(tx, workIds, actor);
+    const deps = dependenciesOf(tx, workIds, itemsSeenBy(actor));
     return rows.map((row) => {
-      const dep = deps.get(row.id) ?? {
-        dependsOn: [],
-        blockedBy: [],
-        blocks: [],
-        hiddenBlockers: 0,
-      };
+      const dep = deps.get(row.id) ?? noDependencies();
       return {
         ...row,
         key: `${keys.get(row.productId)}-${row.number}`,
@@ -1615,10 +1613,7 @@ export function createService({
           waitingOn: row.waitingOn,
           unfinishedBlockerCount: dep.blockedBy.length + dep.hiddenBlockers,
         }),
-        dependsOn: dep.dependsOn,
-        blockedBy: dep.blockedBy,
-        blocks: dep.blocks,
-        hiddenBlockers: dep.hiddenBlockers,
+        ...dep,
         ...(row.type === "note" && { about: about.get(row.id) ?? [] }),
       };
     });
@@ -1840,7 +1835,7 @@ export function createService({
           .where(
             and(
               inArray(issue.id, stored),
-              itemsReached(db, reachFor(actor), issue.id, issue.productId),
+              itemsSeenBy(actor),
             ),
           )
           .all()
@@ -1941,121 +1936,6 @@ export function createService({
     tx.insert(noteAbout)
       .values(itemIds.map((itemId) => ({ noteId, itemId })))
       .run();
-  }
-
-  type HydratedDeps = {
-    dependsOn: DependencyRef[];
-    blockedBy: DependencyRef[];
-    blocks: DependencyRef[];
-    hiddenBlockers: number;
-  };
-
-  /** Batch-loads dependency graphs (`dependsOn`, `blockedBy`, `blocks`, `hiddenBlockers`) for non-note items. */
-  function dependenciesOf(
-    tx: Tx | Db,
-    itemIds: string[],
-    actor: ActingActor,
-  ): Map<string, HydratedDeps> {
-    const out = new Map<string, HydratedDeps>();
-    if (itemIds.length === 0) return out;
-    for (const id of itemIds) {
-      out.set(id, {
-        dependsOn: [],
-        blockedBy: [],
-        blocks: [],
-        hiddenBlockers: 0,
-      });
-    }
-    const reach = reachFor(actor);
-    const prereqRows = tx
-      .select({
-        issueId: issueDependency.issueId,
-        dependsOnId: issueDependency.dependsOnId,
-        key: itemRefColumns.key,
-        title: issue.title,
-        type: issue.type,
-        status: issue.status,
-        product: product.key,
-      })
-      .from(issueDependency)
-      .innerJoin(issue, eq(issue.id, issueDependency.dependsOnId))
-      .innerJoin(product, eq(product.id, issue.productId))
-      .where(inArray(issueDependency.issueId, itemIds))
-      .orderBy(asc(product.key), asc(issue.number))
-      .all();
-
-    const prereqIds = [...new Set(prereqRows.map((r) => r.dependsOnId))];
-    const reachablePrereqs =
-      reach === null || prereqIds.length === 0
-        ? null
-        : new Set(
-            tx
-              .select({ id: issue.id })
-              .from(issue)
-              .where(
-                and(
-                  inArray(issue.id, prereqIds),
-                  itemsReached(db, reach, issue.id, issue.productId),
-                ),
-              )
-              .all()
-              .map((r) => r.id),
-          );
-
-    for (const r of prereqRows) {
-      const entry = out.get(r.issueId);
-      if (!entry) continue;
-      const canSee =
-        reachablePrereqs === null || reachablePrereqs.has(r.dependsOnId);
-      const blocking = isBlockingStatus(r.status);
-      if (!canSee) {
-        if (blocking) entry.hiddenBlockers += 1;
-        continue;
-      }
-      const ref: DependencyRef = {
-        key: r.key,
-        title: r.title,
-        type: r.type,
-        status: r.status,
-        product: r.product,
-      };
-      entry.dependsOn.push(ref);
-      if (blocking) entry.blockedBy.push(ref);
-    }
-
-    const blockRows = tx
-      .select({
-        dependsOnId: issueDependency.dependsOnId,
-        key: itemRefColumns.key,
-        title: issue.title,
-        type: issue.type,
-        status: issue.status,
-        product: product.key,
-      })
-      .from(issueDependency)
-      .innerJoin(issue, eq(issue.id, issueDependency.issueId))
-      .innerJoin(product, eq(product.id, issue.productId))
-      .where(
-        and(
-          inArray(issueDependency.dependsOnId, itemIds),
-          itemsReached(db, reach, issue.id, issue.productId),
-        ),
-      )
-      .orderBy(asc(product.key), asc(issue.number))
-      .all();
-
-    for (const r of blockRows) {
-      const entry = out.get(r.dependsOnId);
-      if (!entry) continue;
-      entry.blocks.push({
-        key: r.key,
-        title: r.title,
-        type: r.type,
-        status: r.status,
-        product: r.product,
-      });
-    }
-    return out;
   }
 
   function validDependencies(refs: string[], field: string): string[] {
@@ -2618,99 +2498,21 @@ export function createService({
     actor: ActingActor,
   ): ProjectView {
     const view = projectView(tx, row, actor);
-    const reach = reachFor(actor);
-    const reached = itemsReached(
-      db,
-      reach,
-      projectItem.issueId,
-      projectItem.productId,
-    );
-    const items = progressItems(tx, [row.id], reached).get(row.id) ?? [];
-    const nodeRows = tx
-      .select({
-        id: issue.id,
-        number: issue.number,
-        title: issue.title,
-        type: issue.type,
-        product: product.key,
-        status: issue.status,
-        priority: issue.priority,
-        estimate: issue.estimate,
-        assigneeId: issue.assigneeId,
-        waitingOn: issue.waitingOn,
-        ask: issue.ask,
-        waitingSince: issue.waitingSince,
-        position: projectItem.position,
-        joinedAt: projectItem.createdAt,
-      })
-      .from(projectItem)
-      .innerJoin(issue, eq(issue.id, projectItem.issueId))
-      .innerJoin(product, eq(product.id, projectItem.productId))
-      .where(
-        and(
-          eq(projectItem.projectId, row.id),
-          inArray(issue.type, workTypes),
-          inArray(issue.status, ["open", "in_progress", "done"]),
-          reached,
+    const items =
+      progressItems(
+        tx,
+        [row.id],
+        itemsReached(
+          db,
+          reachFor(actor),
+          projectItem.issueId,
+          projectItem.productId,
         ),
-      )
-      .all();
-    const assignees = actorRefs(
-      tx,
-      nodeRows.map((r) => r.assigneeId),
-    );
-    const nodes: WorkflowNodeInput[] = nodeRows.map((r) => ({
-      id: r.id,
-      key: `${r.product}-${r.number}`,
-      title: r.title,
-      type: r.type as "issue" | "todo",
-      product: r.product,
-      status: r.status as "open" | "in_progress" | "done",
-      priority: r.priority,
-      estimate: r.estimate,
-      assignee:
-        r.assigneeId === null ? null : (assignees.get(r.assigneeId) ?? null),
-      waitingOn: r.waitingOn,
-      ask: r.ask,
-      waitingSince: r.waitingSince,
-      position: r.position,
-      joinedAt: r.joinedAt,
-    }));
-    const nodeIds = nodes.map((n) => n.id);
-    const rawPrereqIds =
-      nodeIds.length === 0
-        ? []
-        : [
-            ...new Set(
-              tx
-                .select({ id: issueDependency.dependsOnId })
-                .from(issueDependency)
-                .where(inArray(issueDependency.issueId, nodeIds))
-                .all()
-                .map((r) => r.id),
-            ),
-          ];
-    const reachablePrereqs =
-      reach === null || rawPrereqIds.length === 0
-        ? null
-        : new Set(
-            tx
-              .select({ id: issue.id })
-              .from(issue)
-              .where(
-                and(
-                  inArray(issue.id, rawPrereqIds),
-                  itemsReached(db, reach, issue.id, issue.productId),
-                ),
-              )
-              .all()
-              .map((r) => r.id),
-          );
-    const edges = loadDependencyEdges(tx, nodeIds, reachablePrereqs);
+      ).get(row.id) ?? [];
     return {
       ...view,
       progress: projectProgress(items, view.products, row.targetDate),
-      workflow: buildProjectWorkflow(nodes, edges),
+      workflow: projectWorkflow(tx, row.id, itemsSeenBy(actor)),
     };
   }
 
@@ -3417,14 +3219,11 @@ export function createService({
         ({ slug, name }) => ({ slug, name }),
       );
       const dep =
-        item.type === "note"
-          ? { dependsOn: [], blockedBy: [], blocks: [], hiddenBlockers: 0 }
-          : (dependenciesOf(db, [item.id], actor).get(item.id) ?? {
-              dependsOn: [],
-              blockedBy: [],
-              blocks: [],
-              hiddenBlockers: 0,
-            });
+        dependenciesOf(
+          db,
+          item.type === "note" ? [] : [item.id],
+          itemsSeenBy(actor),
+        ).get(item.id) ?? noDependencies();
       const current: WrittenItem = {
         ...item,
         projects,
@@ -3435,10 +3234,7 @@ export function createService({
           waitingOn: item.waitingOn ?? null,
           unfinishedBlockerCount: dep.blockedBy.length + dep.hiddenBlockers,
         }),
-        dependsOn: dep.dependsOn,
-        blockedBy: dep.blockedBy,
-        blocks: dep.blocks,
-        hiddenBlockers: dep.hiddenBlockers,
+        ...dep,
       };
       if (item.type !== "note") return current;
       const about = aboutOf(db, [item.id], actor).get(item.id) ?? [];

@@ -1,7 +1,8 @@
-import { and, asc, eq, inArray, ne, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, ne, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import {
   type ActorKind,
+  actor,
   type IssueStatus,
   type IssueType,
   issue,
@@ -49,6 +50,15 @@ export type DependencyRef = {
   type: IssueType;
   status: IssueStatus;
   product: string;
+  workflowState: ItemWorkflowState;
+};
+
+/** An item's dependencies as a caller sees them, unreached prerequisites only counted. */
+export type ItemDependencies = {
+  dependsOn: DependencyRef[];
+  blockedBy: DependencyRef[];
+  blocks: DependencyRef[];
+  hiddenBlockers: number;
 };
 
 export type WorkflowBlockerRef = {
@@ -93,8 +103,20 @@ export type ProjectWorkflow = {
 };
 
 /** Statuses that still block downstream items (`done` and `canceled` satisfy prerequisites). */
-export const isBlockingStatus = (status: IssueStatus): boolean =>
-  status === "triage" || status === "open" || status === "in_progress";
+const blockingStatuses: readonly IssueStatus[] = [
+  "triage",
+  "open",
+  "in_progress",
+];
+const isBlockingStatus = (status: IssueStatus): boolean =>
+  blockingStatuses.includes(status);
+
+export const noDependencies = (): ItemDependencies => ({
+  dependsOn: [],
+  blockedBy: [],
+  blocks: [],
+  hiddenBlockers: 0,
+});
 
 export const emptyWorkflowCounts = (): WorkflowCounts => ({
   done: 0,
@@ -353,6 +375,45 @@ export function buildProjectWorkflow(
 }
 
 /**
+ * The ids of these items with an unfinished prerequisite, whether or not the
+ * caller sees it, in one query. An item whose status or wait decides its
+ * workflow state alone is left out.
+ */
+function blockedAmong(
+  db: Tx | Db,
+  items: readonly {
+    id: string;
+    status: IssueStatus;
+    waitingOn: string | null;
+  }[],
+): Set<string> {
+  const ids = new Set(
+    items
+      .filter(
+        (i) =>
+          (i.status === "open" || i.status === "in_progress") &&
+          i.waitingOn === null,
+      )
+      .map((i) => i.id),
+  );
+  if (ids.size === 0) return ids;
+  return new Set(
+    db
+      .select({ id: issueDependency.issueId })
+      .from(issueDependency)
+      .innerJoin(issue, eq(issue.id, issueDependency.dependsOnId))
+      .where(
+        and(
+          inArray(issueDependency.issueId, [...ids]),
+          inArray(issue.status, [...blockingStatuses]),
+        ),
+      )
+      .all()
+      .map((r) => r.id),
+  );
+}
+
+/**
  * Computes `WorkflowCounts` for multiple projects in two queries (one for in-scope
  * items, one for their unfinished blockers), respecting caller visibility `reached`
  * on project items while counting all unfinished prerequisites (even hidden ones).
@@ -385,29 +446,10 @@ export function projectWorkflowCounts(
     .all();
 
   if (rows.length === 0) return result;
-  const activeIds = [
-    ...new Set(
-      rows
-        .filter((r) => r.status !== "done" && r.waitingOn === null)
-        .map((r) => r.issueId),
-    ),
-  ];
-  const blockedIds = new Set<string>();
-  if (activeIds.length > 0) {
-    for (const b of db
-      .select({ issueId: issueDependency.issueId })
-      .from(issueDependency)
-      .innerJoin(issue, eq(issue.id, issueDependency.dependsOnId))
-      .where(
-        and(
-          inArray(issueDependency.issueId, activeIds),
-          inArray(issue.status, ["triage", "open", "in_progress"]),
-        ),
-      )
-      .all()) {
-      blockedIds.add(b.issueId);
-    }
-  }
+  const blockedIds = blockedAmong(
+    db,
+    rows.map((r) => ({ ...r, id: r.issueId })),
+  );
 
   for (const r of rows) {
     const counts = result.get(r.projectId) ?? emptyWorkflowCounts();
@@ -427,21 +469,32 @@ export function projectWorkflowCounts(
   return result;
 }
 
-/** Loads all dependency edges whose `issueId` is in `issueIds`, with prerequisite metadata. */
-export function loadDependencyEdges(
+/** An item at the other end of a dependency, as its ref is made from it. */
+const refColumns = {
+  number: issue.number,
+  title: issue.title,
+  type: issue.type,
+  status: issue.status,
+  waitingOn: issue.waitingOn,
+  product: product.key,
+};
+
+/**
+ * All dependency edges whose `issueId` is in `issueIds`, in key order of the
+ * prerequisite, each telling whether `reached`, a condition on `issue`, holds
+ * for the prerequisite.
+ */
+const dependencyEdges = (
   db: Tx | Db,
   issueIds: readonly string[],
-  reachableIds: Set<string> | null,
-): WorkflowEdgeInput[] {
-  if (issueIds.length === 0) return [];
-  return db
+  reached: SQL | undefined,
+) =>
+  db
     .select({
       issueId: issueDependency.issueId,
       dependsOnId: issueDependency.dependsOnId,
-      number: issue.number,
-      title: issue.title,
-      status: issue.status,
-      product: product.key,
+      ...refColumns,
+      reachable: sql`${reached ?? sql`1`}`.mapWith(Boolean),
     })
     .from(issueDependency)
     .innerJoin(issue, eq(issue.id, issueDependency.dependsOnId))
@@ -449,13 +502,124 @@ export function loadDependencyEdges(
     .where(inArray(issueDependency.issueId, [...issueIds]))
     .orderBy(asc(product.key), asc(issue.number))
     .all()
-    .map((r) => ({
-      issueId: r.issueId,
-      dependsOnId: r.dependsOnId,
-      key: `${r.product}-${r.number}`,
-      title: r.title,
+    .map((r) => ({ ...r, key: `${r.product}-${r.number}` }));
+
+/**
+ * The dependencies of these items, none of them a note, by item id, in a fixed
+ * number of queries. Only items meeting `reached`, a condition on `issue`, are
+ * named; an unfinished prerequisite that doesn't is counted in `hiddenBlockers`.
+ */
+export function dependenciesOf(
+  db: Tx | Db,
+  itemIds: readonly string[],
+  reached: SQL | undefined,
+): Map<string, ItemDependencies> {
+  const out = new Map(itemIds.map((id) => [id, noDependencies()]));
+  if (itemIds.length === 0) return out;
+  const prerequisites = dependencyEdges(db, itemIds, reached);
+  const dependents = db
+    .select({
+      issueId: issueDependency.issueId,
+      dependsOnId: issueDependency.dependsOnId,
+      ...refColumns,
+    })
+    .from(issueDependency)
+    .innerJoin(issue, eq(issue.id, issueDependency.issueId))
+    .innerJoin(product, eq(product.id, issue.productId))
+    .where(and(inArray(issueDependency.dependsOnId, [...itemIds]), reached))
+    .orderBy(asc(product.key), asc(issue.number))
+    .all()
+    .map((r) => ({ ...r, key: `${r.product}-${r.number}` }));
+  const blocked = blockedAmong(db, [
+    ...prerequisites
+      .filter((r) => r.reachable)
+      .map((r) => ({ ...r, id: r.dependsOnId })),
+    ...dependents.map((r) => ({ ...r, id: r.issueId })),
+  ]);
+  const refOf = (
+    id: string,
+    r: (typeof dependents)[number],
+  ): DependencyRef => ({
+    key: r.key,
+    title: r.title,
+    type: r.type,
+    status: r.status,
+    product: r.product,
+    // null on a note alone, which no dependency joins
+    workflowState: deriveWorkflowState({
+      type: r.type,
       status: r.status,
-      product: r.product,
-      reachable: reachableIds === null || reachableIds.has(r.dependsOnId),
+      waitingOn: r.waitingOn,
+      unfinishedBlockerCount: blocked.has(id) ? 1 : 0,
+    }) as ItemWorkflowState,
+  });
+  for (const r of prerequisites) {
+    const entry = out.get(r.issueId) as ItemDependencies;
+    const blocking = isBlockingStatus(r.status);
+    if (!r.reachable) {
+      if (blocking) entry.hiddenBlockers += 1;
+      continue;
+    }
+    const ref = refOf(r.dependsOnId, r);
+    entry.dependsOn.push(ref);
+    if (blocking) entry.blockedBy.push(ref);
+  }
+  for (const r of dependents) {
+    out.get(r.dependsOnId)?.blocks.push(refOf(r.issueId, r));
+  }
+  return out;
+}
+
+/** The project's live workflow over its items meeting `reached`, a condition on `issue`. */
+export function projectWorkflow(
+  db: Tx | Db,
+  projectId: string,
+  reached: SQL | undefined,
+): ProjectWorkflow {
+  const nodes = db
+    .select({
+      id: issue.id,
+      number: issue.number,
+      title: issue.title,
+      type: issue.type,
+      product: product.key,
+      status: issue.status,
+      priority: issue.priority,
+      estimate: issue.estimate,
+      assignee: { id: actor.id, name: actor.displayName, kind: actor.kind },
+      waitingOn: issue.waitingOn,
+      ask: issue.ask,
+      waitingSince: issue.waitingSince,
+      position: projectItem.position,
+      joinedAt: projectItem.createdAt,
+    })
+    .from(projectItem)
+    .innerJoin(issue, eq(issue.id, projectItem.issueId))
+    .innerJoin(product, eq(product.id, issue.productId))
+    .leftJoin(actor, eq(actor.id, issue.assigneeId))
+    .where(
+      and(
+        eq(projectItem.projectId, projectId),
+        ne(issue.type, "note"),
+        inArray(issue.status, ["open", "in_progress", "done"]),
+        reached,
+      ),
+    )
+    .all()
+    .map((r) => ({
+      ...r,
+      key: `${r.product}-${r.number}`,
+      type: r.type as WorkflowNodeInput["type"],
+      status: r.status as WorkflowNodeInput["status"],
     }));
+  return buildProjectWorkflow(
+    nodes,
+    nodes.length === 0
+      ? []
+      : dependencyEdges(
+          db,
+          nodes.map((n) => n.id),
+          reached,
+        ),
+  );
 }

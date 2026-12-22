@@ -214,6 +214,10 @@ export const dependencyRefSchema = itemRefSchema
       description: "The key of the product the referenced item belongs to.",
       example: "TRL",
     }),
+    workflowState: itemWorkflowStateSchema.meta({
+      description:
+        "The referenced item's own workflowState, as reading it gives: blocked also when what blocks it is hidden from this key. Whom it waits on, and for what, is on the item itself.",
+    }),
   })
   .openapi("DependencyRef");
 
