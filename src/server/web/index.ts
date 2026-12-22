@@ -6,6 +6,7 @@ import type { Db } from "../db/client.js";
 import type { EventBus } from "../events/bus.js";
 import type { Service } from "../service/index.js";
 import { botAccessWebRoutes } from "./bot-access.js";
+import { botRoutes } from "./bots.js";
 import { createWebRouter, requireMember, requireOwnOrigin } from "./env.js";
 import { eventRoutes, type LiveStreams } from "./events.js";
 import { feedRoutes } from "./feed.js";
@@ -57,6 +58,7 @@ export function createWeb({
   web.route("/", searchRoutes(db));
   web.route("/", peopleRoutes(db, bus));
   web.route("/", messageRoutes(db, service));
+  web.route("/", botRoutes(db));
   web.route("/", eventRoutes(db, bus, auth, streams));
   return web;
 }

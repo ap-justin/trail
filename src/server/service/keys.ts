@@ -813,7 +813,7 @@ export type KeyListing = {
 };
 
 /** The products and projects of these keys' scopes, by key id; an unrestricted key has products null. */
-function scopesOf(
+export function scopesOf(
   tx: Tx | Db,
   keyIds: string[],
 ): Map<

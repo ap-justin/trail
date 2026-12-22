@@ -206,6 +206,12 @@ const matrix: [string, Call, Record<Viewer, number>][] = [
     { method: "GET", path: () => `/messages/${bot.actor.id}/${other.id}` },
     members(200, 404, 404),
   ],
+  ["GET /bots", { method: "GET", path: () => "/bots" }, members(200, 404, 404)],
+  [
+    "GET /bots/:id",
+    { method: "GET", path: () => `/bots/${bot.actor.id}` },
+    members(200, 404, 404),
+  ],
 ];
 
 describe.each(matrix)("%s", (_, call, expected) => {
