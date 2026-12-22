@@ -1,5 +1,5 @@
 import { CheckIcon, XIcon } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { ActorAvatar } from "@/components/actor";
 import {
   AppLink,
@@ -9,8 +9,8 @@ import {
 } from "@/components/app-link";
 import { modes, peers } from "@/components/bot-access-messaging";
 import { actionKeys, actions, levels } from "@/components/bot-access-scope";
-import { botCount } from "@/components/bots";
 import { RowTime } from "@/components/feed";
+import { byId } from "@/components/messages";
 import {
   EmptyState,
   ErrorState,
@@ -33,6 +33,7 @@ import type {
   WebBotContactView,
   WebBotPageView,
 } from "@/lib/api-types";
+import { counted } from "@/lib/counted";
 import type { Loadable } from "@/lib/loadable";
 import { paths } from "@/lib/paths";
 import { formatAbsolute } from "@/lib/time";
@@ -106,15 +107,19 @@ function BotHeader({
 }
 
 function SectionHeading({
+  id,
   children,
   note,
 }: {
+  id: string;
   children: string;
   note?: string;
 }) {
   return (
     <div className="flex flex-wrap items-baseline gap-x-2">
-      <h2 className="text-base font-semibold">{children}</h2>
+      <h2 id={id} className="text-base font-semibold">
+        {children}
+      </h2>
       {note && <span className="text-muted-foreground">{note}</span>}
     </div>
   );
@@ -287,8 +292,9 @@ function HandlerFact({ handler }: Pick<WebBotPageView, "handler">) {
 }
 
 /** Everything a bot's live keys allow together, read only. */
-export function CanDo({ page }: { page: WebBotPageView }) {
+function CanDo({ page }: { page: WebBotPageView }) {
   const { level, liveKeys, handler } = page;
+  const headingId = useId();
   const note = [
     level === "all" && levels.all,
     liveKeys > 1 && `${liveKeys} live keys combined`,
@@ -302,8 +308,10 @@ export function CanDo({ page }: { page: WebBotPageView }) {
     </>
   );
   return (
-    <section className="mt-8 lg:mt-9">
-      <SectionHeading note={note}>Can do</SectionHeading>
+    <section aria-labelledby={headingId} className="mt-8 lg:mt-9">
+      <SectionHeading id={headingId} note={note}>
+        Can do
+      </SectionHeading>
       {level === "none" && (
         <>
           <p className="mt-3.5">No access</p>
@@ -348,8 +356,6 @@ export function CanDo({ page }: { page: WebBotPageView }) {
 const FIRST_ROWS = 10;
 
 const count = (n: number) => n.toLocaleString("en-US");
-const counted = (n: number, noun: string) =>
-  `${count(n)} ${noun}${n === 1 ? "" : "s"}`;
 
 function MessagesLink({
   bot,
@@ -362,10 +368,9 @@ function MessagesLink({
   className?: string;
   children: string;
 }) {
-  const [a, b] = [bot.id, contact.bot.id].sort();
   return (
     <AppLink
-      href={paths.conversation(a as string, b as string)}
+      href={paths.conversation(...byId(bot.id, contact.bot.id))}
       aria-label={`${counted(contact.messages, "message")} between ${bot.name} and ${contact.bot.name}`}
       // over the row's own link
       className={cn(
@@ -508,13 +513,14 @@ function ContactsList({ bot, contacts, now }: ContactsProps) {
  * The bots this one has the most contact with, in the order given: ten, then the rest
  * once asked for. A table at 1440, a list below.
  */
-export function WorksWith({
+function WorksWith({
   bot,
   contacts,
 }: {
   bot: WebActorView;
   contacts: WebBotContactView[];
 }) {
+  const headingId = useId();
   const now = useMinuteClock(undefined);
   const [all, setAll] = useState(false);
   const lists = useRef<HTMLDivElement>(null);
@@ -536,8 +542,8 @@ export function WorksWith({
 
   if (contacts.length === 0)
     return (
-      <section className="mt-11">
-        <SectionHeading>Works with</SectionHeading>
+      <section aria-labelledby={headingId} className="mt-11">
+        <SectionHeading id={headingId}>Works with</SectionHeading>
         <EmptyState
           title="No bots yet"
           description={`Bots show up here once they and ${bot.name} work on the same item or write to each other.`}
@@ -551,8 +557,8 @@ export function WorksWith({
     contacts: all ? contacts : contacts.slice(0, FIRST_ROWS),
   };
   return (
-    <section className="mt-11">
-      <SectionHeading note={botCount(contacts.length)}>
+    <section aria-labelledby={headingId} className="mt-11">
+      <SectionHeading id={headingId} note={counted(contacts.length, "bot")}>
         Works with
       </SectionHeading>
       <p className="mt-1 mb-2 max-w-146 text-xs text-muted-foreground lg:mb-3">
