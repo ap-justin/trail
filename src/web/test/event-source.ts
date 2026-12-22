@@ -79,6 +79,11 @@ export class FakeEventSource extends EventTarget {
     this.deliver(new MessageEvent("waiting", { data }));
   }
 
+  /** The server's `workflow` event: a dependency or a project's order changed. It names neither. */
+  workflow() {
+    this.deliver(new MessageEvent("workflow", { data: "{}" }));
+  }
+
   reset() {
     this.deliver(new MessageEvent("reset", { data: "{}" }));
   }

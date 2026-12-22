@@ -1125,6 +1125,12 @@ export function createService({
     return { view, cipher: row.secretCipher };
   }
 
+  /** Whether the event changes what an item depends on or a project's step order. */
+  const movesWorkflow = (event: ActivityEvent) =>
+    event.action === "project.order_updated" ||
+    (event.subjectType === "issue" &&
+      "dependsOn" in (event.payload as Record<string, unknown>));
+
   /**
    * Runs `write` and the activity event it returns in one immediate
    * transaction, then publishes the committed event. `write` returns a null
@@ -1146,7 +1152,13 @@ export function createService({
       },
       { behavior: "immediate" },
     );
-    for (const event of events) bus.publish(event);
+    for (const event of events) {
+      bus.publish(event);
+      if (movesWorkflow(event)) {
+        const { productId, projectId } = event;
+        bus.publishWorkflow({ productId, projectId });
+      }
+    }
     return result;
   }
 

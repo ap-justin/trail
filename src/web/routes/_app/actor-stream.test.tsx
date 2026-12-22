@@ -126,6 +126,15 @@ describe("the shell's actor stream", () => {
     expect(reads.me).toBe(4);
   });
 
+  test("a workflow event reads the open item page again, and not /me", async () => {
+    const { reads, stream } = await openIssue();
+    stream.open();
+    await waitFor(() => expect(reads.me).toBe(2));
+    stream.workflow();
+    await waitFor(() => expect(reads.issue).toBe(2));
+    expect(reads.me).toBe(2);
+  });
+
   test("a re-mount after a retry reads nothing the feed's stream covered", async () => {
     const { reads, router, stream } = await openIssue();
     stream.open();

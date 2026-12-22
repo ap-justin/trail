@@ -6,8 +6,11 @@ import { feedStreamHeld, useFeedStreamHeld } from "@/lib/feed-stream-holds";
 import { isOffScreen, keys } from "@/lib/queries";
 import { RECONNECT_MS } from "@/lib/use-live-feed";
 
+const workflowPages = ["project", "projects", "product", "issue"];
+
 /**
- * Keeps every signed-in page's photos and bot titles current: an `only=actors` `/events`
+ * Keeps every signed-in page's photos and bot titles current, and has the pages that show
+ * a workflow read again when a dependency or a project's order changes: an `only=actors` `/events`
  * stream. The feed page's own stream carries those events too, so this one stays closed
  * while a feed page holds its own.
  */
@@ -15,7 +18,7 @@ export function useActorStream() {
   const queryClient = useQueryClient();
   const feedHeld = useFeedStreamHeld();
   const [attempt, setAttempt] = useState(0);
-  // `actor` events are never replayed: whatever changed between a drop and the next open
+  // these events are never replayed: whatever changed between a drop and the next open
   // only a read brings back. Cleared by the open that reads it, and by the feed taking over.
   const dropped = useRef(false);
   const everOpened = useRef(false);
@@ -39,6 +42,13 @@ export function useActorStream() {
         isOffScreen(query) && query.queryKey[0] !== keys.workingNow[0],
     });
     readEverything();
+  });
+  // the event names no item or project, so every page that shows workflow states is read again
+  const onWorkflow = useEffectEvent(() => {
+    void queryClient.invalidateQueries({
+      predicate: ({ queryKey: [page] }) =>
+        workflowPages.some((shown) => shown === page),
+    });
   });
   const recheckSession = useEffectEvent(() => {
     void queryClient.invalidateQueries({ queryKey: keys.me });
@@ -74,6 +84,7 @@ export function useActorStream() {
       onActor(JSON.parse((event as MessageEvent<string>).data) as ActorUpdate);
     });
     source.addEventListener("access", () => onAccess());
+    source.addEventListener("workflow", () => onWorkflow());
     return () => {
       source.close();
       clearTimeout(retry);
