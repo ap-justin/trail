@@ -15,6 +15,10 @@ import {
   projectStatusUpdate,
 } from "../db/schema.js";
 import { progressItems, projectProgress } from "../service/progress.js";
+import {
+  emptyWorkflowCounts,
+  projectWorkflowCounts,
+} from "../service/workflow.js";
 import { actorsById } from "./visible.js";
 
 type StatusUpdateRow = {
@@ -119,7 +123,7 @@ type ProjectRow = typeof project.$inferSelect;
 
 /**
  * These projects as a viewer of `visible` products sees them, in the order
- * given: only the visible products, and the open count over their items alone.
+ * given: only the visible products, and every count over their items alone.
  */
 export function projectSummaries(
   db: Db,
@@ -148,6 +152,11 @@ export function projectSummaries(
     db,
     ids,
     inArray(projectItem.productId, visible),
+  );
+  const workflowOf = projectWorkflowCounts(
+    db,
+    ids,
+    inArray(issue.productId, visible),
   );
   const open = db
     .select({ projectId: projectItem.projectId, n: sql<number>`count(*)` })
@@ -203,6 +212,8 @@ export function projectSummaries(
       itemsDone: progress.itemsDone,
       itemsInProgress: progress.itemsInProgress,
       itemsInScope: progress.itemsInScope,
+      triageCount: progress.itemsTriage,
+      workflowCounts: workflowOf.get(p.id) ?? emptyWorkflowCounts(),
       updatedAt: latestTime(p.updatedAt, update?.createdAt),
     };
   });

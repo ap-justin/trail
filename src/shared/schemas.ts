@@ -2344,6 +2344,13 @@ export const webProjectSchema = z.object({
     description:
       "progress.itemsInScope: open, in_progress and done items of the products the viewer sees; triage and canceled are outside it.",
   }),
+  triageCount: z.int().meta({
+    description: "progress.itemsTriage, of the products the viewer sees.",
+  }),
+  workflowCounts: workflowCountsSchema.meta({
+    description:
+      "The items in scope per workflow state, of the products the viewer sees; they add up to itemsInScope.",
+  }),
   updatedAt: timestamp.meta({
     description:
       "The latest of the project's own edit, an item added or removed, and a status update.",
@@ -2351,6 +2358,20 @@ export const webProjectSchema = z.object({
 });
 
 export const webProjectPageSchema = pageSchema(webProjectSchema);
+
+const webProjectWorkflowSchema = projectWorkflowSchema.extend({
+  steps: z.array(
+    projectWorkflowStepSchema.extend({
+      assignee: webActorSchema
+        .nullable()
+        .meta({ description: "Null: unassigned, which a todo never is." }),
+      hiddenBlockers: z.int().meta({
+        description:
+          "Unfinished prerequisites in products the viewer can't see; nothing else about them is served.",
+      }),
+    }),
+  ),
+});
 
 export const webProjectDetailSchema = webProjectSchema
   .extend({
@@ -2360,10 +2381,11 @@ export const webProjectDetailSchema = webProjectSchema
     }),
     progress: progressSchema,
     history: progressHistorySchema,
+    workflow: webProjectWorkflowSchema,
   })
   .meta({
     description:
-      "progress holds the numbers get_project gives a bot, over the products the viewer sees.",
+      "progress and workflow hold what get_project gives a bot, over the products the viewer sees.",
   });
 
 export const webProductDetailSchema = webProductSchema.extend({
@@ -2629,6 +2651,24 @@ export const webItemSchema = z.object({
   ...webWaitFields,
   waitingSetBy: webActorSchema.nullable().meta({
     description: "The bot that set the ask; null when it waits on nobody.",
+  }),
+  workflowState: itemWorkflowStateSchema.nullable().meta({
+    description: "The item's live workflow state; null on a note.",
+  }),
+  dependsOn: z.array(dependencyRefSchema).meta({
+    description:
+      "The prerequisites the viewer sees, finished or not, by key; empty on a note.",
+  }),
+  blockedBy: z.array(dependencyRefSchema).meta({
+    description: "Those of dependsOn in triage, open or in_progress.",
+  }),
+  blocks: z.array(dependencyRefSchema).meta({
+    description:
+      "The items depending on this one that the viewer sees, by key; empty on a note.",
+  }),
+  hiddenBlockers: z.int().meta({
+    description:
+      "Unfinished prerequisites in products the viewer can't see; nothing else about them is served.",
   }),
   about: z.array(webItemLinkSchema).meta({
     description:

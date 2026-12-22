@@ -39,7 +39,8 @@ import {
   projectHistory,
   projectProgress,
 } from "../service/progress.js";
-import { createWebRouter } from "./env.js";
+import { projectWorkflow } from "../service/workflow.js";
+import { createWebRouter, type Member } from "./env.js";
 import {
   itemCounts,
   itemFilters,
@@ -47,7 +48,12 @@ import {
   waitingOnOptions,
 } from "./items.js";
 import { projectSummaries, toStatusUpdates } from "./summaries.js";
-import { projectIdsAmong, visibleIds, visibleProject } from "./visible.js";
+import {
+  actorsById,
+  projectIdsAmong,
+  visibleIds,
+  visibleProject,
+} from "./visible.js";
 
 const slugParam = z.object({ slug: z.string().min(1).max(100) });
 
@@ -101,6 +107,30 @@ const listStatusUpdates = createRoute({
     ...notFound,
   },
 });
+
+/** The project's workflow over the items the viewer sees, its assignees as the web shows them. */
+function workflowView(
+  db: Db,
+  member: Member,
+  projectId: string,
+): WebProjectDetailView["workflow"] {
+  const { counts, steps } = projectWorkflow(
+    db,
+    projectId,
+    inArray(issue.productId, visibleIds(member)),
+  );
+  const actorOf = actorsById(
+    db,
+    steps.map((s) => s.assignee?.id ?? null),
+  );
+  return {
+    counts,
+    steps: steps.map((s) => ({
+      ...s,
+      assignee: s.assignee && actorOf(s.assignee.id),
+    })),
+  };
+}
 
 /** The filters a page was read under: its cursor pages only a list read under the same. */
 type ItemsFilters = {
@@ -225,6 +255,7 @@ export function projectRoutes(db: Db) {
         hiddenProducts: visible.products.length < n,
         progress: projectProgress(items, visible.products, found.targetDate),
         history: projectHistory(items),
+        workflow: workflowView(db, member, found.id),
       };
       return c.json(view, 200);
     })

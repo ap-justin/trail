@@ -276,6 +276,11 @@ export function issue(overrides: Partial<WebItemView> = {}): WebItemView {
     ask: null,
     waitingSince: null,
     waitingSetBy: null,
+    workflowState: "in_progress",
+    dependsOn: [],
+    blockedBy: [],
+    blocks: [],
+    hiddenBlockers: 0,
     about: [],
     notes: [],
     notesCount: { current: 0, archived: 0 },
@@ -439,6 +444,7 @@ export function note(overrides: Partial<WebItemView> = {}): WebItemView {
     links: [],
     assignee: null,
     creator: alpha,
+    workflowState: null,
     about: [
       {
         key: "TRL-14",
@@ -697,6 +703,14 @@ export function projectRow(
     itemsDone: 18,
     itemsInProgress: 3,
     itemsInScope: 31,
+    triageCount: 4,
+    workflowCounts: {
+      done: 18,
+      inProgress: 3,
+      ready: 6,
+      blocked: 3,
+      waitingOn: 1,
+    },
     updatedAt: "2026-11-11T09:12:00.000Z",
     ...overrides,
   };
@@ -705,9 +719,11 @@ export function projectRow(
 export function projectDetail(
   overrides: Partial<WebProjectDetailView> = {},
 ): WebProjectDetailView {
+  const row = projectRow();
   return {
-    ...projectRow(),
+    ...row,
     hiddenProducts: false,
+    workflow: { counts: row.workflowCounts, steps: [] },
     progress: {
       itemsInScope: 31,
       itemsDone: 18,
@@ -777,6 +793,14 @@ export const teamAccessRow = (): WebProjectView =>
     itemsDone: 6,
     itemsInProgress: 1,
     itemsInScope: 10,
+    triageCount: 2,
+    workflowCounts: {
+      done: 6,
+      inProgress: 1,
+      ready: 2,
+      blocked: 1,
+      waitingOn: 0,
+    },
   });
 
 /** TRL on its own page: a repo, an owner and two projects. */

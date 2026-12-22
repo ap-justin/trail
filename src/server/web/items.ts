@@ -42,6 +42,11 @@ import { isNoteStatus, type Service, waitingOnIs } from "../service/index.js";
 import { photoUrlOf } from "../service/photos.js";
 import { ITEM_NOTES_MAX } from "../service/validate.js";
 import { amongProducts } from "../service/visible.js";
+import {
+  dependenciesOf,
+  deriveWorkflowState,
+  noDependencies,
+} from "../service/workflow.js";
 import { timelineOf, waitOf } from "./entries.js";
 import { createWebRouter, type Member } from "./env.js";
 import { actingAs, actorsById, visibleIds, visibleProduct } from "./visible.js";
@@ -129,7 +134,7 @@ export function visibleItem(db: Db, member: Member, ref: string) {
 const nameOf = (actorOf: (id: string) => WebActorView, id: string | null) =>
   id === null ? null : { name: actorOf(id).name };
 
-/** The item `visibleItem` found, for display, with its projects, timeline and pull request states. */
+/** The item `visibleItem` found, for display, with its projects, dependencies, timeline and pull request states. */
 export function itemView(
   db: Db,
   service: Service,
@@ -157,6 +162,12 @@ export function itemView(
     row.filedForId,
     row.waitingSetBy,
   ]);
+  const dependencies =
+    dependenciesOf(
+      db,
+      row.type === "note" ? [] : [row.id],
+      amongProducts(issue.productId, visibleIds(member)),
+    ).get(row.id) ?? noDependencies();
   return {
     key,
     type: row.type,
@@ -179,6 +190,14 @@ export function itemView(
     completedAt: row.completedAt?.toISOString() ?? null,
     ...waitOf(row),
     waitingSetBy: row.waitingSetBy === null ? null : actorOf(row.waitingSetBy),
+    workflowState: deriveWorkflowState({
+      type: row.type,
+      status: row.status,
+      waitingOn: row.waitingOn,
+      unfinishedBlockerCount:
+        dependencies.blockedBy.length + dependencies.hiddenBlockers,
+    }),
+    ...dependencies,
     about:
       row.type === "note"
         ? linkedItems(
