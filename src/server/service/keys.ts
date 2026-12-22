@@ -21,6 +21,7 @@ import {
   webhookSubscription,
 } from "../db/schema.js";
 import { ConflictError, NotFoundError, ValidationError } from "./errors.js";
+import { clearActorPhoto, photoUrlOf, setActorPhoto } from "./photos.js";
 import type { Tx } from "./tx.js";
 import { validBotTitle } from "./validate.js";
 
@@ -592,6 +593,42 @@ export function setBotTitle(
       const bot = botByRef(tx, botRef, "only bots have titles");
       tx.update(actor).set({ title }).where(eq(actor.id, bot.id)).run();
       return { id: bot.id, oldTitle: bot.title, newTitle: title };
+    },
+    { behavior: "immediate" },
+  );
+}
+
+/**
+ * Sets a bot's photo as `setActorPhoto` does, or clears it with null; `botRef`
+ * finds the bot as `renameBot`'s does. People are refused: signing in with
+ * GitHub sets theirs.
+ */
+export function setBotPhoto(
+  db: Db,
+  botRef: string,
+  bytes: Uint8Array | null,
+): {
+  id: string;
+  name: string;
+  oldPhotoUrl: string | null;
+  newPhotoUrl: string | null;
+} {
+  return db.transaction(
+    (tx) => {
+      const bot = botByRef(
+        tx,
+        botRef,
+        "people's photos come from their GitHub sign-in",
+      );
+      const oldPhotoUrl = photoUrlOf(tx, bot.id);
+      if (bytes === null) clearActorPhoto(tx, bot.id);
+      else setActorPhoto(tx, bot.id, bytes);
+      return {
+        id: bot.id,
+        name: bot.displayName,
+        oldPhotoUrl,
+        newPhotoUrl: photoUrlOf(tx, bot.id),
+      };
     },
     { behavior: "immediate" },
   );

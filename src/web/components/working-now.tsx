@@ -13,7 +13,7 @@ export const WORKING_NOW_CAP = 4;
 export const WORKING_NOW_PHONE_CAP = 1;
 
 /**
- * The top of the feed: each bot at work as its square teal avatar, its name and the
+ * The top of the feed: each bot at work as its avatar, its name and the
  * item key (an hourglass after it while the item waits on someone), linking to the item. Four entries from lg, one below. Then "+N" for the
  * rest of `total`, which counts past the entries the server sends. Nothing at all while no bot has an item in progress.
  */

@@ -1,5 +1,5 @@
 // `pnpm trail <command>`: operator commands against DATABASE_PATH.
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -22,8 +22,10 @@ import {
   revokeKey,
   setBotHandler,
   setBotLabel,
+  setBotPhoto,
   setBotTitle,
 } from "./service/keys.js";
+import { PHOTO_MAX_BYTES, PHOTO_MAX_SIDE } from "./service/photos.js";
 import {
   clearProductOwner,
   listProductOwners,
@@ -52,6 +54,11 @@ const usage = `Usage:
   trail bot title <bot-id-label-or-name> --clear
                                    set a bot's title, 1 to ${BOT_TITLE_MAX} characters, shown
                                    beside its name; or remove it
+  trail bot photo <bot-id-label-or-name> <file>
+  trail bot photo <bot-id-label-or-name> --clear
+                                   set a bot's photo from a PNG, JPEG or WebP
+                                   file, or from stdin with -, at most ${PHOTO_MAX_BYTES / 1024} KB
+                                   and ${PHOTO_MAX_SIDE} x ${PHOTO_MAX_SIDE} pixels; or remove it
   trail bot label <bot-id-label-or-name> <agent-id>
   trail bot label <bot-id-label-or-name> --clear
                                    set a bot's label, unique among bots and
@@ -106,8 +113,8 @@ const usage = `Usage:
                       scope: with scoped peers, also these bots to start
                       messages to, by name, label or id, like ivy,tara
   --key-only          print only the key on stdout; the rest goes to stderr
-  --clear             bot title, bot label, bot handler, products set-owner:
-                      remove it instead of setting one
+  --clear             bot title, bot photo, bot label, bot handler,
+                      products set-owner: remove it instead of setting one
   --add-product <key>, --remove-product <key>, --add-project <slug>,
   --remove-project <slug>
                       key scope: the products and projects to add or take off;
@@ -693,6 +700,53 @@ const botTitle: Command<{ bot: string; title: string | null }> = {
   },
 };
 
+/** The file's bytes, or stdin's for `-`. */
+function readBytes(file: string): Buffer {
+  try {
+    return readFileSync(file === "-" ? 0 : file);
+  } catch (e) {
+    throw new Error(
+      `can't read ${file === "-" ? "stdin" : file}: ${(e as Error).message}`,
+    );
+  }
+}
+
+const botPhoto: Command<{ bot: string; file: string | null }> = {
+  flags: ["clear"],
+  parse(args, flags) {
+    if (args.length === 0)
+      throw new UsageError("missing <bot-id-label-or-name>");
+    if (args.length > 2) {
+      throw new UsageError(
+        `expected <bot-id-label-or-name> <file>, got ${args.length} arguments; quote a value containing spaces`,
+      );
+    }
+    const [bot, file] = args as [string, string | undefined];
+    if (flags.clear) {
+      if (file !== undefined) {
+        throw new UsageError("'bot photo --clear' takes no <file>");
+      }
+      return { bot, file: null };
+    }
+    if (file === undefined) {
+      throw new UsageError("missing <file>, or --clear to remove the photo");
+    }
+    return { bot, file };
+  },
+  run(db, { bot, file }, io) {
+    const set = setBotPhoto(db, bot, file === null ? null : readBytes(file));
+    if (set.oldPhotoUrl === null && set.newPhotoUrl === null) {
+      io.stdout.write(
+        `actor  ${set.id}\n${set.name} has no photo: nothing to clear\n`,
+      );
+      return;
+    }
+    io.stdout.write(
+      `actor  ${set.id}\nname   ${set.name}\nfrom   ${set.oldPhotoUrl ?? "-"}\nto     ${set.newPhotoUrl ?? "-"}\n`,
+    );
+  },
+};
+
 const botLabel: Command<{ bot: string; label: string | null }> = {
   flags: ["clear"],
   parse(args, flags) {
@@ -853,6 +907,7 @@ const commands: Record<string, Command<unknown> | undefined> = {
   "bot create": botCreate,
   "bot rename": botRename,
   "bot title": botTitle,
+  "bot photo": botPhoto,
   "bot label": botLabel,
   "bot handler": botHandler,
   "key create": keyCreate,

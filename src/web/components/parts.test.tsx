@@ -61,7 +61,7 @@ describe("ActorAvatar", () => {
   const photo = photoUrlFor("a-alpha", "3f");
 
   test.each(sizes)(
-    "%s: a photo sits over the initials in its kind's shape at its size",
+    "%s: a photo still loading sits over the initials in its kind's shape at its size",
     (size, sizeClass) => {
       const { container } = render(
         <>
@@ -92,13 +92,25 @@ describe("ActorAvatar", () => {
     },
   );
 
-  // no border of any kind: the shape and tinted ground alone mark a bot
   function expectNoBorder(avatar: Element | null | undefined) {
     expect(avatar?.className).not.toMatch(/(^|\s)border(-|\s|$)/);
   }
 
+  // the tile a bot's initials sit on
+  function expectTile(avatar: Element | null | undefined) {
+    expect(avatar).toHaveClass("rounded-md", "bg-bot-muted", "text-bot");
+    expectNoBorder(avatar);
+  }
+
+  // nothing drawn around the photo, and nothing that cuts into it
+  function expectBare(avatar: Element | null | undefined) {
+    expect(avatar?.className).not.toMatch(
+      /(^|\s)(rounded|bg|border|ring|shadow|outline|overflow)(-|\s|$)/,
+    );
+  }
+
   test.each(sizes)(
-    "%s: a bot's photo sits in a rounded square and a person's in a circle, neither with a border",
+    "%s: a bot's loaded photo has no container and is never cropped; a person's fills a circle",
     (size, sizeClass) => {
       const { container } = render(
         <>
@@ -114,48 +126,26 @@ describe("ActorAvatar", () => {
       );
       const [bot, human] = container.children;
       for (const img of container.querySelectorAll("img")) fireEvent.load(img);
-      expect(bot).toHaveClass(sizeClass, "rounded-md");
-      expectNoBorder(bot);
-      expect(human).toHaveClass(sizeClass, "rounded-full");
+      expect(bot).toHaveClass(sizeClass);
+      expectBare(bot);
+      expect(bot?.querySelector("img")).toHaveClass("object-contain");
+      expect(human).toHaveClass(sizeClass, "rounded-full", "overflow-hidden");
+      expect(human?.querySelector("img")).toHaveClass("object-cover");
       expectNoBorder(human);
     },
   );
 
-  test("a bot without a photo has no border; one whose loaded photo then fails drops the img and keeps none", () => {
-    const { container } = render(
-      <>
-        <ActorAvatar actor={{ name: "Alpha", kind: "bot", photoUrl: null }} />
-        <ActorAvatar actor={{ name: "Alpha", kind: "bot", photoUrl: photo }} />
-      </>,
-    );
-    const [bare, failing] = container.children;
-    expectNoBorder(bare);
-    const img = failing?.querySelector("img");
-    if (!img) throw new Error("no img");
-    // shown first, so only the error handler can take the photo away
-    fireEvent.load(img);
-    expect(img).not.toHaveClass("opacity-0");
-    expectNoBorder(failing);
-    fireEvent.error(img);
-    expect(failing?.querySelector("img")).toBeNull();
-    expectNoBorder(failing);
-    expect(failing).toHaveClass("bg-bot-muted", "text-bot");
-    expect(failing).toHaveTextContent("A");
-  });
-
-  test("a bot's avatar never has a border: loading, shown, after a new URL, after a failure", () => {
+  test("a bot's tile stays until its photo loads and comes back for a new URL or a failure", () => {
     const { container, rerender } = render(
       <ActorAvatar actor={{ name: "Alpha", kind: "bot", photoUrl: photo }} />,
     );
     const avatar = container.firstElementChild;
     const img = container.querySelector("img");
     if (!img) throw new Error("no img");
-    expectNoBorder(avatar);
-    expect(avatar).toHaveClass("bg-bot-muted", "text-bot");
+    expectTile(avatar);
     expect(avatar).toHaveTextContent("A");
-
     fireEvent.load(img);
-    expectNoBorder(avatar);
+    expectBare(avatar);
 
     rerender(
       <ActorAvatar
@@ -166,14 +156,18 @@ describe("ActorAvatar", () => {
         }}
       />,
     );
-    expectNoBorder(avatar);
+    expectTile(avatar);
+    expect(avatar).toHaveTextContent("A");
     const next = container.querySelector("img");
     if (!next) throw new Error("no img");
+    // shown first, so only the error handler can take the photo away
     fireEvent.load(next);
-    expectNoBorder(avatar);
+    expectBare(avatar);
 
     fireEvent.error(next);
-    expectNoBorder(avatar);
+    expect(container.querySelector("img")).toBeNull();
+    expectTile(avatar);
+    expect(avatar).toHaveTextContent("A");
   });
 
   test("a new photo URL gets a fresh img, so the old photo never paints over the initials", () => {
@@ -333,7 +327,8 @@ describe("ActorAvatar", () => {
         const avatar = container.firstElementChild;
         expect(avatar).not.toHaveTextContent(letters);
         expect(container.querySelector("img")).toHaveAttribute("src", photo);
-        expectNoBorder(avatar);
+        if (kind === "bot") expectBare(avatar);
+        else expect(avatar).toHaveClass("rounded-full", "bg-muted");
       },
     );
 

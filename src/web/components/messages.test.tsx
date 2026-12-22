@@ -100,7 +100,7 @@ describe("conversations list", () => {
     expect(inRow.getByText("Beta")).toBeInTheDocument();
     expect(inRow.getByText("Gamma")).toBeInTheDocument();
     expect(inRow.getByText("Release engineer")).toBeInTheDocument();
-    // the square avatar is the one bot mark: named, with no Bot word beside it
+    // the avatar is the one bot mark: named, with no Bot word beside it
     expect(inRow.getByRole("img", { name: "Beta, bot" })).toBeInTheDocument();
     expect(inRow.getByRole("img", { name: "Gamma, bot" })).toBeInTheDocument();
     expect(inRow.queryByText("Bot")).not.toBeInTheDocument();

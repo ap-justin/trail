@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { eq } from "drizzle-orm";
@@ -22,6 +22,8 @@ import {
   listKeys,
   resolveKey,
 } from "./service/keys.js";
+import { photoUrlOf, readActorPhoto, setActorPhoto } from "./service/photos.js";
+import { OTHER_PNG, PNG, TEXT, WEBP } from "./test-images.js";
 
 const dir = mkdtempSync(join(tmpdir(), "trail-cli-"));
 const DATABASE_PATH = join(dir, "trail.db");
@@ -1289,6 +1291,13 @@ test.each([
     ["bot", "title", "someone", "x", "--clear"],
   ],
   ["--clear on another command", ["bot", "rename", "a", "b", "--clear"]],
+  ["bot photo without a bot", ["bot", "photo"]],
+  ["bot photo without a file or --clear", ["bot", "photo", "someone"]],
+  [
+    "bot photo --clear with a file",
+    ["bot", "photo", "someone", "x.png", "--clear"],
+  ],
+  ["bot photo with two files", ["bot", "photo", "someone", "x.png", "y.png"]],
   ["bot label without a bot", ["bot", "label"]],
   ["bot label without a label or --clear", ["bot", "label", "someone"]],
   [
@@ -1541,6 +1550,107 @@ test("bot title refuses a person, an unknown bot and an ambiguous ref with exit 
       (a) => a.id === person.id,
     )?.title,
   ).toBeNull();
+});
+
+function imageFile(name: string, bytes: Uint8Array): string {
+  const path = join(dir, name);
+  writeFileSync(path, bytes);
+  return path;
+}
+
+/** The actor's photo URL and the bytes stored at it, both null without a photo. */
+const photoOf = (actorId: string) =>
+  withDb((db) => {
+    const url = photoUrlOf(db, actorId);
+    const hash = url?.split("/").at(-1) ?? "";
+    return { url, content: readActorPhoto(db, actorId, hash)?.content ?? null };
+  });
+
+test("bot photo stores the file's bytes, replaces them with another file's, then --clear removes them", () => {
+  const id = actorOf(
+    run("bot", "create", "Pictured Bot", "--label", "pictured-agent").stdout,
+  );
+  const first = run(
+    "bot",
+    "photo",
+    "pictured-agent",
+    imageFile("one.png", PNG),
+  );
+  expect(first.stderr).toBe("");
+  expect(first.code).toBe(0);
+  const one = photoOf(id);
+  expect(one.content).toEqual(Buffer.from(PNG));
+  expect(first.stdout).toBe(
+    `actor  ${id}\nname   Pictured Bot\nfrom   -\nto     ${one.url}\n`,
+  );
+
+  const second = run("bot", "photo", id, imageFile("two.webp", WEBP));
+  expect(second.code).toBe(0);
+  const two = photoOf(id);
+  expect(two.content).toEqual(Buffer.from(WEBP));
+  expect(second.stdout).toBe(
+    `actor  ${id}\nname   Pictured Bot\nfrom   ${one.url}\nto     ${two.url}\n`,
+  );
+
+  const cleared = run("bot", "photo", "PICTURED BOT", "--clear");
+  expect(cleared.stderr).toBe("");
+  expect(cleared.code).toBe(0);
+  expect(cleared.stdout).toBe(
+    `actor  ${id}\nname   Pictured Bot\nfrom   ${two.url}\nto     -\n`,
+  );
+  expect(photoOf(id)).toEqual({ url: null, content: null });
+
+  const again = run("bot", "photo", id, "--clear");
+  expect(again.code).toBe(0);
+  expect(again.stdout).toBe(
+    `actor  ${id}\nPictured Bot has no photo: nothing to clear\n`,
+  );
+});
+
+test("bot photo refuses a file it can't read or store with exit 1, keeping the photo the bot has", () => {
+  const id = actorOf(run("bot", "create", "Keeps Photo").stdout);
+  expect(run("bot", "photo", id, imageFile("kept.png", PNG)).code).toBe(0);
+  const before = photoOf(id);
+  const missing = join(dir, "no-such.png");
+  for (const [file, message] of [
+    [missing, `trail: can't read ${missing}: ENOENT`],
+    [dir, `trail: can't read ${dir}: EISDIR`],
+    [imageFile("notes.png", TEXT), "trail: the photo's bytes are not a PNG"],
+    [imageFile("empty.png", new Uint8Array()), "trail: the photo is empty"],
+    [
+      imageFile("large.png", new Uint8Array(256 * 1024 + 1)),
+      "trail: the photo is 262145 bytes, over the limit",
+    ],
+  ] as const) {
+    const { code, stdout, stderr } = run("bot", "photo", id, file);
+    expect(stderr.slice(0, message.length)).toBe(message);
+    expect(code).toBe(1);
+    expect(stdout).toBe("");
+  }
+  expect(photoOf(id)).toEqual(before);
+});
+
+test("bot photo refuses a person and an unknown bot with exit 1, setting or clearing", () => {
+  const person = withDb((db) =>
+    createHuman(db, { displayName: "Pictured Person" }),
+  );
+  withDb((db) => setActorPhoto(db, person.id, PNG));
+  const before = photoOf(person.id);
+  const file = imageFile("other.png", OTHER_PNG);
+  for (const last of [file, "--clear"]) {
+    const { code, stdout, stderr } = run("bot", "photo", person.id, last);
+    expect(code).toBe(1);
+    expect(stdout).toBe("");
+    expect(stderr).toBe(
+      `trail: ${person.id} is a person, not a bot: people's photos come from their GitHub sign-in\n`,
+    );
+    const unknown = run("bot", "photo", "agent-nobody", last);
+    expect(unknown.code).toBe(1);
+    expect(unknown.stderr).toMatch(
+      /^trail: no bot with id, label or name agent-nobody/,
+    );
+  }
+  expect(photoOf(person.id)).toEqual(before);
 });
 
 test.each([
@@ -1892,4 +2002,17 @@ test("the script wires the exit status and streams through to the process", () =
   expect([unknown.status, unknown.stdout]).toEqual([1, ""]);
   expect(spawn().status).toBe(2);
   // four cold tsx starts, serial, while other files run in parallel
+}, 30_000);
+
+test("bot photo reads the image from stdin when the file is -", () => {
+  const id = actorOf(run("bot", "create", "Piped Photo").stdout);
+  const cli = new URL("./cli.ts", import.meta.url).pathname;
+  const piped = spawnSync(
+    process.execPath,
+    ["--import", "tsx", cli, "bot", "photo", id, "-"],
+    { env: { ...process.env, DATABASE_PATH }, input: PNG },
+  );
+  expect(piped.stderr.toString()).toBe("");
+  expect(piped.status).toBe(0);
+  expect(photoOf(id).content).toEqual(Buffer.from(PNG));
 }, 30_000);
