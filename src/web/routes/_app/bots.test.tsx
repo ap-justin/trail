@@ -88,6 +88,18 @@ const fact = (label: string) => {
 };
 const facts = () =>
   [...document.querySelectorAll("dt")].map((term) => term.textContent);
+/** The exact times shown in an element, whose words depend on the clock. */
+const times = (element: Element) =>
+  [...element.querySelectorAll("time")].map((time) => time.dateTime);
+/** A bot's row in the contacts list that stands in for the table on a phone. */
+const contactItem = (name: string) => {
+  const item = screen
+    .getAllByRole("link", { name })
+    .map((link) => link.closest("li"))
+    .find((li) => li !== null);
+  if (!item) throw new Error(`${name} isn't in a list`);
+  return item;
+};
 
 afterEach(() => onlineManager.setOnline(true));
 
@@ -161,6 +173,7 @@ test("a row sums up what the bot reaches, whom it works with and when it was las
   expect(await row("Alpha")).toHaveTextContent(
     "TRL AAA BBB CCC DDD 2 more Works with Beta, Gamma, Delta 1 more",
   );
+  expect(times(await row("Alpha"))).toEqual(["2026-11-11T09:00:00.000Z"]);
   expect(await row("Gamma")).toHaveTextContent("Release engineer");
   expect(await row("Gamma")).toHaveTextContent(/All access Works with Beta$/);
   expect(await row("Beta")).toHaveTextContent(
@@ -222,6 +235,7 @@ test("search matches a bot's name, title, products and both kinds of project, an
     );
   }
   expect(screen.getByRole("status")).toHaveTextContent(/^1 bot$/);
+  expect(screen.getByText("1 bot", { ignore: "[role=status]" })).toBeVisible();
 
   // blank is no search
   await user.clear(field);
@@ -258,6 +272,7 @@ test("the access filter counts every bot, narrows the list and lives in the URL"
   await user.clear(await searchField());
   expect(listed()).toEqual(["Delta", "Epsilon"]);
   expect(screen.getByRole("status")).toHaveTextContent("2 bots");
+  expect(screen.getByText("2 bots", { ignore: "[role=status]" })).toBeVisible();
   expect(screen.getByRole("link", { name: "Bots 4" })).toBeVisible();
   await waitFor(() =>
     expect(router.state.location.search).toEqual({ access: "none" }),
@@ -353,7 +368,6 @@ test("the list can be retried, offline included, and focus goes to the page's he
   await waitFor(() => expect(asked).toBe(2));
   await screen.findByRole("alert");
 
-  onlineManager.setOnline(true);
   let answer = () => {};
   const answered = new Promise<void>((resolve) => {
     answer = resolve;
@@ -372,6 +386,11 @@ test("the list can be retried, offline included, and focus goes to the page's he
   expect(await searchField()).toBeEnabled();
   expect(document.activeElement?.tagName).toBe("H1");
   expect(document.activeElement).toHaveTextContent("People");
+
+  // back online, the list is read again by itself
+  serveBots([botRow(), botRow({ bot: beta })]);
+  onlineManager.setOnline(true);
+  await row("Beta");
 });
 
 test("a row opens the bot's page, and Back returns to the same search", async () => {
@@ -458,6 +477,8 @@ test("a bot's facts follow its level, its projects and its messaging", async () 
       actions: ["read"],
       messaging: { mode: "send", allBots: false, bots: [] },
     }),
+    // one Scoped key that names a project none of its products is in
+    keyProject: botPage({ bot: gamma, projects: [humanUi] }),
     nothingNamed: botPage({
       ...noReach,
       bot: bot("Delta"),
@@ -482,6 +503,7 @@ test("a bot's facts follow its level, its projects and its messaging", async () 
   for (const page of Object.values(pages)) serveBot(page);
   const { router } = renderApp("/people/bots/a-alpha");
   await screen.findByText("All access, 3 live keys combined");
+  expect(times(screen.getByRole("main"))).toEqual(["2026-11-11T09:00:00.000Z"]);
   expect(fact("Products")).toEqual(["All products", "trail TRL Owner"]);
   expect(fact("Projects")).toEqual(["All projects"]);
   expect(fact("Messaging")).toEqual(["Send · All bots"]);
@@ -503,6 +525,14 @@ test("a bot's facts follow its level, its projects and its messaging", async () 
     "Can view other products' items there, not comment on or change them.",
   );
   expect(fact("Messaging")).toEqual(["Send", "No bots listed"]);
+
+  await open("Gamma");
+  expect(facts().slice(0, 3)).toEqual([
+    "Products",
+    "Projects on its key",
+    "Actions",
+  ]);
+  expect(fact("Projects on its key")).toEqual(["Human UI launch"]);
 
   await open("Delta");
   expect(fact("Products")).toEqual(["None"]);
@@ -532,7 +562,11 @@ test("the bots it works with link to their pages and conversations, ten until th
   serveBot(
     botPage({
       worksWith: [
-        botContact({ messages: 1240, total: 1245 }),
+        botContact({
+          messages: 1240,
+          total: 1245,
+          lastAt: "2026-11-10T08:00:00.000Z",
+        }),
         ...Array.from({ length: 11 }, (_, i) =>
           botContact({ bot: bot(`Bot${i + 1}`) }),
         ),
@@ -552,7 +586,15 @@ test("the bots it works with link to their pages and conversations, ten until th
       worksWith: [botContact({ bot: alpha, messages: 1 })],
     }),
   );
-  renderApp("/people/bots/a-alpha");
+  serveBot(
+    botPage({
+      bot: gamma,
+      worksWith: Array.from({ length: 10 }, (_, i) =>
+        botContact({ bot: bot(`Bot${i + 1}`) }),
+      ),
+    }),
+  );
+  const { router } = renderApp("/people/bots/a-alpha");
   const table = await screen.findByRole("table");
   expect(screen.getByText("13 bots")).toBeVisible();
   expect(
@@ -560,16 +602,29 @@ test("the bots it works with link to their pages and conversations, ten until th
       .getAllByRole("columnheader")
       .map((header) => header.textContent),
   ).toEqual(["Bot", "Total", "Messages", "Items", "Comments", "Last contact"]);
-  expect(within(table).getByText("1,245")).toBeVisible();
-  expect(within(table).getByRole("link", { name: "Beta" })).toHaveAttribute(
-    "href",
-    "/people/bots/a-beta",
-  );
+  const first = within(table).getAllByRole("row")[1] as HTMLElement;
   expect(
-    within(table).getByRole("link", {
-      name: "1,240 messages between Alpha and Beta",
-    }),
-  ).toHaveAttribute("href", "/messages/a-alpha/a-beta");
+    within(first)
+      .getAllByRole("cell")
+      .slice(1, 5)
+      .map((cell) => cell.textContent),
+  ).toEqual(["1,245", "1,240", "2", "3"]);
+  expect(contactItem("Beta")).toHaveTextContent(
+    "Beta 1,245 1,240 messages 2 items 3 comments",
+  );
+  // the table's row, and the list's on a phone
+  for (const contact of [first, contactItem("Beta")]) {
+    expect(times(contact)).toEqual(["2026-11-10T08:00:00.000Z"]);
+    expect(within(contact).getByRole("link", { name: "Beta" })).toHaveAttribute(
+      "href",
+      "/people/bots/a-beta",
+    );
+    expect(
+      within(contact).getByRole("link", {
+        name: "1,240 messages between Alpha and Beta",
+      }),
+    ).toHaveAttribute("href", "/messages/a-alpha/a-beta");
+  }
   // the header row, then ten bots
   expect(within(table).getAllByRole("row")).toHaveLength(11);
 
@@ -582,6 +637,9 @@ test("the bots it works with link to their pages and conversations, ten until th
   // no messages, so no conversation to open
   const last = within(table).getAllByRole("row").at(-1) as HTMLElement;
   expect(within(last).getAllByRole("link")).toHaveLength(1);
+  // the list leaves out what they have none of
+  expect(contactItem("Gamma")).toHaveTextContent(/Gamma 1 1 item /);
+  expect(contactItem("Gamma")).not.toHaveTextContent(/message|comment/);
 
   await user.click(within(table).getByRole("link", { name: "Beta" }));
   await screen.findByRole("heading", { level: 1, name: "Beta" });
@@ -592,6 +650,15 @@ test("the bots it works with link to their pages and conversations, ten until th
       name: "1 message between Beta and Alpha",
     }),
   ).toHaveAttribute("href", "/messages/a-alpha/a-beta");
+
+  await router.navigate({ href: "/people/bots/a-gamma" });
+  await screen.findByRole("heading", { level: 1, name: "Gamma" });
+  expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(
+    11,
+  );
+  expect(
+    screen.queryByRole("button", { name: /^Show/ }),
+  ).not.toBeInTheDocument();
 });
 
 test("a bot that works with nobody yet says how others show up", async () => {
@@ -607,12 +674,14 @@ test("a bot that works with nobody yet says how others show up", async () => {
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
 });
 
-test("a bot's page can be retried, and says when there is no such bot", async () => {
+test("a bot's page can be retried, offline included, and says when there is no such bot", async () => {
   const user = userEvent.setup();
-  serveBot(botPage());
+  signedInAs("owner");
+  let asked = 0;
   server.use(
-    http.get("/api/web/bots/a-alpha", () => HttpResponse.error(), {
-      once: true,
+    http.get("/api/web/bots/a-alpha", () => {
+      asked++;
+      return HttpResponse.error();
     }),
     http.get("/api/web/bots/a-nobody", notFound),
   );
@@ -620,10 +689,22 @@ test("a bot's page can be retried, and says when there is no such bot", async ()
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Couldn't load this bot",
   );
+
+  onlineManager.setOnline(false);
+  await user.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(asked).toBe(2));
+  await screen.findByRole("alert");
+
+  serveBot(botPage());
   await user.click(screen.getByRole("button", { name: "Try again" }));
   expect(
     await screen.findByRole("heading", { level: 1, name: "Alpha" }),
   ).toHaveFocus();
+
+  // back online, the page is read again by itself
+  serveBot(botPage({ worksWith: [botContact()] }));
+  onlineManager.setOnline(true);
+  await screen.findByRole("table");
 
   await router.navigate({ href: "/people/bots/a-nobody" });
   await screen.findByRole("heading", { level: 1, name: "Page not found" });
