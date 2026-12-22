@@ -2793,6 +2793,110 @@ export const personSchema = z.object({
 
 export const peopleSchema = z.object({ items: z.array(personSchema) });
 
+export const webBotLevels = ["all", "scoped", "inbox", "none"] as const;
+
+const webBotProductSchema = webProductRefSchema.extend({
+  kind: productKindSchema,
+  owned: z.boolean().meta({ description: "The bot is the product's owner." }),
+});
+
+/** Where a bot's live keys reach together, on its list row and its page alike. */
+const webBotReach = {
+  bot: webActorSchema,
+  level: z.enum(webBotLevels).meta({
+    description:
+      "The widest any one live key has. all: every product, project and action. scoped: less than that. inbox: messaging only. none: no live key.",
+  }),
+  allProducts: z.boolean().meta({
+    description: "A live key reaches every product.",
+  }),
+  products: z.array(webBotProductSchema).meta({
+    description:
+      "The products its live keys list, the ones it owns first, then A to Z by key. With allProducts, only the ones it owns.",
+  }),
+  allProjects: z.boolean().meta({
+    description: "A live key reaches every project.",
+  }),
+  projects: z.array(webProjectRefSchema).meta({
+    description:
+      "The projects its live keys list, A to Z by name. Empty with allProjects.",
+  }),
+  productProjects: z.array(webProjectRefSchema).meta({
+    description:
+      "The projects it reaches only because they draw from one of its products, A to Z by name. Empty with allProjects.",
+  }),
+  lastActiveAt: timestamp.nullable().meta({
+    description:
+      "The later of its newest change and the newest message it sent; null when it has neither. Reads and received messages don't count.",
+  }),
+};
+
+export const webBotListSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        ...webBotReach,
+        worksWith: z.object({
+          total: z.int().meta({ description: "Every bot it works with." }),
+          top: z.array(z.string()).max(3).meta({
+            description: "The names of the ones it has the most contact with.",
+          }),
+        }),
+      }),
+    )
+    .meta({
+      description:
+        "Every bot, newest lastActiveAt first, then those with none; ties A to Z by name.",
+    }),
+});
+
+export const webBotContactSchema = z.object({
+  bot: webActorSchema,
+  messages: z.int().meta({ description: "Messages between the two." }),
+  items: z.int().meta({
+    description: "Items one created that are assigned to the other.",
+  }),
+  comments: z.int().meta({
+    description:
+      "Comments by one on an item the other created or is assigned to.",
+  }),
+  total: z.int().meta({ description: "messages, items and comments added." }),
+  lastAt: timestamp.meta({
+    description: "When the newest of the counted events happened.",
+  }),
+});
+
+export const webBotPageSchema = z.object({
+  ...webBotReach,
+  liveKeys: z.int().meta({ description: "Its keys that aren't revoked." }),
+  actions: z.array(z.enum(apiKeyActions)).meta({
+    description: "Every action a live key allows; empty for inbox and none.",
+  }),
+  messaging: z
+    .object({
+      mode: z.enum(messagingModes),
+      allBots: z.boolean(),
+      bots: z.array(z.string()).meta({
+        description:
+          "The names of the bots it may message, A to Z. Empty with allBots or mode off.",
+      }),
+    })
+    .meta({
+      description:
+        "The widest mode a live key has, and the widest reach in that mode. off without a live key.",
+    }),
+  wakes: z.boolean().meta({
+    description: "A new message wakes it: it has an unpaused inbox webhook.",
+  }),
+  handler: z.string().nullable().meta({
+    description: "The name of the person it works for; null for none.",
+  }),
+  worksWith: z.array(webBotContactSchema).meta({
+    description:
+      "The bots it shares an item or a comment with, or has traded messages with both ways: highest total first, then newest lastAt, then A to Z by name.",
+  }),
+});
+
 const webMessagePreview = {
   preview: z.string().meta({
     description: `The text's first ${MESSAGE_PREVIEW_CHARS} characters.`,
@@ -2950,6 +3054,11 @@ export const searchQuerySchema = z.object({
   }),
 });
 
+export type WebBotLevel = (typeof webBotLevels)[number];
+export type WebBotListView = z.infer<typeof webBotListSchema>;
+export type WebBotRowView = WebBotListView["items"][number];
+export type WebBotPageView = z.infer<typeof webBotPageSchema>;
+export type WebBotContactView = z.infer<typeof webBotContactSchema>;
 export type ViewerState = (typeof viewerStates)[number];
 export type MeView = z.infer<typeof meSchema>;
 export type WebActorView = z.infer<typeof webActorSchema>;

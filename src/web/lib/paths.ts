@@ -5,12 +5,15 @@ export const paths = {
   products: "/products",
   projects: "/projects",
   people: "/people",
+  bots: "/people/bots",
   serverInvites: "/people/invites",
   messages: "/messages",
   account: "/account",
   signIn: "/sign-in",
   product: (key: string) => `/products/${encodeURIComponent(key)}`,
   project: (slug: string) => `/projects/${encodeURIComponent(slug)}`,
+  /** A bot's page, by its id. */
+  bot: (id: string) => `/people/bots/${encodeURIComponent(id)}`,
   /** Bots `a` and `b`'s conversation, by their ids. */
   conversation: (a: string, b: string) =>
     `/messages/${encodeURIComponent(a)}/${encodeURIComponent(b)}`,

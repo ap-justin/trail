@@ -8,6 +8,8 @@ import type {
   PersonView,
   SearchView,
   ServerInviteView,
+  WebBotListView,
+  WebBotPageView,
   WebConversationPageView,
   WebItemListView,
   WebItemRowView,
@@ -221,6 +223,8 @@ export const api = {
     ),
   remove: (username: string) =>
     request<void>(web(`/people/${seg(username)}`), { method: "DELETE" }),
+  bots: () => request<WebBotListView>(web("/bots")),
+  bot: (id: string) => request<WebBotPageView>(web(`/bots/${seg(id)}`)),
   conversations: (cursor: string | null) =>
     request<WebConversationPageView>(
       web(`/messages${query({ cursor, limit: MESSAGES_PAGE })}`),
