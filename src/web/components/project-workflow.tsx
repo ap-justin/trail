@@ -215,7 +215,9 @@ function Blockers({ step }: { step: WorkflowStep }) {
             className="group/blocker relative flex max-w-full min-w-0 items-center rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-lg:min-h-11 max-lg:min-w-11"
           >
             <span className="flex min-w-0 items-baseline gap-1 rounded-sm bg-muted px-1.5 py-0.5 text-2xs ring-1 ring-border ring-inset group-hover/blocker:bg-accent">
-              <span className="font-mono text-foreground">{blocker.key}</span>
+              <span className="shrink-0 font-mono text-foreground">
+                {blocker.key}
+              </span>
               <span className="max-w-60 truncate max-lg:hidden">
                 {blocker.title}
               </span>
@@ -317,7 +319,7 @@ function StepRow({ step }: { step: WorkflowStep }) {
         {after.length + step.blocks.length > 0 && (
           <div className="contents text-xs lg:@2xl:col-start-4 lg:@2xl:flex lg:@2xl:flex-wrap lg:@2xl:gap-x-2.5 lg:@2xl:gap-y-1">
             {after.length > 0 && (
-              <span className="text-xs max-lg:hidden">
+              <span className="flex min-h-lh items-center text-xs max-lg:hidden">
                 {`After ${after.join(", ")}`}
               </span>
             )}{" "}
