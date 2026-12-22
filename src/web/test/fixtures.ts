@@ -4,6 +4,9 @@ import type {
   PersonView,
   ServerInviteView,
   WebActorView,
+  WebBotContactView,
+  WebBotPageView,
+  WebBotRowView,
   WebConversationView,
   WebItemListView,
   WebItemRefView,
@@ -1005,6 +1008,54 @@ export function serverInvite(
         scope: scope([]),
       },
     ],
+    ...overrides,
+  };
+}
+
+/** Alpha, a Scoped bot that owns trail, as a row on the Bots tab. */
+export function botRow(overrides: Partial<WebBotRowView> = {}): WebBotRowView {
+  return {
+    bot: alpha,
+    level: "scoped",
+    allProducts: false,
+    products: [{ ...trail, kind: "product", owned: true }],
+    allProjects: false,
+    projects: [],
+    productProjects: [],
+    lastActiveAt: "2026-11-11T09:00:00.000Z",
+    worksWith: { total: 1, top: ["Beta"] },
+    ...overrides,
+  };
+}
+
+/** Alpha's own page: one live key, every action but admin, and no other bot yet. */
+export function botPage(
+  overrides: Partial<WebBotPageView> = {},
+): WebBotPageView {
+  const { worksWith: _, ...reach } = botRow();
+  return {
+    ...reach,
+    liveKeys: 1,
+    actions: ["read", "issues", "comments", "status_updates"],
+    messaging: { mode: "send", allBots: true, bots: [] },
+    wakes: true,
+    handler: "Maya Chen",
+    worksWith: [],
+    ...overrides,
+  };
+}
+
+/** Beta's contact with the page's bot: 11 messages, 2 items and 3 comments. */
+export function botContact(
+  overrides: Partial<WebBotContactView> = {},
+): WebBotContactView {
+  return {
+    bot: beta,
+    messages: 11,
+    items: 2,
+    comments: 3,
+    total: 16,
+    lastAt: "2026-11-11T09:00:00.000Z",
     ...overrides,
   };
 }

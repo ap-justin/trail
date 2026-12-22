@@ -62,6 +62,14 @@ const projectsDrawingFrom = (db: Db, products: readonly string[]) =>
     .from(projectProduct)
     .where(inArray(projectProduct.productId, [...products]));
 
+/** The ids of the projects drawing from each product, by product id: `projectsDrawingFrom` for many bots in one read. */
+export function projectsPerProduct(db: Db): Map<string, string[]> {
+  const byProduct = new Map<string, string[]>();
+  for (const { productId, projectId } of db.select().from(projectProduct).all())
+    byProduct.set(productId, [...(byProduct.get(productId) ?? []), projectId]);
+  return byProduct;
+}
+
 /**
  * `column` holds the id of a project whose items the reach reaches: one it
  * lists, or with `implicitProjects` one drawing from its products. Null when

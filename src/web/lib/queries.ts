@@ -59,6 +59,8 @@ export const keys = {
   search: (q: string) => ["search", q] as const,
   botAccess: (id: string) => ["bot-access", id] as const,
   people: ["people"] as const,
+  bots: ["bots"] as const,
+  bot: (id: string) => ["bot", id] as const,
   serverInvites: ["server-invites"] as const,
   conversations: ["conversations"] as const,
   conversation: (a: string, b: string) => ["conversation", a, b] as const,
@@ -286,6 +288,27 @@ export const waitingOnYouQuery = queryOptions({
   // the feed's stream re-reads it on each `waiting` event, as it does Working now
   refetchOnWindowFocus: false,
 });
+
+// "always": a read made offline fails and can be tried again, rather than waiting out of
+// sight for the connection; it turns off the reread on reconnect, so that is set back on
+const botsNetwork = {
+  networkMode: "always",
+  refetchOnReconnect: true,
+} as const;
+
+/** Every bot with its reach, for the Bots tab and the count on it. */
+export const botsQuery = queryOptions({
+  queryKey: keys.bots,
+  queryFn: api.bots,
+  ...botsNetwork,
+});
+
+export const botQuery = (id: string) =>
+  queryOptions({
+    queryKey: keys.bot(id),
+    queryFn: () => api.bot(id),
+    ...botsNetwork,
+  });
 
 const nextCursor = (page: { nextCursor: string | null }) => page.nextCursor;
 

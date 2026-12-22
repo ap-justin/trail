@@ -46,6 +46,7 @@ import type {
   WebWaitingOnYouView,
   WebWorkingNowView,
 } from "@/lib/api-types";
+import { counted } from "@/lib/counted";
 import { paths } from "@/lib/paths";
 import {
   dayKey,
@@ -636,9 +637,9 @@ function sentenceFor(entry: EntryView): Sentence | null {
     case "product_imported": {
       // an import that only touched labels, status updates or the product row counts 0 of both
       const counts = [
-        entry.imported.issues > 0 && countOf(entry.imported.issues, "issue"),
+        entry.imported.issues > 0 && counted(entry.imported.issues, "issue"),
         entry.imported.comments > 0 &&
-          countOf(entry.imported.comments, "comment"),
+          counted(entry.imported.comments, "comment"),
       ].filter(Boolean);
       return {
         verb: muted("imported"),
@@ -684,9 +685,6 @@ function sentenceFor(entry: EntryView): Sentence | null {
       return null;
   }
 }
-
-const countOf = (n: number, noun: string) =>
-  `${n} ${noun}${n === 1 ? "" : "s"}`;
 
 export function RowTime({ iso, now }: { iso: string; now: Date }) {
   return (

@@ -74,7 +74,7 @@ const pairName = (bots: readonly [WebActorView, WebActorView]) =>
   `${bots[0].name} and ${bots[1].name}`;
 
 /** Two bots by id, the order the server gives `conversation.bots`, so a pair reads the same on the list and its page. */
-function byId<T extends { id: string } | string>(a: T, b: T): [T, T] {
+export function byId<T extends { id: string } | string>(a: T, b: T): [T, T] {
   const key = (x: T) => (typeof x === "string" ? x : x.id);
   return key(a) < key(b) ? [a, b] : [b, a];
 }

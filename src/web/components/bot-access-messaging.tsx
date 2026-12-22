@@ -19,7 +19,10 @@ import type {
 type Bot = RequestView["availableBots"][number];
 type Messaging = Scope["messaging"];
 export const modes = { off: "Off", reply_only: "Reply only", send: "Send" };
-const peers = { scoped: "Product owners and listed bots", all: "All bots" };
+export const peers = {
+  scoped: "Product owners and listed bots",
+  all: "All bots",
+};
 
 export function BotAvatar({
   name,
