@@ -30,7 +30,7 @@ const titlesIn = (scope: HTMLElement, title: string) =>
 
 /** A title is plain grey text: no fill, no edge, no pill. */
 function expectPlainTitle(title: HTMLElement) {
-  expect(title).toHaveClass("truncate", "text-muted-foreground");
+  expect(title).toHaveClass("text-muted-foreground");
   expect(title.className).not.toMatch(/\b(?:bg-|border|rounded)/);
 }
 
@@ -45,6 +45,7 @@ function expectNameThenTitle(scope: HTMLElement, name: string, title: string) {
   // one group, so they wrap together
   expect(titleEl.parentElement).toBe(nameEl.parentElement);
   expectPlainTitle(titleEl);
+  expect(titleEl).toHaveClass("truncate");
 }
 
 function renderFeed(overrides: Partial<FeedViewProps> = {}) {
@@ -88,6 +89,7 @@ describe("BotTitle", () => {
     const title = screen.getByTitle("Platform Engineer");
     expect(title).toHaveTextContent("Platform Engineer");
     expectPlainTitle(title);
+    expect(title).toHaveClass("truncate");
   });
 
   test("renders nothing for a bot without a title, an empty one, or a person", () => {
@@ -241,12 +243,13 @@ describe("issue", () => {
     },
   );
 
-  test("activity lines and comment headers carry it as plain text", () => {
+  test("a named activity entry carries it as plain text, in full", () => {
     renderIssue();
     for (const id of ["t1", "t2"]) {
       const titles = titlesIn(rowFor(id), "Platform Engineer");
       expect(titles).toHaveLength(1);
       expectPlainTitle(titles[0] as HTMLElement);
+      expect(titles[0]).not.toHaveClass("truncate");
     }
     expect(rowFor("t3").querySelector("[title]")).toBeNull();
   });

@@ -30,13 +30,16 @@ export function ActorBadge({
 
 /**
  * A bot's title as plain grey text after its name, ellipsized past its width with the
- * whole title in its tooltip. Nothing for a person or a bot without one.
+ * whole title in its tooltip; `wraps` runs it on as text instead. Nothing for a person or
+ * a bot without one.
  */
 export function BotTitle({
   actor,
+  wraps = false,
   className,
 }: {
   actor: Pick<WebActorView, "kind" | "title">;
+  wraps?: boolean;
   className?: string;
 }) {
   if (actor.kind !== "bot" || !actor.title) return null;
@@ -44,7 +47,8 @@ export function BotTitle({
     <span
       title={actor.title}
       className={cn(
-        "max-w-36 min-w-0 shrink-4 truncate text-xs font-normal text-muted-foreground lg:max-w-48",
+        "text-xs font-normal text-muted-foreground",
+        !wraps && "max-w-36 min-w-0 shrink-4 truncate lg:max-w-48",
         className,
       )}
     >
