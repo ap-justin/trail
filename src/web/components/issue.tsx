@@ -931,7 +931,7 @@ function Comment({ entry }: { entry: CommentEntry }) {
           aria-controls={bodyId}
           aria-label={`${action} of the comment by ${entry.actor.name}`}
           onClick={() => setOpen(!open)}
-          // below lg the margins give back most of what the 44px target adds to the 28px one
+          // below lg the margins cancel the height the 44px target adds to the 28px one
           className="-ml-1 flex h-11 w-fit items-center gap-1 rounded-sm px-1 font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring max-lg:-mt-1.5 max-lg:-mb-3 max-lg:focus-visible:-outline-offset-2 lg:mt-0.5 lg:h-7 lg:focus-visible:outline-offset-2"
         >
           {action}
@@ -969,8 +969,8 @@ const originalAuthor = (entry: EntryView) =>
 
 /**
  * Entries in the order given. One joins the entry before it when the author, the "originally
- * by" name and the minute shown are the same and it brings no second comment. The name comes
- * back when the author, that "originally by" name or the viewer's calendar day changes.
+ * by" name, the viewer's calendar day and the minute shown are the same and it brings no
+ * second comment. The name comes back when any of the first three changes.
  */
 function groupEntries(entries: EntryView[]): EntryGroup[] {
   const groups: EntryGroup[] = [];
