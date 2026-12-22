@@ -19,11 +19,13 @@ import { Route as SignInConfirmRouteImport } from './routes/sign-in_.confirm'
 import { Route as AppBotAccessIdRouteImport } from './routes/_app/bot-access.$id'
 import { Route as AppIssuesKeyRouteImport } from './routes/_app/issues/$key'
 import { Route as AppMessagesIndexRouteImport } from './routes/_app/messages/index'
+import { Route as AppPeopleBotsRouteImport } from './routes/_app/people_.bots'
 import { Route as AppPeopleInvitesRouteImport } from './routes/_app/people_.invites'
 import { Route as AppProductsIndexRouteImport } from './routes/_app/products/index'
 import { Route as AppProjectsIndexRouteImport } from './routes/_app/projects/index'
 import { Route as AppProjectsSlugRouteImport } from './routes/_app/projects/$slug'
 import { Route as AppMessagesABRouteImport } from './routes/_app/messages/$a.$b'
+import { Route as AppPeopleBotsIdRouteImport } from './routes/_app/people_.bots_.$id'
 import { Route as AppProductsKeyIndexRouteImport } from './routes/_app/products/$key/index'
 import { Route as AppProductsKeyNRouteImport } from './routes/_app/products/$key/$n'
 
@@ -76,6 +78,11 @@ const AppMessagesIndexRoute = AppMessagesIndexRouteImport.update({
   path: '/messages/',
   getParentRoute: () => AppRoute,
 } as any)
+const AppPeopleBotsRoute = AppPeopleBotsRouteImport.update({
+  id: '/people_/bots',
+  path: '/people/bots',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppPeopleInvitesRoute = AppPeopleInvitesRouteImport.update({
   id: '/people_/invites',
   path: '/people/invites',
@@ -101,6 +108,11 @@ const AppMessagesABRoute = AppMessagesABRouteImport.update({
   path: '/messages/$a/$b',
   getParentRoute: () => AppRoute,
 } as any)
+const AppPeopleBotsIdRoute = AppPeopleBotsIdRouteImport.update({
+  id: '/people_/bots_/$id',
+  path: '/people/bots/$id',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppProductsKeyIndexRoute = AppProductsKeyIndexRouteImport.update({
   id: '/products/$key/',
   path: '/products/$key/',
@@ -121,12 +133,14 @@ export interface FileRoutesByFullPath {
   '/sign-in/confirm': typeof SignInConfirmRoute
   '/bot-access/$id': typeof AppBotAccessIdRoute
   '/issues/$key': typeof AppIssuesKeyRoute
+  '/people/bots': typeof AppPeopleBotsRoute
   '/people/invites': typeof AppPeopleInvitesRoute
   '/projects/$slug': typeof AppProjectsSlugRoute
   '/messages/': typeof AppMessagesIndexRoute
   '/products/': typeof AppProductsIndexRoute
   '/projects/': typeof AppProjectsIndexRoute
   '/messages/$a/$b': typeof AppMessagesABRoute
+  '/people/bots/$id': typeof AppPeopleBotsIdRoute
   '/products/$key/$n': typeof AppProductsKeyNRoute
   '/products/$key/': typeof AppProductsKeyIndexRoute
 }
@@ -139,12 +153,14 @@ export interface FileRoutesByTo {
   '/': typeof AppIndexRoute
   '/bot-access/$id': typeof AppBotAccessIdRoute
   '/issues/$key': typeof AppIssuesKeyRoute
+  '/people/bots': typeof AppPeopleBotsRoute
   '/people/invites': typeof AppPeopleInvitesRoute
   '/projects/$slug': typeof AppProjectsSlugRoute
   '/messages': typeof AppMessagesIndexRoute
   '/products': typeof AppProductsIndexRoute
   '/projects': typeof AppProjectsIndexRoute
   '/messages/$a/$b': typeof AppMessagesABRoute
+  '/people/bots/$id': typeof AppPeopleBotsIdRoute
   '/products/$key/$n': typeof AppProductsKeyNRoute
   '/products/$key': typeof AppProductsKeyIndexRoute
 }
@@ -159,12 +175,14 @@ export interface FileRoutesById {
   '/_app/': typeof AppIndexRoute
   '/_app/bot-access/$id': typeof AppBotAccessIdRoute
   '/_app/issues/$key': typeof AppIssuesKeyRoute
+  '/_app/people_/bots': typeof AppPeopleBotsRoute
   '/_app/people_/invites': typeof AppPeopleInvitesRoute
   '/_app/projects/$slug': typeof AppProjectsSlugRoute
   '/_app/messages/': typeof AppMessagesIndexRoute
   '/_app/products/': typeof AppProductsIndexRoute
   '/_app/projects/': typeof AppProjectsIndexRoute
   '/_app/messages/$a/$b': typeof AppMessagesABRoute
+  '/_app/people_/bots_/$id': typeof AppPeopleBotsIdRoute
   '/_app/products/$key/$n': typeof AppProductsKeyNRoute
   '/_app/products/$key/': typeof AppProductsKeyIndexRoute
 }
@@ -179,12 +197,14 @@ export interface FileRouteTypes {
     | '/sign-in/confirm'
     | '/bot-access/$id'
     | '/issues/$key'
+    | '/people/bots'
     | '/people/invites'
     | '/projects/$slug'
     | '/messages/'
     | '/products/'
     | '/projects/'
     | '/messages/$a/$b'
+    | '/people/bots/$id'
     | '/products/$key/$n'
     | '/products/$key/'
   fileRoutesByTo: FileRoutesByTo
@@ -197,12 +217,14 @@ export interface FileRouteTypes {
     | '/'
     | '/bot-access/$id'
     | '/issues/$key'
+    | '/people/bots'
     | '/people/invites'
     | '/projects/$slug'
     | '/messages'
     | '/products'
     | '/projects'
     | '/messages/$a/$b'
+    | '/people/bots/$id'
     | '/products/$key/$n'
     | '/products/$key'
   id:
@@ -216,12 +238,14 @@ export interface FileRouteTypes {
     | '/_app/'
     | '/_app/bot-access/$id'
     | '/_app/issues/$key'
+    | '/_app/people_/bots'
     | '/_app/people_/invites'
     | '/_app/projects/$slug'
     | '/_app/messages/'
     | '/_app/products/'
     | '/_app/projects/'
     | '/_app/messages/$a/$b'
+    | '/_app/people_/bots_/$id'
     | '/_app/products/$key/$n'
     | '/_app/products/$key/'
   fileRoutesById: FileRoutesById
@@ -304,6 +328,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppMessagesIndexRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/people_/bots': {
+      id: '/_app/people_/bots'
+      path: '/people/bots'
+      fullPath: '/people/bots'
+      preLoaderRoute: typeof AppPeopleBotsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/people_/invites': {
       id: '/_app/people_/invites'
       path: '/people/invites'
@@ -339,6 +370,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppMessagesABRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/people_/bots_/$id': {
+      id: '/_app/people_/bots_/$id'
+      path: '/people/bots/$id'
+      fullPath: '/people/bots/$id'
+      preLoaderRoute: typeof AppPeopleBotsIdRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/products/$key/': {
       id: '/_app/products/$key/'
       path: '/products/$key'
@@ -363,12 +401,14 @@ interface AppRouteChildren {
   AppIndexRoute: typeof AppIndexRoute
   AppBotAccessIdRoute: typeof AppBotAccessIdRoute
   AppIssuesKeyRoute: typeof AppIssuesKeyRoute
+  AppPeopleBotsRoute: typeof AppPeopleBotsRoute
   AppPeopleInvitesRoute: typeof AppPeopleInvitesRoute
   AppProjectsSlugRoute: typeof AppProjectsSlugRoute
   AppMessagesIndexRoute: typeof AppMessagesIndexRoute
   AppProductsIndexRoute: typeof AppProductsIndexRoute
   AppProjectsIndexRoute: typeof AppProjectsIndexRoute
   AppMessagesABRoute: typeof AppMessagesABRoute
+  AppPeopleBotsIdRoute: typeof AppPeopleBotsIdRoute
   AppProductsKeyNRoute: typeof AppProductsKeyNRoute
   AppProductsKeyIndexRoute: typeof AppProductsKeyIndexRoute
 }
@@ -380,12 +420,14 @@ const AppRouteChildren: AppRouteChildren = {
   AppIndexRoute: AppIndexRoute,
   AppBotAccessIdRoute: AppBotAccessIdRoute,
   AppIssuesKeyRoute: AppIssuesKeyRoute,
+  AppPeopleBotsRoute: AppPeopleBotsRoute,
   AppPeopleInvitesRoute: AppPeopleInvitesRoute,
   AppProjectsSlugRoute: AppProjectsSlugRoute,
   AppMessagesIndexRoute: AppMessagesIndexRoute,
   AppProductsIndexRoute: AppProductsIndexRoute,
   AppProjectsIndexRoute: AppProjectsIndexRoute,
   AppMessagesABRoute: AppMessagesABRoute,
+  AppPeopleBotsIdRoute: AppPeopleBotsIdRoute,
   AppProductsKeyNRoute: AppProductsKeyNRoute,
   AppProductsKeyIndexRoute: AppProductsKeyIndexRoute,
 }

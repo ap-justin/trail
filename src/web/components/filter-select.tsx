@@ -47,6 +47,7 @@ export function FilterSelect<T extends string>({
   options,
   value,
   onChange,
+  disabled,
   className,
 }: {
   label: string;
@@ -60,6 +61,7 @@ export function FilterSelect<T extends string>({
   options: { value: T; label: string; before?: ReactNode; after?: ReactNode }[];
   value: T | null;
   onChange: (value: T | null) => void;
+  disabled?: boolean;
   /** On the chip's trigger. */
   className?: string;
 }) {
@@ -74,7 +76,12 @@ export function FilterSelect<T extends string>({
     items.find((item) => item.value === chosen);
   const leadShown = chipLead !== undefined && !!chosenItem(value)?.value;
   return (
-    <Select items={items} value={value} onValueChange={onChange}>
+    <Select
+      items={items}
+      value={value}
+      onValueChange={onChange}
+      disabled={disabled}
+    >
       {fieldLabel ? (
         <div className="flex flex-col gap-1.5">
           <SelectPrimitive.Label className="w-fit font-medium">
