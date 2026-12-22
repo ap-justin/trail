@@ -1033,7 +1033,7 @@ function EntryGroupItem({
           <ActorAvatar
             actor={first.actor}
             size="xs"
-            className="max-lg:mt-px lg:size-5"
+            className="mt-px @xl:mt-0 @xl:size-5"
           />
           <p className="min-w-0 wrap-anywhere">
             {/* the gap trails each piece, so one that wraps starts flush with the name */}
@@ -1052,7 +1052,10 @@ function EntryGroupItem({
           </p>
         </div>
       ) : (
-        <span className="sr-only">{first.actor.name}</span>
+        <span className="sr-only">
+          {first.actor.name}
+          {source && ` originally by ${source}`}
+        </span>
       )}{" "}
       <time
         dateTime={first.createdAt}

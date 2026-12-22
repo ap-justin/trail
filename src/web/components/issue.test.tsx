@@ -31,6 +31,7 @@ import {
   issue,
   maya,
   note,
+  statusEntry,
   teamAccess,
   todo,
   trail,
@@ -425,6 +426,40 @@ describe("long comments", () => {
     expect(document.querySelector(".max-h-\\[4lh\\]")).toBeNull();
   });
 
+  test("a change sharing a comment's entry stays outside its clip and its line count", () => {
+    const when = "2026-11-10T10:00:00.000Z";
+    const renderWithChange = (lines: number) =>
+      renderIssue({
+        issue: {
+          status: "ready",
+          data: issue({
+            timeline: [
+              commentEntry("c", when, {
+                comment: {
+                  id: "cc",
+                  body: paragraphs(lines),
+                  sourceAuthor: null,
+                },
+              }),
+              statusEntry("s", when),
+            ],
+          }),
+        },
+      });
+    renderWithChange(6);
+    const button = screen.getByRole("button", { name: /^Show more/ });
+    const body = document.getElementById(
+      button.getAttribute("aria-controls") ?? "",
+    );
+    const change = document.querySelector('[data-entry-id="s"]');
+    expect(body).toHaveClass("max-h-[4lh]");
+    expect(change).toHaveTextContent("changed status from In progress to Done");
+    expect(body?.contains(change)).toBe(false);
+    cleanup();
+    renderWithChange(5);
+    expect(screen.queryByRole("button", { name: /^Show / })).toBeNull();
+  });
+
   test("a body a fraction of a pixel under 6 lines still counts as 6", () => {
     subpixel = -0.4;
     renderComments(paragraphs(6));
@@ -685,13 +720,46 @@ describe("timeline", () => {
     }
   });
 
-  test("comments and changes both read as plain text, with the change in words", () => {
+  test("a comment shows its body and a change reads in words", () => {
     renderIssue();
     const [created, priority, comment, status] = entries();
     expect(created).toHaveTextContent("filed this issue");
     expect(priority).toHaveTextContent("set priority to High");
     expect(comment).toHaveTextContent("Owner only for invites.");
     expect(status).toHaveTextContent("changed status from Open to In progress");
+  });
+
+  test("a label change names every label added and removed", () => {
+    renderIssue({
+      issue: {
+        status: "ready",
+        data: issue({
+          timeline: [
+            {
+              kind: "labels_changed",
+              id: "labels",
+              createdAt: "2026-11-09T14:03:00.000Z",
+              actor: alpha,
+              product: trail,
+              project: null,
+              item: {
+                key: "TRL-14",
+                title: "Team access",
+                type: "issue",
+                waitingOn: null,
+                ask: null,
+                waitingSince: null,
+              },
+              added: ["auth", "ui"],
+              removed: ["bug"],
+            },
+          ],
+        }),
+      },
+    });
+    expect(entries()[0]).toHaveTextContent(
+      "added labels auth ui removed labels bug",
+    );
   });
 
   test("accepting an issue reads as a change from Triage, not Open to Open", () => {
@@ -842,14 +910,30 @@ describe("timeline grouping", () => {
       { ids: ["b"], named: true, times: 1 },
       { ids: ["c"], named: true, times: 1 },
     ]);
+    const authors = groups.map(({ li }) =>
+      within(li)
+        .getByRole("img", { name: /, (bot|person)$/ })
+        .getAttribute("aria-label"),
+    );
+    expect(authors).toEqual(["Alpha, bot", "Beta, bot", "Alpha, bot"]);
   });
 
-  test("the name comes back on a new day by the viewer's clock", () => {
-    const groups = timelineOf(
-      priority("late", at(9, 23, 59)),
-      priority("early", at(10, 0, 0)),
+  test("the name comes back on a new day by the viewer's clock, not UTC's", () => {
+    vi.stubEnv("TZ", "Asia/Kolkata");
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const midnight = timelineOf(
+      priority("late", "2026-11-09T18:29:00.000Z"),
+      priority("early", "2026-11-09T18:30:00.000Z"),
     );
-    expect(groups.map((g) => g.named)).toEqual([true, true]);
+    expect(midnight.map((g) => g.named)).toEqual([true, true]);
+    cleanup();
+    const midnightInUtc = timelineOf(
+      priority("before", "2026-11-09T23:59:00.000Z"),
+      priority("after", "2026-11-10T00:01:00.000Z"),
+    );
+    expect(midnightInUtc.map((g) => g.named)).toEqual([true, false]);
   });
 
   test("the same minute a year apart is two named entries, though both times read alike", () => {
@@ -878,6 +962,26 @@ describe("timeline grouping", () => {
       { ids: ["after"], named: true, times: 1 },
     ]);
     expect(groups[1]?.li).toHaveTextContent("originally by Jordan");
+  });
+
+  test("a later imported comment that shows no name still tells a screen reader who wrote it", () => {
+    const imported = (id: string, createdAt: string) =>
+      commentEntry(id, createdAt, {
+        comment: {
+          id: `c-${id}`,
+          body: "From before.",
+          sourceAuthor: "Jordan",
+        },
+      });
+    const [, later] = timelineOf(
+      imported("old1", at(9, 10, 5)),
+      imported("old2", at(9, 11, 0)),
+    );
+    if (!later) throw new Error("no second entry");
+    expect(later.named).toBe(false);
+    expect(
+      within(later.li).getByText("Alpha originally by Jordan"),
+    ).toHaveClass("sr-only");
   });
 
   test("a kind the page has no words for leaves no empty entry and parts nothing", () => {
@@ -1497,6 +1601,7 @@ test("an assignment line shows the assignee's avatar before their name", () => {
   });
   const line = document.querySelector<HTMLElement>('[data-entry-id="assign"]');
   if (!line) throw new Error("no assignment line");
+  expect(line).toHaveTextContent("assigned this to A Alpha");
   const avatar = within(line).getByRole("img", { name: "Alpha, bot" });
   const name = within(line).getByText("Alpha");
   expect(
