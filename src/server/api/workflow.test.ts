@@ -52,7 +52,6 @@ test("item dependencies derive workflowState, block/unblock on done and canceled
   const c = await addTodo("WFA", "Step C", { dependsOn: [b.key] });
   expect(c.workflowState).toBe("blocked");
 
-  // self-dependency refused
   const selfRes = await request("PATCH", `/api/v1/items/${a.key}`, {
     json: { addDependsOn: [a.key] },
   });
@@ -61,7 +60,6 @@ test("item dependencies derive workflowState, block/unblock on done and canceled
     /cannot depend on itself/,
   );
 
-  // 3-node transitive cycle A -> C -> B -> A refused with cycle path
   const cycleRes = await request("PATCH", `/api/v1/items/${a.key}`, {
     json: { addDependsOn: [c.key] },
   });
@@ -72,13 +70,11 @@ test("item dependencies derive workflowState, block/unblock on done and canceled
     ),
   );
 
-  // A shows it blocks B
   const aRead = (await (
     await request("GET", `/api/v1/items/${a.key}`)
   ).json()) as Body;
   expect(aRead.blocks.map((x: Body) => x.key)).toEqual([b.key]);
 
-  // Completing A makes B ready while C stays blocked by B
   const doneA = await request("PATCH", `/api/v1/items/${a.key}`, {
     json: { status: "done" },
   });
@@ -92,7 +88,6 @@ test("item dependencies derive workflowState, block/unblock on done and canceled
   expect(bAfterA.dependsOn.map((d: Body) => d.key)).toEqual([a.key]);
   expect(bAfterA.blockedBy).toEqual([]);
 
-  // Canceling B unblocks C
   await request("PATCH", `/api/v1/items/${b.key}`, {
     json: { status: "canceled" },
   });
@@ -123,14 +118,12 @@ test("notes refuse dependencies and converting an item to a note clears both dir
   ).json()) as Body;
   expect(note.workflowState).toBeNull();
 
-  // work cannot depend on a note
   const depNote = await request("PATCH", `/api/v1/items/${work.key}`, {
     json: { addDependsOn: [note.key] },
   });
   expect(depNote.status).toBe(422);
   expect(((await depNote.json()) as Body).error.message).toMatch(/is a note/);
 
-  // convert a blocker into a note -> clears both incoming and outgoing dependencies
   const downstream = await addTodo("WFA", "Downstream", {
     dependsOn: [work.key],
   });
@@ -304,7 +297,7 @@ test("project workflow computes stages, step ordering, counts, ready filter, and
   });
   expect(addRes.status).toBe(200);
 
-  // Explicit reorder: put s5 first, then s1, s2, s3, s4
+  // s4 is left out, so its position comes after the ones named
   const orderRes = await request("PUT", `/api/v1/projects/${proj.slug}/order`, {
     json: { items: [s5.key, s1.key, s2.key, s3.key] },
   });
@@ -343,7 +336,6 @@ test("project workflow computes stages, step ordering, counts, ready filter, and
   ).json()) as Body;
   expect(read.workflow).toEqual(ordered.workflow);
 
-  // list_items?project=live-flow&ready=true returns only s3
   const readyRes = await request(
     "GET",
     `/api/v1/items?project=${proj.slug}&ready=true`,
@@ -373,7 +365,6 @@ test("project workflow computes stages, step ordering, counts, ready filter, and
     ).toEqual([[item.key, state]]);
   }
 
-  // Scoped bot that sees only WFA sees sBlockedByHidden as blocked by a hidden blocker
   const scopedBot = createBot(db, "wfa-only", {
     scope: { products: [prodA.key] },
   });
@@ -419,7 +410,6 @@ test("POST /projects/:slug/status-updates stays 201 for compatibility and return
   expect(body.body).toBe("legacy update");
   expect(body.deprecated).toMatch(/deprecated.*dependsOn.*waiting_on/i);
 
-  // product status updates remain un-deprecated
   const prodRes = await request(
     "POST",
     `/api/v1/products/${prodB.key}/status-updates`,

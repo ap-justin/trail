@@ -294,8 +294,7 @@ export const projectWorkflowStepSchema = z
         "Reachable unfinished prerequisites currently blocking this step (intra-project or external).",
     }),
     hiddenBlockers: z.int().meta({
-      description:
-        "Count of unfinished prerequisites in products this key cannot reach.",
+      description: "Count of unfinished prerequisites this key cannot reach.",
     }),
     blocks: z.array(z.string()).meta({
       description:
@@ -418,7 +417,7 @@ export const issueSchema = z
     }),
     hiddenBlockers: z.int().meta({
       description:
-        "Count of unfinished prerequisites in products this key cannot reach; when above 0 the item is blocked even if blockedBy is empty.",
+        "Count of unfinished prerequisites this key cannot reach; when above 0 the item is blocked even if blockedBy is empty.",
     }),
     about: z.array(itemRefSchema).optional().meta({
       description:

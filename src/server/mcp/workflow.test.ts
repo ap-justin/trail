@@ -68,7 +68,6 @@ test("MCP tools manage item dependencies, ready queries, project ordering and li
     third.key,
   ]);
 
-  // Complete first -> second becomes ready
   await call(client, "update_item", { item: first.key, status: "done" });
   const readyAfter = (await call(client, "list_items", {
     project: proj.slug,

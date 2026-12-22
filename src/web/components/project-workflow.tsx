@@ -411,7 +411,7 @@ function FinishedStages({
   );
 }
 
-/** A stage still in play: its open steps, then its done ones folded under them. */
+/** A stage with its rows shown; `foldDone` folds its done steps under the others. */
 function OpenStage({
   stage,
   size,

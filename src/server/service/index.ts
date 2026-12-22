@@ -256,7 +256,7 @@ export type Issue = IssueRow & {
   blockedBy: DependencyRef[];
   /** Reachable downstream items that depend on this item, in key order. */
   blocks: DependencyRef[];
-  /** Count of unfinished prerequisites in products the caller cannot reach. */
+  /** Count of unfinished prerequisites the caller cannot reach. */
   hiddenBlockers: number;
 };
 
@@ -349,7 +349,7 @@ export type ProjectView = ProjectRow & {
   latestStatusUpdate: (StatusUpdate & { author: ActorRef }) | null;
   /** On a project read (get_project) only, over the same items as `counts`. */
   progress?: ProjectProgress;
-  /** On a project read (get_project) only, its live execution workflow. */
+  /** On a project read or reorder only, its live execution workflow. */
   workflow?: ProjectWorkflow;
 };
 
