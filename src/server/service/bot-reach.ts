@@ -22,6 +22,7 @@ import {
   scopesOf,
 } from "./keys.js";
 import { projectsPerProduct } from "./visible.js";
+import { deliveryKey } from "./webhooks.js";
 
 /** Where a bot's live keys reach together. */
 type BotReach = Omit<WebBotRowView, "bot" | "lastActiveAt" | "worksWith">;
@@ -169,10 +170,10 @@ export function messagingOf(
   return { mode, allBots: false, bots };
 }
 
-/** The bot has an unpaused inbox webhook, so a new message wakes it. */
+/** The bot has an unpaused inbox webhook with a key to send on, so a new message wakes it. */
 export const wakesOnMessage = (db: Db, botId: string): boolean =>
   db
-    .select({ id: webhookSubscription.id })
+    .select()
     .from(webhookSubscription)
     .where(
       and(
@@ -181,5 +182,5 @@ export const wakesOnMessage = (db: Db, botId: string): boolean =>
         isNull(webhookSubscription.pausedAt),
       ),
     )
-    .limit(1)
-    .get() !== undefined;
+    .all()
+    .some((sub) => "keyId" in deliveryKey(db, sub, null));

@@ -5,6 +5,7 @@ import { syncEmailActor } from "../auth/identity.js";
 import {
   activityEvent,
   actor,
+  apiKey,
   comment,
   issue,
   message,
@@ -160,13 +161,17 @@ function addComment(
 function addWebhook(
   bot: Bot,
   kind: "activity" | "inbox",
-  pausedAt: Date | null = null,
+  {
+    pausedAt = null,
+    apiKeyId = null,
+  }: { pausedAt?: Date | null; apiKeyId?: string | null } = {},
 ) {
   db.insert(webhookSubscription)
     .values({
       actorId: bot.actor.id,
       kind,
       pausedAt,
+      apiKeyId,
       url: `https://example.com/${randomUUID()}`,
       secretCipher: "sealed",
     })
@@ -444,13 +449,29 @@ test("bots sort by their newest change or sent message, those with neither last,
   expect((await page(quietB)).lastActiveAt).toBeNull();
 });
 
-test("only an unpaused inbox webhook wakes a bot", async () => {
+test("only an unpaused inbox webhook wakes a bot, while the key it sends on is live", async () => {
   const bot = addBot("sleeper");
+  const wakes = async () => (await page(bot)).wakes;
+  const recorded = createKey(db, bot.actor.id);
+  const { id: apiKeyId } = db
+    .select({ id: apiKey.id })
+    .from(apiKey)
+    .where(eq(apiKey.prefix, prefixOf(recorded)))
+    .get() as { id: string };
   addWebhook(bot, "activity");
-  addWebhook(bot, "inbox", at(1));
-  expect((await page(bot)).wakes).toBe(false);
+  addWebhook(bot, "inbox", { pausedAt: at(1) });
+  expect(await wakes()).toBe(false);
+
+  addWebhook(bot, "inbox", { apiKeyId });
+  expect(await wakes()).toBe(true);
+  revokeKey(db, prefixOf(recorded));
+  expect(await wakes()).toBe(false);
+
+  // with no key recorded, any live key of the bot's sends it
   addWebhook(bot, "inbox");
-  expect((await page(bot)).wakes).toBe(true);
+  expect(await wakes()).toBe(true);
+  revokeKey(db, prefixOf(bot));
+  expect(await wakes()).toBe(false);
 });
 
 test("a bot's handler is named without their address", async () => {

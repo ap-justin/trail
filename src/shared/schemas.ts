@@ -2886,7 +2886,8 @@ export const webBotPageSchema = z.object({
         "The widest mode a live key has, and the widest reach in that mode. off without a live key.",
     }),
   wakes: z.boolean().meta({
-    description: "A new message wakes it: it has an unpaused inbox webhook.",
+    description:
+      "A new message wakes it: it has an unpaused inbox webhook with a live key to send on.",
   }),
   handler: z.string().nullable().meta({
     description: "The name of the person it works for; null for none.",
