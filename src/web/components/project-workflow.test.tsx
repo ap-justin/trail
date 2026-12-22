@@ -291,6 +291,32 @@ describe("the workflow", () => {
     expect(row).toHaveTextContent("After TRL-2");
   });
 
+  test("a blocker still in triage says so, not that it is outside the project", () => {
+    renderPage(
+      projectOf([
+        workflowStep({
+          workflowState: "blocked",
+          dependsOn: ["TRL-12"],
+          blockedBy: [
+            {
+              key: "TRL-12",
+              title: "Name the states",
+              status: "triage",
+              product: trail.key,
+              inProject: false,
+            },
+          ],
+        }),
+      ]),
+    );
+    const row = rowOf("TRL-40 Read steps from the project");
+    const blocker = within(row).getByRole("link", {
+      name: "TRL-12 Name the states",
+    });
+    expect(blocker.parentElement).toHaveTextContent(/in triage$/);
+    expect(row).not.toHaveTextContent("outside this project");
+  });
+
   test("a step held only by hidden items says so without a link", () => {
     renderPage(
       projectOf([
@@ -329,6 +355,19 @@ describe("workflow filters", () => {
     await user.click(
       within(stateFilter()).getByRole("button", { name: "All 6" }),
     );
+    expect(shownKeys()).toEqual(["TRL-3", "TRL-4", "DOC-9"]);
+  });
+
+  test("the phone's select filters by state too, shows the chosen one and goes back to all", async () => {
+    const user = renderPage();
+    const select = screen.getByRole("combobox", { name: "Filter by state" });
+    expect(select).toHaveTextContent(/^All states/);
+    await user.click(select);
+    await user.click(await screen.findByRole("option", { name: "Blocked 1" }));
+    expect(shownKeys()).toEqual(["DOC-9"]);
+    expect(select).toHaveTextContent(/^Blocked/);
+    await user.click(select);
+    await user.click(await screen.findByRole("option", { name: "All states" }));
     expect(shownKeys()).toEqual(["TRL-3", "TRL-4", "DOC-9"]);
   });
 

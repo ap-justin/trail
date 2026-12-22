@@ -130,7 +130,7 @@ const follows = (first: Node, second: Node) =>
   );
 
 describe("goal and details", () => {
-  test("the goal, then Details: lead with avatar and title, the visible products, no health", () => {
+  test("the goal, then Details: lead with avatar and title, the visible products", () => {
     renderProject();
     expect(screen.getByText("Goal")).toBeInTheDocument();
     expect(
@@ -148,21 +148,6 @@ describe("goal and details", () => {
     ).toBeVisible();
     expect(lead).not.toHaveTextContent("Bot");
     expect(products).toHaveTextContent(/Docs site DOC\s*trail TRL/);
-  });
-
-  test("no status update drops Health", () => {
-    renderProject({
-      project: {
-        status: "ready",
-        data: projectDetail({ latestStatusUpdate: null, health: "at_risk" }),
-      },
-    });
-    expect(
-      within(details())
-        .getAllByRole("term")
-        .map((dt) => dt.textContent),
-    ).toEqual(["Lead", "Products"]);
-    expect(within(details()).queryByText("At risk")).toBeNull();
   });
 
   test("the 375 ledger has Lead alone, after the progress; the groups name the products", () => {

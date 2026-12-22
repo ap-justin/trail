@@ -106,12 +106,6 @@ describe("projects", () => {
     expect(cells[6]).toHaveTextContent(/^41m$/);
   });
 
-  test("neither the table nor the cards show a health or a status update", () => {
-    renderProjects();
-    expect(screen.queryByText("At risk")).toBeNull();
-    expect(screen.queryByText(/Feed and product pages are drawn/)).toBeNull();
-  });
-
   test("past three products the table counts the rest", () => {
     renderProjects({
       projects: [

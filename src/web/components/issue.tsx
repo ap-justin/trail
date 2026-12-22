@@ -393,7 +393,7 @@ function Properties({ issue }: { issue: WebItemView }) {
                     className={cn(
                       textLinkFocus,
                       textLinkTap,
-                      "flex min-w-0 items-start gap-2 max-lg:py-3 hover:underline",
+                      "flex min-w-0 items-start gap-2 max-lg:items-start max-lg:py-3 hover:underline",
                     )}
                   >
                     <span className="flex h-lh shrink-0 items-center">

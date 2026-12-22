@@ -16,7 +16,11 @@ import {
   alpha,
   beta,
   issue,
+  issueList,
+  issueRow,
+  productDetail,
   projectDetail,
+  projectRow,
   statusEntry,
 } from "@/test/fixtures";
 import { server } from "@/test/server";
@@ -160,6 +164,44 @@ describe("the shell's actor stream", () => {
     FakeEventSource.current.workflow();
     expect(await heading(/After the event$/)).not.toHaveLength(0);
   });
+
+  test.each([
+    {
+      page: "projects list",
+      path: "/projects",
+      answer: (name: string) => ({
+        items: [projectRow({ name })],
+        nextCursor: null,
+      }),
+    },
+    {
+      page: "product page",
+      path: "/products/TRL",
+      answer: (name: string) => productDetail({ name }),
+    },
+  ])(
+    "a workflow event shows the open $page as it is now",
+    async ({ path, answer }) => {
+      serveCounted();
+      let name = "Before the event";
+      server.use(
+        http.get(`/api/web${path}`, () => HttpResponse.json(answer(name))),
+        http.get("/api/web/products/TRL/items", () =>
+          HttpResponse.json(issueList([issueRow()])),
+        ),
+        http.get("/api/web/products/TRL/status-updates", () =>
+          HttpResponse.json({ items: [], nextCursor: null }),
+        ),
+      );
+      renderApp(path);
+      expect(await screen.findAllByText("Before the event")).not.toHaveLength(
+        0,
+      );
+      name = "After the event";
+      FakeEventSource.current.workflow();
+      expect(await screen.findAllByText("After the event")).not.toHaveLength(0);
+    },
+  );
 
   test("a workflow event during a read starts one more, and the older answer never shows", async () => {
     const { reads, stream } = await openIssue();

@@ -221,7 +221,12 @@ function Blockers({ step }: { step: WorkflowStep }) {
               </span>
             </span>
           </AppLink>{" "}
-          {!blocker.inProject && <span>outside this project</span>}
+          {/* an item in triage is no step yet, so `inProject` is false even in this project */}
+          {blocker.status === "triage" ? (
+            <span>in triage</span>
+          ) : (
+            !blocker.inProject && <span>outside this project</span>
+          )}
         </span>
       ))}{" "}
       {hiddenBlockers > 0 && (
