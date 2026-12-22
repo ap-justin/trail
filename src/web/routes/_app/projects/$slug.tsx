@@ -6,10 +6,13 @@ import { RowsMissing } from "@/app/rows-missing";
 import type { NotesRead } from "@/components/notes";
 import {
   ProjectHeading,
-  ProjectHealth,
   type ProjectItemFilters,
   ProjectView,
 } from "@/components/project";
+import {
+  type UnfinishedState,
+  unfinishedStates,
+} from "@/components/workflow-state";
 import { api, isNotFound } from "@/lib/api";
 import type { WebProjectItemsView } from "@/lib/api-types";
 import {
@@ -25,7 +28,12 @@ import { keys, projectItemsQuery, projectNoteCountsQuery } from "@/lib/queries";
 // from before projects: /projects/TRL was the TRL product's page
 const productKey = /^(?=.*[A-Z])[A-Z0-9]{2,10}$/;
 
-type ProjectSearch = ItemSearch & { product?: string };
+/** `?view=list` and its item filters, or the Workflow's `?state=`; `?product=` filters both. */
+type ProjectSearch = ItemSearch & {
+  view?: "list";
+  state?: UnfinishedState;
+  product?: string;
+};
 
 // module-scoped so the query reruns the flatten only when the list changes, not every render;
 // structural sharing keeps the notes' identity either way
@@ -38,11 +46,22 @@ const notesOfGroups = (list: WebProjectItemsView): NotesRead => ({
 const waitingOnOf = (list: WebProjectItemsView) => list.waitingOn;
 
 export const Route = createFileRoute("/_app/projects/$slug")({
-  validateSearch: (search: Record<string, unknown>): ProjectSearch => ({
-    ...validateItemSearch(search),
-    // product keys are uppercase; the server reads ?product= in any case
-    product: searchText(search.product)?.toUpperCase(),
-  }),
+  validateSearch: (search: Record<string, unknown>): ProjectSearch => {
+    const items = validateItemSearch(search);
+    // an item filter is the list's, so a link that carries one opens the list
+    const list =
+      search.view === "list" ||
+      Object.values(items).some((filter) => filter !== undefined);
+    return {
+      ...items,
+      view: list ? "list" : undefined,
+      state: list
+        ? undefined
+        : unfinishedStates.find((state) => state === search.state),
+      // product keys are uppercase; the server reads ?product= in any case
+      product: searchText(search.product)?.toUpperCase(),
+    };
+  },
   beforeLoad: ({ params, search }) => {
     if (productKey.test(params.slug)) {
       throw redirect({
@@ -77,19 +96,22 @@ function ProjectPage() {
     status: search.status ?? null,
   };
   const waitingOn = search.waitingOn ?? null;
+  const view = search.view ?? "workflow";
   // with ?product=, only the project's own products say whether it applies
   const itemsWaitOnProject = search.product !== undefined;
   const productSettled = !itemsWaitOnProject || project.data !== undefined;
+  // the items and notes are the list's alone
+  const listReads = view === "list" && productSettled;
   const items = useQuery({
     ...projectItemsQuery(slug, { ...filters, waitingOn }),
-    enabled: productSettled,
+    enabled: listReads,
   });
   // the items' placeholder stays within one product, so across a product change this observer
   // lends the last product's names, keeping the Waiting on select in place until the new list
   // names its own; a failed read ends the placeholder, so the stale names go with it
   const waitingOnOptions = useQuery({
     ...projectItemsQuery(slug, { ...filters, waitingOn }),
-    enabled: productSettled,
+    enabled: listReads,
     select: waitingOnOf,
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[1] === slug ? previous : undefined,
@@ -123,7 +145,7 @@ function ProjectPage() {
       waitingOn: null,
     }),
     enabled:
-      productSettled &&
+      listReads &&
       filters.type !== "note" &&
       waitingOn === null &&
       !noteCountsQuery.isPlaceholderData &&
@@ -154,12 +176,27 @@ function ProjectPage() {
     <AppPage
       section="projects"
       heading={<ProjectHeading project={project.data ?? { name: "" }} />}
-      headingAccessory={
-        project.data && <ProjectHealth project={project.data} />
-      }
     >
       <ProjectView
         project={loadableOf(project)}
+        view={view}
+        onViewChange={(next) =>
+          void navigate({
+            search: {
+              view: next === "list" ? next : undefined,
+              product: product ?? undefined,
+            },
+          })
+        }
+        stepState={search.state ?? null}
+        onStepFiltersChange={(next) =>
+          void navigate({
+            search: {
+              state: next.state ?? undefined,
+              product: next.product ?? undefined,
+            },
+          })
+        }
         items={
           itemsWaitOnProject
             ? loadableAfter(shownItems, project)
@@ -173,6 +210,7 @@ function ProjectPage() {
         onFiltersChange={(next) =>
           void navigate({
             search: {
+              view: "list",
               ...itemSearchOf(next),
               ...(next.product && { product: next.product }),
               waitingOn: waitingOn ?? undefined,
@@ -194,22 +232,26 @@ function ProjectPage() {
         onRetryNotes={() => void notes.refetch()}
         onRetryStatusUpdates={() => void updates.refetch()}
         footer={
-          <RowsMissing
-            list={shownItems.data}
-            shown={
-              shownItems.data?.groups.reduce((n, g) => n + g.items.length, 0) ??
-              0
-            }
-            notes={
-              filters.type === "note"
-                ? {
-                    status: filters.status,
-                    // A to Z by product, newest first within one
-                    order: product === null ? "first" : "newest",
-                  }
-                : undefined
-            }
-          />
+          view === "list" && (
+            <RowsMissing
+              list={shownItems.data}
+              shown={
+                shownItems.data?.groups.reduce(
+                  (n, g) => n + g.items.length,
+                  0,
+                ) ?? 0
+              }
+              notes={
+                filters.type === "note"
+                  ? {
+                      status: filters.status,
+                      // A to Z by product, newest first within one
+                      order: product === null ? "first" : "newest",
+                    }
+                  : undefined
+              }
+            />
+          )
         }
       />
     </AppPage>

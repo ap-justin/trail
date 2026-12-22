@@ -1,4 +1,5 @@
-import type { ReactNode, Ref } from "react";
+import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import { type ReactNode, type Ref, useId, useRef, useState } from "react";
 import { ActorAvatar, actorNameGroup, BotTitle } from "@/components/actor";
 import { Markdown } from "@/components/markdown";
 import { MarkdownText } from "@/components/markdown-text";
@@ -219,5 +220,72 @@ export function StatusUpdateList({
         <StatusUpdateItem key={update.id} update={update} />
       ))}
     </ul>
+  );
+}
+
+/**
+ * A project's status updates behind one line with their count: read only, and nothing at
+ * all while they first load or when there are none.
+ */
+export function PastStatusUpdates({
+  updates,
+  onRetry,
+  className,
+}: {
+  updates: Loadable<WebStatusUpdatePageView>;
+  onRetry: () => void;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [retried, setRetried] = useState(false);
+  const headingId = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  if (updates.status === "loading" && !retried) return null;
+  if (updates.status === "ready" && updates.data.items.length === 0)
+    return null;
+  const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
+  return (
+    <section aria-labelledby={headingId} className={className}>
+      {/* focusable from script: Try again unmounts as the updates load */}
+      <h2
+        ref={headingRef}
+        id={headingId}
+        tabIndex={-1}
+        className="font-semibold outline-none max-lg:px-4"
+      >
+        {updates.status === "ready" ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+            className="flex h-11 items-center gap-1.5 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring lg:h-7"
+          >
+            Past status updates{" "}
+            <span className="font-normal text-muted-foreground">
+              {/* one page is read; past it the count is a floor */}
+              {updates.data.nextCursor
+                ? `${updates.data.items.length}+`
+                : updates.data.items.length}
+            </span>
+            <Chevron
+              aria-hidden="true"
+              className="size-3 text-muted-foreground"
+            />
+          </button>
+        ) : (
+          "Past status updates"
+        )}
+      </h2>
+      {(open || updates.status !== "ready") && (
+        <StatusUpdateList
+          updates={updates}
+          onRetry={() => {
+            headingRef.current?.focus();
+            setRetried(true);
+            onRetry();
+          }}
+        />
+      )}
+    </section>
   );
 }

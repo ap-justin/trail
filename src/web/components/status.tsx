@@ -127,6 +127,20 @@ export function StatusIcon({
   );
 }
 
+/** The word in the status's ink, without the glyph a row draws elsewhere. */
+export function StatusWord({ status }: { status: IssueStatus }) {
+  return (
+    <span
+      className={cn(
+        "text-xs font-medium whitespace-nowrap",
+        statuses[status].ink,
+      )}
+    >
+      {statusLabel(status)}
+    </span>
+  );
+}
+
 /**
  * Glyph plus word, in the status's ink. Never wraps. With `namesTriage` (a status
  * change) triage reads Triage beside the Open glyph.

@@ -55,17 +55,71 @@ const currentSection = () => {
 };
 
 describe("project page", () => {
-  test("draws the project, its items and its status updates, with Projects current", async () => {
+  test("opens on the Workflow, with Projects current and no items request", async () => {
     signedInAs("member");
     const asked = serveProject();
     renderApp("/projects/human-ui");
-    expect(await screen.findAllByText(todoRow().title)).not.toHaveLength(0);
     expect(
-      screen.getAllByText("SSE feed shipped. Human UI design is in review."),
+      await screen.findAllByRole("heading", {
+        name: /Human UI launch$/,
+        level: 1,
+      }),
     ).not.toHaveLength(0);
-    expect(screen.getAllByText("Human UI launch")).not.toHaveLength(0);
-    expect(asked).toEqual(["product=null type=null status=null"]);
+    expect(
+      await screen.findByRole("region", { name: "Progress" }),
+    ).toBeInTheDocument();
+    // its status updates arrive on their own, folded
+    await userEvent.click(
+      await screen.findByRole("button", { name: /^Past status updates/ }),
+    );
+    expect(
+      screen.getByText("SSE feed shipped. Human UI design is in review."),
+    ).toBeInTheDocument();
     expect(currentSection()).toEqual(["Projects"]);
+    expect(asked).toEqual([]);
+  });
+
+  test("the view and the Workflow's filters are in the URL, and the product carries over", async () => {
+    signedInAs("member");
+    const asked = serveProject();
+    const { router } = renderApp("/projects/human-ui?state=blocked");
+    const states = await screen.findByRole("group", {
+      name: "Filter by state",
+    });
+    expect(
+      within(states).getByRole("button", { name: /^Blocked/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "Filter by product" }),
+    );
+    await userEvent.click(await screen.findByRole("option", { name: /trail/ }));
+    await waitFor(() =>
+      expect(router.state.location.search).toEqual({
+        state: "blocked",
+        product: "TRL",
+      }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "List" }));
+    await waitFor(() =>
+      expect(router.state.location.search).toEqual({
+        view: "list",
+        product: "TRL",
+      }),
+    );
+    expect(await screen.findAllByText(todoRow().title)).not.toHaveLength(0);
+    expect(asked).toEqual(["product=TRL type=null status=null"]);
+    await userEvent.click(screen.getByRole("button", { name: "Workflow" }));
+    await waitFor(() =>
+      expect(router.state.location.search).toEqual({ product: "TRL" }),
+    );
+  });
+
+  test("an unknown ?state= is every state", async () => {
+    signedInAs("member");
+    serveProject();
+    const { router } = renderApp("/projects/human-ui?state=done");
+    await screen.findByRole("group", { name: "Filter by state" });
+    expect(router.state.location.search).toEqual({});
   });
 
   test("?product=, ?type= and ?status= go to the items request", async () => {
@@ -81,7 +135,7 @@ describe("project page", () => {
     const asked = serveProject(
       projectDetail({ products: [{ key: "ATL", name: "Atlas" }] }),
     );
-    renderApp("/projects/human-ui?product=atl");
+    renderApp("/projects/human-ui?view=list&product=atl");
     await waitFor(() =>
       expect(asked).toEqual(["product=ATL type=null status=null"]),
     );
@@ -97,7 +151,7 @@ describe("project page", () => {
     const asked = serveProject(
       projectDetail({ products: [{ key: "42", name: "Beta" }] }),
     );
-    renderApp("/projects/human-ui?product=42");
+    renderApp("/projects/human-ui?view=list&product=42");
     await waitFor(() =>
       expect(asked).toEqual(["product=42 type=null status=null"]),
     );
@@ -121,7 +175,7 @@ describe("project page", () => {
         return HttpResponse.json(projectDetail());
       }),
     );
-    renderApp("/projects/human-ui?product=");
+    renderApp("/projects/human-ui?view=list&product=");
     await waitFor(() =>
       expect(asked).toEqual(["product=null type=null status=null"]),
     );
@@ -131,7 +185,9 @@ describe("project page", () => {
   test("a product the project doesn't draw from, or an unknown type or status, is All", async () => {
     signedInAs("member");
     const asked = serveProject();
-    renderApp("/projects/human-ui?product=SEC&type=epic&status=triage");
+    renderApp(
+      "/projects/human-ui?view=list&product=SEC&type=epic&status=triage",
+    );
     await screen.findAllByText(todoRow().title);
     expect(asked).toEqual(["product=null type=null status=null"]);
   });
@@ -139,11 +195,12 @@ describe("project page", () => {
   test("clicking a tab keeps the product in the URL and asks for both", async () => {
     signedInAs("member");
     const asked = serveProject();
-    const { router } = renderApp("/projects/human-ui?product=TRL");
+    const { router } = renderApp("/projects/human-ui?view=list&product=TRL");
     await screen.findAllByText(todoRow().title);
     await userEvent.click(screen.getByRole("tab", { name: /^Done/ }));
     await waitFor(() =>
       expect(router.state.location.search).toEqual({
+        view: "list",
         product: "TRL",
         status: "done",
       }),
@@ -178,6 +235,7 @@ describe("project page", () => {
     await userEvent.click(screen.getByRole("tab", { name: /^Done/ }));
     await waitFor(() =>
       expect(router.state.location.search).toEqual({
+        view: "list",
         product: "TRL",
         status: "done",
         waitingOn: "Justin",
@@ -189,10 +247,10 @@ describe("project page", () => {
   test("a project with products the viewer can't see says so", async () => {
     signedInAs("member");
     serveProject(projectDetail({ hiddenProducts: true }));
-    renderApp("/projects/human-ui");
+    renderApp("/projects/human-ui?view=list");
     expect(
       await screen.findAllByText(
-        "The numbers and graphs here cover only the products you can see.",
+        /The numbers and graphs here cover only the products you can see\./,
       ),
     ).not.toHaveLength(0);
   });
@@ -208,7 +266,7 @@ describe("project page", () => {
           : HttpResponse.json(projectDetail()),
       ),
     );
-    renderApp("/projects/human-ui?product=TRL");
+    renderApp("/projects/human-ui?view=list&product=TRL");
     await userEvent.click(
       await screen.findByRole("button", { name: "Try again" }),
     );
@@ -266,7 +324,7 @@ describe("while the next filter loads", () => {
         });
       }),
     );
-    renderApp("/projects/human-ui");
+    renderApp("/projects/human-ui?view=list");
     expect(await screen.findAllByText("3 issues and todos")).not.toHaveLength(
       0,
     );
@@ -281,12 +339,12 @@ describe("while the next filter loads", () => {
   test("a new product drops the last counts, which counted the other products", async () => {
     signedInAs("member");
     const release = serveHeld();
-    const { router } = renderApp("/projects/human-ui");
+    const { router } = renderApp("/projects/human-ui?view=list");
     expect(await screen.findAllByText(todoRow().title)).not.toHaveLength(0);
     await router.navigate({
       to: "/projects/$slug",
       params: { slug: "human-ui" },
-      search: { product: "TRL" },
+      search: { view: "list", product: "TRL" },
     });
     await waitFor(() => expect(allTab()).not.toHaveTextContent("2"));
     release();
@@ -312,12 +370,12 @@ describe("while the next filter loads", () => {
     );
     const waitingSelect = () =>
       screen.queryByRole("combobox", { name: "Filter by waiting on" });
-    const { router } = renderApp("/projects/human-ui");
+    const { router } = renderApp("/projects/human-ui?view=list");
     await waitFor(() => expect(waitingSelect()).toBeInTheDocument());
     await router.navigate({
       to: "/projects/$slug",
       params: { slug: "human-ui" },
-      search: { product: "TRL" },
+      search: { view: "list", product: "TRL" },
     });
     expect(waitingSelect()).toBeInTheDocument();
     release();
@@ -361,12 +419,13 @@ describe("while the next filter loads", () => {
     );
     const waitingSelect = () =>
       screen.queryByRole("combobox", { name: "Filter by waiting on" });
-    const { router } = renderApp("/projects/human-ui");
+    const { router } = renderApp("/projects/human-ui?view=list");
     await waitFor(() => expect(waitingSelect()).toBeInTheDocument());
     try {
       await router.navigate({
         to: "/projects/$slug",
         params: { slug: "other" },
+        search: { view: "list" },
       });
       // the second project's page is up, its items still held
       expect(await screen.findAllByText("Other")).not.toHaveLength(0);
@@ -445,7 +504,7 @@ describe("while the next filter loads", () => {
         return HttpResponse.json({ ...list, counts });
       }),
     );
-    const { queryClient } = renderApp("/projects/human-ui");
+    const { queryClient } = renderApp("/projects/human-ui?view=list");
     const notes = () => screen.getByRole("region", { name: /^Notes/ });
     expect(
       await within(
@@ -490,7 +549,9 @@ describe("notes section on load", () => {
   test("under ?product=, the current notes are that product's", async () => {
     signedInAs("member");
     const notesAsked = serveNoteCounts({ current: 1, archived: 0 });
-    const { queryClient } = renderApp("/projects/human-ui?product=TRL");
+    const { queryClient } = renderApp(
+      "/projects/human-ui?view=list&product=TRL",
+    );
     await waitFor(() => expect(notesAsked).toHaveLength(1));
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
     expect(notesAsked).toHaveLength(1);
@@ -520,7 +581,7 @@ describe("notes section on load", () => {
       ...projectItems([]).counts,
       notes: { current: 3, archived: 0 },
     });
-    renderApp("/projects/human-ui?product=TRL", queryClient);
+    renderApp("/projects/human-ui?view=list&product=TRL", queryClient);
     // all but the held project read
     await waitFor(() => expect(queryClient.isFetching()).toBe(1));
     expect(
@@ -539,7 +600,7 @@ describe("notes section on load", () => {
   test("only archived notes: the section says none are current and links the archived", async () => {
     signedInAs("member");
     const notesAsked = serveNoteCounts({ current: 0, archived: 2 });
-    const { queryClient } = renderApp("/projects/human-ui");
+    const { queryClient } = renderApp("/projects/human-ui?view=list");
     expect(await screen.findAllByText(todoRow().title)).not.toHaveLength(0);
     expect(screen.getByRole("heading", { name: /^Notes/ })).toBeInTheDocument();
     expect(screen.getByText("No current notes.")).toBeInTheDocument();
@@ -574,7 +635,7 @@ describe("notes section on load", () => {
         });
       }),
     );
-    const { queryClient } = renderApp("/projects/human-ui");
+    const { queryClient } = renderApp("/projects/human-ui?view=list");
     expect(await screen.findAllByText(todoRow().title)).not.toHaveLength(0);
     await userEvent.click(screen.getByRole("tab", { name: /^Open/ }));
     expect(screen.getByText("No current notes.")).toBeInTheDocument();
@@ -611,14 +672,14 @@ describe("notes section on load", () => {
         });
       }),
     );
-    const { router } = renderApp("/projects/human-ui");
+    const { router } = renderApp("/projects/human-ui?view=list");
     expect(
       await screen.findByRole("button", { name: "Show 2 archived notes" }),
     ).toBeInTheDocument();
     await router.navigate({
       to: "/projects/$slug",
       params: { slug: "human-ui" },
-      search: { product: "TRL" },
+      search: { view: "list", product: "TRL" },
     });
     expect(
       screen.getByRole("button", { name: "Show 2 archived notes" }),
@@ -656,12 +717,12 @@ describe("notes section on load", () => {
         });
       }),
     );
-    const { router, queryClient } = renderApp("/projects/human-ui");
+    const { router, queryClient } = renderApp("/projects/human-ui?view=list");
     await waitFor(() => expect(notesAsked).toHaveLength(1));
     await router.navigate({
       to: "/projects/$slug",
       params: { slug: "human-ui" },
-      search: { product: "TRL" },
+      search: { view: "list", product: "TRL" },
     });
     expect(screen.getByRole("heading", { name: /^Notes/ })).toBeInTheDocument();
     release();
@@ -685,14 +746,14 @@ describe("notes section on load", () => {
         });
       }),
     );
-    const { router } = renderApp("/projects/human-ui");
+    const { router } = renderApp("/projects/human-ui?view=list");
     expect(
       await screen.findByRole("heading", { name: /^Notes/ }),
     ).toBeInTheDocument();
     await router.navigate({
       to: "/projects/$slug",
       params: { slug: "human-ui" },
-      search: { product: "TRL" },
+      search: { view: "list", product: "TRL" },
     });
     expect(await screen.findAllByRole("alert")).not.toHaveLength(0);
     expect(
@@ -714,7 +775,7 @@ describe("notes section on load", () => {
         });
       }),
     );
-    renderApp("/projects/human-ui");
+    renderApp("/projects/human-ui?view=list");
     expect(
       await screen.findByRole("button", { name: "Show 2 archived notes" }),
     ).toBeInTheDocument();
@@ -744,7 +805,7 @@ describe("notes section on load", () => {
         });
       }),
     );
-    renderApp("/projects/human-ui");
+    renderApp("/projects/human-ui?view=list");
     expect(await screen.findAllByText(noteRow().title)).not.toHaveLength(0);
   });
 
@@ -772,7 +833,7 @@ describe("notes section on load", () => {
         });
       }),
     );
-    const { queryClient } = renderApp("/projects/human-ui");
+    const { queryClient } = renderApp("/projects/human-ui?view=list");
     expect(await screen.findAllByText(archived.title)).not.toHaveLength(0);
     // a bot archives a note while the page sits open
     current = [kept];
@@ -826,7 +887,7 @@ describe("notes section on load", () => {
     const before = noteRow();
     const since = noteRow({ key: "TRL-32", title: "Filed since" });
     const state = serveMovingNotes({ notes: [before], archived: 0, work: 1 });
-    const { queryClient } = renderApp("/projects/human-ui");
+    const { queryClient } = renderApp("/projects/human-ui?view=list");
     expect(await screen.findAllByText(before.title)).not.toHaveLength(0);
     // a bot archives the note and files another, so as many are current
     state.notes = [since];
@@ -847,7 +908,7 @@ describe("notes section on load", () => {
       archived: 0,
       work: 1,
     });
-    const { queryClient } = renderApp("/projects/human-ui");
+    const { queryClient } = renderApp("/projects/human-ui?view=list");
     expect(await screen.findAllByText(converted.title)).not.toHaveLength(0);
     // a bot makes the note an issue and files another note
     state.notes = [since];
@@ -861,7 +922,7 @@ describe("notes section on load", () => {
   test("no notes at all: no section and no notes request", async () => {
     signedInAs("member");
     const notesAsked = serveNoteCounts({ current: 0, archived: 0 });
-    const { queryClient } = renderApp("/projects/human-ui");
+    const { queryClient } = renderApp("/projects/human-ui?view=list");
     expect(await screen.findAllByText(todoRow().title)).not.toHaveLength(0);
     expect(
       screen.queryByRole("heading", { name: /^Notes/ }),
@@ -902,7 +963,7 @@ describe("notes section on load", () => {
         });
       }),
     );
-    const { router, queryClient } = renderApp("/projects/human-ui");
+    const { router, queryClient } = renderApp("/projects/human-ui?view=list");
     expect(
       await within(
         await screen.findByRole("region", { name: /^Notes/ }),
@@ -913,7 +974,7 @@ describe("notes section on load", () => {
     await router.navigate({
       to: "/projects/$slug",
       params: { slug: "human-ui" },
-      search: { type: "note" },
+      search: { view: "list", type: "note" },
     });
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
 
@@ -928,7 +989,7 @@ describe("notes section on load", () => {
     await router.navigate({
       to: "/projects/$slug",
       params: { slug: "human-ui" },
-      search: {},
+      search: { view: "list" },
     });
     await screen.findByRole("region", { name: /^Notes/ });
     release();
@@ -983,13 +1044,14 @@ describe("notes filters in the URL", () => {
   test("Show archived note puts type and status in the URL and asks for them", async () => {
     signedInAs("member");
     const asked = serveNotes();
-    const { router } = renderApp("/projects/human-ui");
+    const { router } = renderApp("/projects/human-ui?view=list");
     await screen.findAllByText(noteRow().title);
     await userEvent.click(
       screen.getByRole("button", { name: "Show 1 archived note" }),
     );
     await waitFor(() =>
       expect(router.state.location.search).toEqual({
+        view: "list",
         type: "note",
         status: "archived",
       }),
@@ -1046,7 +1108,7 @@ describe("notes filters in the URL", () => {
   test("past the page cap the Notes section says how many of the count show, with no way to more", async () => {
     signedInAs("member");
     const read = serveCappedNotes({ current: 2345, archived: 0 });
-    renderApp("/projects/human-ui");
+    renderApp("/projects/human-ui?view=list");
     const section = await screen.findByRole("region", { name: /^Notes/ });
     // across products the read runs A to Z by product
     expect(
@@ -1109,7 +1171,7 @@ describe("pages", () => {
         });
       }),
     );
-    renderApp("/projects/human-ui");
+    renderApp("/projects/human-ui?view=list");
     expect(await screen.findAllByText(todoRow().title)).not.toHaveLength(0);
     expect(screen.getAllByText("Continued row")).not.toHaveLength(0);
     expect(cursors).toEqual([null, "after-opb-3"]);
@@ -1136,7 +1198,7 @@ describe("pages", () => {
         });
       }),
     );
-    renderApp("/projects/human-ui");
+    renderApp("/projects/human-ui?view=list");
     // two rows a page, one per product
     expect(
       await screen.findAllByText("Only the first 20 items are shown."),
@@ -1200,7 +1262,7 @@ describe("old product links", () => {
         HttpResponse.json({ items: [], nextCursor: null }),
       ),
     );
-    const { router } = renderApp("/projects/trl");
+    const { router } = renderApp("/projects/trl?view=list");
     expect(await screen.findAllByText(todoRow().title)).not.toHaveLength(0);
     expect(router.state.location.pathname).toBe("/projects/trl");
   });
