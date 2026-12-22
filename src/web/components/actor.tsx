@@ -12,7 +12,7 @@ export const kindNoun = (kind: ActorKind) => kindNouns[kind];
 
 /**
  * The actor's kind as screen-reader text, for a name shown without its avatar. Where
- * the avatar sits beside the name, its shape and accessible name already say it.
+ * the avatar sits beside the name, its accessible name already says it.
  */
 export function ActorBadge({
   kind,
@@ -109,11 +109,11 @@ function initials(actor: Pick<WebActorView, "name" | "kind">): string {
 }
 
 /**
- * The actor's initials on a tinted ground, with their photo stacked on top when there
- * is one: a rounded square for a bot, a circle for a person, so the shape alone tells a
- * bot's photo from a person's, at 18px too. The initials show while the photo loads and
- * stay if it fails; once it loads they go, so a transparent photo never shows them
- * through.
+ * The actor's initials on a tinted ground, a rounded square for a bot and a circle for a
+ * person, with their photo stacked on top when there is one. The initials show while the
+ * photo loads and stay if it fails; once it loads they go, so a transparent photo never
+ * shows them through. A bot's square goes with them: its photo stands alone, whole and
+ * uncropped, while a person's fills the circle.
  * The one mark of an actor's kind, so it is an image named for it: "Alpha, bot".
  * `loading="eager"` for an avatar at the top of its screen (the account panel); lists
  * keep the lazy default.
@@ -153,11 +153,11 @@ export function ActorAvatar({
       aria-label={`${actor.name}, ${kindNoun(actor.kind)}`}
       data-actor-kind={actor.kind}
       className={cn(
-        "grid shrink-0 place-items-center overflow-hidden font-semibold select-none",
+        "grid shrink-0 place-items-center font-semibold select-none",
         avatarSizes[size],
         bot
-          ? "rounded-md bg-bot-muted text-bot"
-          : "rounded-full bg-muted text-muted-foreground",
+          ? !photoShown && "overflow-hidden rounded-md bg-bot-muted text-bot"
+          : "overflow-hidden rounded-full bg-muted text-muted-foreground",
         className,
       )}
     >
@@ -178,7 +178,8 @@ export function ActorAvatar({
           // hidden, not unmounted, until shown: it still has to load, and a photo the
           // browser draws as its bytes arrive would cover the initials half-drawn
           className={cn(
-            "col-start-1 row-start-1 size-full object-cover",
+            "col-start-1 row-start-1 size-full min-h-0",
+            bot ? "object-contain" : "object-cover",
             !photoShown && "opacity-0",
           )}
         />
