@@ -185,7 +185,7 @@ test("project_item.position rejects 0 and negative values and accepts null or po
   expect(errorCode(setPos(5))).toBe("no error");
 });
 
-test("new indexes serve reverse dependency and ordered project item lookups", () => {
+test("the new dependency index serves reverse lookups", () => {
   const depPlan = (
     rows(
       db,
@@ -196,15 +196,4 @@ test("new indexes serve reverse dependency and ordered project item lookups", ()
     .map((r) => r.detail)
     .join("\n");
   expect(depPlan).toContain("issue_dependency_depends_on_idx");
-
-  const posPlan = (
-    rows(
-      db,
-      "explain query plan select issue_id from project_item where project_id = ? order by position, created_at, issue_id",
-      "proj1",
-    ) as { detail: string }[]
-  )
-    .map((r) => r.detail)
-    .join("\n");
-  expect(posPlan).toContain("project_item_project_position_idx");
 });

@@ -277,8 +277,8 @@ export const projectWorkflowStepSchema = z
     title: z.string(),
     type: z.enum(["issue", "todo"]),
     product: z.string().meta({ example: "TRL" }),
-    status: z.enum(["open", "in_progress", "done"]),
-    workflowState: activeWorkflowStateSchema,
+    status: z.enum(["open", "in_progress"]),
+    workflowState: activeWorkflowStateSchema.exclude(["done"]),
     priority,
     estimate: estimate.nullable(),
     assignee: actorRefSchema.nullable(),
@@ -309,7 +309,7 @@ export const projectWorkflowSchema = z
     counts: workflowCountsSchema,
     steps: z.array(projectWorkflowStepSchema).meta({
       description:
-        "Visible in-scope items in live execution order: by stage, then explicit project position, then the order items joined.",
+        "Visible open and in_progress items in live execution order: by stage, then explicit project position, then the order items joined. Done steps are left out: counts still counts them, step and stage are still numbered over the whole project, another step's dependsOn and blocks still name them, and list_items (GET /items) with project and workflow_state done lists them.",
     }),
   })
   .meta({
@@ -2362,6 +2362,8 @@ export const webProjectPageSchema = pageSchema(webProjectSchema);
 const webProjectWorkflowSchema = projectWorkflowSchema.extend({
   steps: z.array(
     projectWorkflowStepSchema.extend({
+      status: z.enum(["open", "in_progress", "done"]),
+      workflowState: activeWorkflowStateSchema,
       assignee: webActorSchema
         .nullable()
         .meta({ description: "Null: unassigned, which a todo never is." }),
@@ -2385,7 +2387,7 @@ export const webProjectDetailSchema = webProjectSchema
   })
   .meta({
     description:
-      "progress and workflow hold what get_project gives a bot, over the products the viewer sees.",
+      "progress and workflow hold what get_project gives a bot, over the products the viewer sees, with the done steps it leaves out.",
   });
 
 export const webProductDetailSchema = webProductSchema.extend({

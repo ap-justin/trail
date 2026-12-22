@@ -39,8 +39,9 @@ const STREAMS_PER_PERSON = {
   // a few feed pages plus a reconnect's overlap: each stream projects every event
   // through the one SQLite connection, and re-checks its session
   feed: 5,
-  // one per open tab: an actors-only stream queries nothing per event, only its
-  // session re-check every HEARTBEAT_MS, so 20 tabs cost one read a person per 0.75 s
+  // one per open tab: 20 tabs' session re-checks every HEARTBEAT_MS cost one read a
+  // person per 0.75 s, and a member's stream also reads their products once per
+  // workflow notice, plus the project's for a reorder
   actors: 20,
 } as const;
 

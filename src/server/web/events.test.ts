@@ -1484,6 +1484,29 @@ test("a dependency or project order change sends an actors-only stream a workflo
   await stream.cancel();
 });
 
+test("swapping one other-product prerequisite for another sends a workflow event and records no activity", async () => {
+  const alpha = addProject("alpha");
+  const beta = addProject("beta");
+  const first = await todo(beta.key, "first");
+  const second = await todo(beta.key, "second");
+  const item = await todo(alpha.key, "waits on beta");
+  expect((await patchItem(item, { dependsOn: [first] })).status).toBe(200);
+  const activity = async () =>
+    (await request("GET", `/api/v1/activity?product=${alpha.key}`)).json();
+  const before = await activity();
+  const stream = await openStream(
+    await addMember("workflow-swap", [alpha.id]),
+    { query: "?only=actors" },
+  );
+
+  expect((await patchItem(item, { dependsOn: [second] })).status).toBe(200);
+  expect(await stream.next()).toStrictEqual(workflowMessage);
+  const closer = closeBatch(actorIdOf("workflow-swap"));
+  expect(await stream.next()).toStrictEqual(closer);
+  expect(await activity()).toEqual(before);
+  await stream.cancel();
+});
+
 test("an item's status change sends a workflow event, a comment on it sends none, and a call that writes many events sends one", async () => {
   const alpha = addProject("alpha");
   await request("POST", "/api/v1/projects", {

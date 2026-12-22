@@ -552,18 +552,22 @@ describe("a project's workflow", () => {
       json: { waiting_on: "Sam", ask: "Pick a region" },
     });
     expect(waits.status).toBe(200);
+    const finished = await item(alpha.key, "todo", {
+      title: "Finished",
+      status: "done",
+    });
     await project(
       "Flow",
       [alpha.key, beta.key, gamma.key],
-      [second, first, hidden, asked],
+      [second, first, hidden, asked, finished],
     );
   });
 
-  test("a member reads its steps in order, a hidden prerequisite as a count alone", async () => {
+  test("a member reads its steps in order, done ones included, a hidden prerequisite as a count alone", async () => {
     const { body } = await get("/projects/flow", member);
     const { counts, steps } = body.workflow;
     expect(counts).toEqual({
-      done: 0,
+      done: 1,
       inProgress: 0,
       ready: 0,
       blocked: 2,
@@ -574,7 +578,8 @@ describe("a project's workflow", () => {
     ).toEqual([
       [1, 1, "First", "blocked"],
       [2, 1, "Asked", "waiting_on"],
-      [3, 2, "Second", "blocked"],
+      [3, 1, "Finished", "done"],
+      [4, 2, "Second", "blocked"],
     ]);
     expect(steps[0]).toMatchObject({
       key: first,
@@ -586,7 +591,7 @@ describe("a project's workflow", () => {
       blocks: [second],
     });
     expect(steps[1]).toMatchObject({ waitingOn: "Sam", ask: "Pick a region" });
-    expect(steps[2]).toMatchObject({
+    expect(steps[3]).toMatchObject({
       dependsOn: [first],
       blockedBy: [
         { key: first, inProject: true },

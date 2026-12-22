@@ -601,7 +601,7 @@ export function registerTools(
   register(
     "get_project",
     {
-      description: `Get a project by slug: goal, lead, target date, its products this key reaches (hiddenProducts true when it draws from others you can't see), counts (its issues and todos per status) and notes (its notes, current and archived) over the products shown, and its latest status update. ${PROGRESS_READS} List its items with list_items and project. Deprecated: a product key (like TRL) that matches no slug returns that product, carrying deprecated; use get_product for that.`,
+      description: `Get a project by slug: goal, lead, target date, its products this key reaches (hiddenProducts true when it draws from others you can't see), counts (its issues and todos per status) and notes (its notes, current and archived) over the products shown, and its latest status update. ${PROGRESS_READS} Its workflow holds counts (its items per workflow state) and steps: its open and in_progress items in the order to work on them, each with its stage, its state, what blocks it and who it waits on. Done steps are left out of steps, though counts and the step numbers include them: list them with list_items, project and workflow_state done. List its items with list_items and project. Deprecated: a product key (like TRL) that matches no slug returns that product, carrying deprecated; use get_product for that.`,
       inputSchema: () => z.strictObject(projectArg),
       annotations: read,
     },

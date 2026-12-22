@@ -344,7 +344,7 @@ test("a ref that is both a project's slug and a product's key, from before slugs
   ).toMatchObject({ key: "LEG", name: "legacy" });
 });
 
-test("a slug no product key matches names the project, its answers carrying no deprecated note", async () => {
+test("a slug no product key matches names the project, its answers carrying no legacy alias note", async () => {
   const project = await json(
     await request("POST", "/api/v1/projects", {
       json: { name: "leg plan", slug: "leg-plan", products: ["LEG"] },
@@ -368,7 +368,6 @@ test("a slug no product key matches names the project, its answers carrying no d
     }),
   );
   expect(posted).toMatchObject({ project: "leg-plan", product: null });
-  // project status updates now carry the workflow deprecation (not the legacy product alias note)
   expect(posted.deprecated).toMatch(/post_status_update for a project/i);
 });
 

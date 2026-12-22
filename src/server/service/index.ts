@@ -44,7 +44,7 @@ import {
   type WebhookSubscriptionKind,
   webhookSubscription,
 } from "../db/schema.js";
-import type { ActivityEvent, EventBus } from "../events/bus.js";
+import type { ActivityEvent, EventBus, WorkflowNotice } from "../events/bus.js";
 import type {
   PullRequestState,
   PullRequests,
@@ -610,7 +610,12 @@ export const PROJECT_PRODUCTS_MAX = 50;
 type NewEvent = Omit<typeof activityEvent.$inferInsert, "id" | "createdAt">;
 type Change = { from: unknown; to: unknown };
 /** A write and the events it records, in order; none when nothing changed. */
-type Write<T> = { result: T; event: NewEvent | NewEvent[] | null };
+type Write<T> = {
+  result: T;
+  event: NewEvent | NewEvent[] | null;
+  /** The product whose workflow the write moved, for one its events may not show. */
+  workflow?: WorkflowNotice;
+};
 
 // a product key, a dash and the issue's number: TRL-12
 const issueKeyPattern = /^([A-Za-z0-9]{2,10})-(\d+)$/;
@@ -1139,13 +1144,14 @@ export function createService({
   /**
    * Runs `write` and the activity event it returns in one immediate
    * transaction, then publishes the committed event, and one workflow notice per
-   * product or project whose workflow it moved. `write` returns a null event when
-   * there is nothing to record, and the transaction writes nothing.
+   * product or project whose workflow it moved: by its events, or as `workflow`
+   * names it. `write` returns a null event when there is nothing to record, though
+   * it may still have written: a swap no event can show records none.
    */
   function commit<T>(write: (tx: Tx) => Write<T>): T {
-    const { result, events } = db.transaction(
+    const { result, events, workflow } = db.transaction(
       (tx) => {
-        const { result, event } = write(tx);
+        const { result, event, workflow } = write(tx);
         const events = event === null ? [] : [event].flat();
         // one insert per event: each reads max(seq) for its own
         const committed = events.map((e) => {
@@ -1154,19 +1160,19 @@ export function createService({
           enqueueIssueEndMail(tx, row, webhooks.now());
           return row;
         });
-        return { result, events: committed };
+        return { result, events: committed, workflow };
       },
       { behavior: "immediate" },
     );
     for (const event of events) bus.publish(event);
     // keyed by what decides who may see it: the product, else the project
     const moved = new Map(
-      events
-        .filter(movesWorkflow)
-        .map(({ productId, projectId }) => [
+      [...events.filter(movesWorkflow), ...(workflow ? [workflow] : [])].map(
+        ({ productId, projectId }) => [
           productId ?? projectId,
           { productId, projectId },
-        ]),
+        ],
+      ),
     );
     for (const notice of moved.values()) bus.publishWorkflow(notice);
     return result;
@@ -3800,12 +3806,14 @@ export function createService({
     payload: { project: target.slug, key },
   });
 
-  /** A project's edit time moves when its items change, so lists sort it as touched. */
-  function touchProject(tx: Tx, projectId: string) {
-    tx.update(project)
+  /** A project's edit time moves when its items change, so lists sort it as touched. Returns the project as it is now. */
+  function touchProject(tx: Tx, projectId: string): ProjectRow {
+    return tx
+      .update(project)
       .set({ updatedAt: new Date() })
       .where(eq(project.id, projectId))
-      .run();
+      .returning()
+      .get() as ProjectRow;
   }
 
   /** Product changes, owner by bot, as the product event payload carries them. */
@@ -4741,6 +4749,9 @@ export function createService({
                 action: "issue.updated",
                 payload: changes,
               },
+          ...(depChange !== undefined && {
+            workflow: { productId: row.productId, projectId: null },
+          }),
         };
       });
       return withPullRequest(updated);
@@ -5351,9 +5362,13 @@ export function createService({
             membership(actor, target, item, "project.item_added", item.key),
           );
         }
-        if (added.length > 0) touchProject(tx, target.id);
+        const touched = added.length > 0 ? touchProject(tx, target.id) : target;
         return {
-          result: { project: projectView(tx, target, actor), added, unchanged },
+          result: {
+            project: projectView(tx, touched, actor),
+            added,
+            unchanged,
+          },
           event: events,
         };
       });
@@ -5427,10 +5442,11 @@ export function createService({
             membership(actor, target, item, "project.item_removed", item.key),
           );
         }
-        if (removed.length > 0) touchProject(tx, target.id);
+        const touched =
+          removed.length > 0 ? touchProject(tx, target.id) : target;
         return {
           result: {
-            project: projectView(tx, target, actor),
+            project: projectView(tx, touched, actor),
             removed,
             unchanged,
           },
@@ -5468,14 +5484,11 @@ export function createService({
           .select({
             issueId: projectItem.issueId,
             position: projectItem.position,
-            createdAt: projectItem.createdAt,
-            type: issue.type,
           })
           .from(projectItem)
-          .innerJoin(issue, eq(issue.id, projectItem.issueId))
           .where(eq(projectItem.projectId, target.id))
           .orderBy(
-            sql`coalesce(${projectItem.position}, 2147483647)`,
+            asc(projectItem.position),
             asc(projectItem.createdAt),
             asc(projectItem.issueId),
           )
@@ -5533,9 +5546,9 @@ export function createService({
               .run();
           }
         }
-        if (changed) touchProject(tx, target.id);
+        const touched = changed ? touchProject(tx, target.id) : target;
         return {
-          result: projectRead(tx, target, actor),
+          result: projectRead(tx, touched, actor),
           event: changed
             ? {
                 actorId: actor.id,

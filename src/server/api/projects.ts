@@ -80,11 +80,11 @@ const readOf = (found: ProjectOrProduct<ProductView | NamedProduct>) => {
     return deprecated(toProductRead(found.product), deprecations.product);
   }
   // the service types progress and workflow optional on every ProjectView; a read always sets them
-  const { progress, workflow } = found.project;
+  const { progress, workflow, ...project } = toProject(found.project);
   if (progress === undefined || workflow === undefined) {
     throw new Error("project read without progress or workflow");
   }
-  return { ...toProject(found.project), progress, workflow };
+  return { ...project, progress, workflow };
 };
 
 const WHO_CHANGES =
@@ -376,16 +376,17 @@ export function projectRoutes(service: Service) {
       return c.json({ ...result, project: toProject(result.project) }, 200);
     })
     .openapi(orderProjectItems, (c) => {
-      const updated = service.orderProjectItems(
-        c.var.actor,
-        c.req.valid("param").slug,
-        c.req.valid("json").items,
+      const { progress, workflow, ...project } = toProject(
+        service.orderProjectItems(
+          c.var.actor,
+          c.req.valid("param").slug,
+          c.req.valid("json").items,
+        ),
       );
-      const { progress, workflow } = updated;
       if (progress === undefined || workflow === undefined) {
         throw new Error("project order without progress or workflow");
       }
-      return c.json({ ...toProject(updated), progress, workflow }, 200);
+      return c.json({ ...project, progress, workflow }, 200);
     })
     .openapi(postStatusUpdate, (c) => {
       const { target, note } = targetOf(c.var.actor, c.req.valid("param").ref);
