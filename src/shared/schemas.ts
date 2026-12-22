@@ -259,7 +259,7 @@ export const projectWorkflowStepSchema = z
   .object({
     step: z.int().meta({
       description:
-        "1-based execution order respecting intra-project dependencies first and explicit project position second.",
+        "1-based number in execution order: by stage, then explicit project position, then the order items joined, unbroken through the stages.",
     }),
     stage: z.int().meta({
       description:
@@ -305,7 +305,7 @@ export const projectWorkflowSchema = z
     counts: workflowCountsSchema,
     steps: z.array(projectWorkflowStepSchema).meta({
       description:
-        "Visible in-scope items in live topological execution order.",
+        "Visible in-scope items in live execution order: by stage, then explicit project position, then the order items joined.",
     }),
   })
   .meta({

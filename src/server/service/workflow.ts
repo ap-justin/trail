@@ -218,10 +218,11 @@ const compareOrder = (
 };
 
 /**
- * Builds a project's live workflow counts and topologically ordered execution
- * steps from its visible in-scope items and all dependency edges touching them.
- * Intra-project dependencies drive `stage` (parallel wave) and topological `step`
- * order, with `project_item.position` (then join order) breaking ties.
+ * Builds a project's live workflow counts and execution steps from its visible
+ * in-scope items and all dependency edges touching them. Intra-project
+ * dependencies drive `stage` (parallel wave); steps are numbered by stage, then
+ * `project_item.position`, then join order, so numbers run unbroken through the
+ * stages.
  */
 export function buildProjectWorkflow(
   nodes: readonly WorkflowNodeInput[],
@@ -250,7 +251,7 @@ export function buildProjectWorkflow(
     }
   }
 
-  // Kahn's topological sort with deterministic position/join-order tie-breaking
+  // Kahn's topological sort: an item's stage needs all its prerequisites' stages first
   const inDegree = new Map<string, number>();
   const ready: WorkflowNodeInput[] = [];
   for (const n of nodes) {
@@ -258,14 +259,11 @@ export function buildProjectWorkflow(
     inDegree.set(n.id, deg);
     if (deg === 0) ready.push(n);
   }
-  ready.sort(compareOrder);
 
-  const ordered: WorkflowNodeInput[] = [];
   const stageOf = new Map<string, number>();
 
   while (ready.length > 0) {
     const cur = ready.shift() as WorkflowNodeInput;
-    ordered.push(cur);
     const prereqs = intraPrereqs.get(cur.id) ?? [];
     const stage =
       prereqs.length === 0
@@ -278,23 +276,17 @@ export function buildProjectWorkflow(
       inDegree.set(nextId, rem);
       if (rem === 0) {
         const nextNode = byId.get(nextId);
-        if (nextNode) {
-          ready.push(nextNode);
-          ready.sort(compareOrder);
-        }
+        if (nextNode) ready.push(nextNode);
       }
     }
   }
 
-  // Defensive fallback if an external DB edit ever created a cycle: append remaining in order
-  if (ordered.length < nodes.length) {
-    const placed = new Set(ordered.map((n) => n.id));
-    const rest = nodes.filter((n) => !placed.has(n.id)).sort(compareOrder);
-    for (const n of rest) {
-      ordered.push(n);
-      stageOf.set(n.id, 1);
-    }
-  }
+  // an item in a cycle, which only a hand edit of the database could make, is
+  // never placed: it shows in stage 1 rather than not at all
+  const stageAt = (n: WorkflowNodeInput) => stageOf.get(n.id) ?? 1;
+  const ordered = [...nodes].sort(
+    (a, b) => stageAt(a) - stageAt(b) || compareOrder(a, b),
+  );
 
   const steps: ProjectWorkflowStep[] = ordered.map((n, index) => {
     const nodeEdges = allEdgesByIssue.get(n.id) ?? [];
@@ -336,7 +328,7 @@ export function buildProjectWorkflow(
 
     return {
       step: index + 1,
-      stage: stageOf.get(n.id) ?? 1,
+      stage: stageAt(n),
       position: n.position,
       key: n.key,
       title: n.title,

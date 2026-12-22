@@ -199,7 +199,7 @@ const orderProjectItems = createRoute({
   method: "put",
   path: "/projects/{slug}/order",
   summary: "Set the explicit step order of items in a project",
-  description: `${WHO_CHANGES} Listed non-note items belonging to the project take positions 1..N in the order sent; any other project items keep their relative order after them. Dependencies still govern topological execution stages, and position breaks ties among parallel steps.`,
+  description: `${WHO_CHANGES} Listed non-note items belonging to the project take positions 1..N in the order sent; any other project items keep their relative order after them. Dependencies still set each step's stage: steps are numbered by stage, then by position within it, then by the order items joined.`,
   tags,
   request: { params: projectSlugParam, body: jsonBody(projectOrderSchema) },
   responses: {

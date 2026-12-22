@@ -680,7 +680,7 @@ export function registerTools(
     "order_project_items",
     {
       description:
-        "Set the explicit step order of non-note items in a project: listed items take positions 1..N in the order sent, and any other project items keep their relative order after them. Dependencies still govern topological execution stages, and position breaks ties among parallel steps. Needs the issues action on a key reaching one of the project's products. Returns the updated project with its live workflow.",
+        "Set the explicit step order of non-note items in a project: listed items take positions 1..N in the order sent, and any other project items keep their relative order after them. Dependencies still set each step's stage: steps are numbered by stage, then by position within it, then by the order items joined. Needs the issues action on a key reaching one of the project's products. Returns the updated project with its live workflow.",
       inputSchema: () => projectOrderSchema.extend({ project: projectSlug }),
       annotations: update,
     },

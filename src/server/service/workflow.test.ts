@@ -173,7 +173,7 @@ describe("buildProjectWorkflow", () => {
     ...overrides,
   });
 
-  test("orders parallel diamond DAG by stage and position, and counts all five states", () => {
+  test("numbers a diamond's steps by stage then position, unbroken through the stages, and counts all five states", () => {
     // 1 (done) -> 2 (in_progress) and 3 (ready) -> 4 (blocked by 2 & 3)
     // 5 (waiting_on, independent in stage 1)
     const nodes = [
@@ -245,14 +245,14 @@ describe("buildProjectWorkflow", () => {
       })),
     ).toEqual([
       { step: 1, stage: 1, key: "TRL-1", state: "done" },
-      { step: 2, stage: 2, key: "TRL-2", state: "in_progress" },
-      { step: 3, stage: 2, key: "TRL-3", state: "ready" },
-      { step: 4, stage: 3, key: "TRL-4", state: "blocked" },
-      { step: 5, stage: 1, key: "TRL-5", state: "waiting_on" },
+      { step: 2, stage: 1, key: "TRL-5", state: "waiting_on" },
+      { step: 3, stage: 2, key: "TRL-2", state: "in_progress" },
+      { step: 4, stage: 2, key: "TRL-3", state: "ready" },
+      { step: 5, stage: 3, key: "TRL-4", state: "blocked" },
     ]);
     expect(wf.steps[0]?.blocks).toEqual(["TRL-2", "TRL-3"]);
-    expect(wf.steps[3]?.dependsOn).toEqual(["TRL-2", "TRL-3"]);
-    expect(wf.steps[3]?.blockedBy).toEqual([
+    expect(wf.steps[4]?.dependsOn).toEqual(["TRL-2", "TRL-3"]);
+    expect(wf.steps[4]?.blockedBy).toEqual([
       {
         key: "TRL-2",
         title: "Step 2",

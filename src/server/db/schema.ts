@@ -1068,7 +1068,7 @@ export const projectItem = sqliteTable(
     addedBy: text("added_by")
       .notNull()
       .references(() => actor.id),
-    // explicit 1-based step order within the project; tie-breaks topological workflow order
+    // explicit 1-based order within the project: it orders the steps of one workflow stage
     position: integer("position"),
     createdAt: createdAt(),
   },

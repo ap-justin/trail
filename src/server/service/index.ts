@@ -350,7 +350,7 @@ export type ProjectView = ProjectRow & {
   latestStatusUpdate: (StatusUpdate & { author: ActorRef }) | null;
   /** On a project read (get_project) only, over the same items as `counts`. */
   progress?: ProjectProgress;
-  /** On a project read (get_project) only, live topological execution workflow. */
+  /** On a project read (get_project) only, its live execution workflow. */
   workflow?: ProjectWorkflow;
 };
 
