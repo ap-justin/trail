@@ -452,6 +452,8 @@ test("a reorder moves the items it names to the front, keeps the others in order
   expect(await keysOf(await order([b]))).toEqual([b, d, c, a]);
   await add([late]);
   expect(await keysOf(await request("GET", path))).toEqual([b, d, c, a, late]);
+  // the reorder reads stored positions, so an item added without one would jump ahead
+  expect(await keysOf(await order([c]))).toEqual([c, b, d, a, late]);
 });
 
 test("adding, reordering and removing items answer with the updatedAt the next read gives", async () => {
