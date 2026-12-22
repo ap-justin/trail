@@ -21,6 +21,7 @@ import {
   IssueView,
   type IssueViewProps,
 } from "@/components/issue";
+import type { EntryView } from "@/lib/api-types";
 import { applyCompiledCss } from "@/test/compiled-css";
 import {
   alpha,
@@ -30,6 +31,7 @@ import {
   issue,
   maya,
   note,
+  statusEntry,
   teamAccess,
   todo,
   trail,
@@ -424,6 +426,40 @@ describe("long comments", () => {
     expect(document.querySelector(".max-h-\\[4lh\\]")).toBeNull();
   });
 
+  test("a change sharing a comment's entry stays outside its clip and its line count", () => {
+    const when = "2026-11-10T10:00:00.000Z";
+    const renderWithChange = (lines: number) =>
+      renderIssue({
+        issue: {
+          status: "ready",
+          data: issue({
+            timeline: [
+              commentEntry("c", when, {
+                comment: {
+                  id: "cc",
+                  body: paragraphs(lines),
+                  sourceAuthor: null,
+                },
+              }),
+              statusEntry("s", when),
+            ],
+          }),
+        },
+      });
+    renderWithChange(6);
+    const button = screen.getByRole("button", { name: /^Show more/ });
+    const body = document.getElementById(
+      button.getAttribute("aria-controls") ?? "",
+    );
+    const change = document.querySelector('[data-entry-id="s"]');
+    expect(body).toHaveClass("max-h-[4lh]");
+    expect(change).toHaveTextContent("changed status from In progress to Done");
+    expect(body?.contains(change)).toBe(false);
+    cleanup();
+    renderWithChange(5);
+    expect(screen.queryByRole("button", { name: /^Show / })).toBeNull();
+  });
+
   test("a body a fraction of a pixel under 6 lines still counts as 6", () => {
     subpixel = -0.4;
     renderComments(paragraphs(6));
@@ -671,7 +707,7 @@ describe("timeline", () => {
     ]);
   });
 
-  test("every entry carries an avatar named for its kind, no kind pill, and an absolute Mon D, HH:mm time", () => {
+  test("every entry from a new author carries an avatar named for its kind, no kind pill, and an absolute Mon D, HH:mm time", () => {
     renderIssue();
     for (const entry of entries()) {
       expect(
@@ -679,20 +715,51 @@ describe("timeline", () => {
       ).toBeInTheDocument();
       expect(within(entry).queryByText(/^(Bot|Human)$/)).toBeNull();
       const times = entry.querySelectorAll("time");
-      expect(times.length).toBeGreaterThan(0);
-      for (const time of times) expect(time.textContent).toMatch(absoluteTime);
+      expect(times).toHaveLength(1);
+      expect(times[0]?.textContent).toMatch(absoluteTime);
     }
   });
 
-  test("comments sit in a flat well and changes are one line with the change in words", () => {
+  test("a comment shows its body and a change reads in words", () => {
     renderIssue();
     const [created, priority, comment, status] = entries();
     expect(created).toHaveTextContent("filed this issue");
     expect(priority).toHaveTextContent("set priority to High");
-    expect(comment).toHaveClass("bg-muted");
-    expect(comment).not.toHaveClass("border");
     expect(comment).toHaveTextContent("Owner only for invites.");
     expect(status).toHaveTextContent("changed status from Open to In progress");
+  });
+
+  test("a label change names every label added and removed", () => {
+    renderIssue({
+      issue: {
+        status: "ready",
+        data: issue({
+          timeline: [
+            {
+              kind: "labels_changed",
+              id: "labels",
+              createdAt: "2026-11-09T14:03:00.000Z",
+              actor: alpha,
+              product: trail,
+              project: null,
+              item: {
+                key: "TRL-14",
+                title: "Team access",
+                type: "issue",
+                waitingOn: null,
+                ask: null,
+                waitingSince: null,
+              },
+              added: ["auth", "ui"],
+              removed: ["bug"],
+            },
+          ],
+        }),
+      },
+    });
+    expect(entries()[0]).toHaveTextContent(
+      "added labels auth ui removed labels bug",
+    );
   });
 
   test("accepting an issue reads as a change from Triage, not Open to Open", () => {
@@ -738,6 +805,192 @@ describe("timeline", () => {
     const [, , comment] = entries();
     if (!comment) throw new Error("no comment");
     expect(within(comment).queryAllByRole("button")).toEqual([]);
+  });
+});
+
+describe("timeline grouping", () => {
+  // local-time constructors keep these independent of the machine's time zone
+  const at = (day: number, h: number, m: number, s = 0, year = 2026) =>
+    new Date(year, 10, day, h, m, s).toISOString();
+  const priority = (
+    id: string,
+    createdAt: string,
+    actor: EntryView["actor"] = alpha,
+  ): EntryView => ({
+    kind: "priority_changed",
+    id,
+    createdAt,
+    actor,
+    product: trail,
+    project: null,
+    item: {
+      key: "TRL-14",
+      title: "Team access",
+      type: "issue",
+      waitingOn: null,
+      ask: null,
+      waitingSince: null,
+    },
+    from: 0,
+    to: 2,
+  });
+
+  /** Each `<li>` as the ids it holds, whether it shows the author, and its number of times. */
+  function timelineOf(...timeline: EntryView[]) {
+    renderIssue({ issue: { status: "ready", data: issue({ timeline }) } });
+    const section = screen.getByRole("region", { name: "Activity" });
+    const list = section.querySelector("ol") as HTMLElement;
+    const items = [...list.children] as HTMLElement[];
+    return items.map((li) => ({
+      li,
+      ids: [li, ...li.querySelectorAll<HTMLElement>("[data-entry-id]")].flatMap(
+        (el) => el.dataset.entryId ?? [],
+      ),
+      named:
+        within(li).queryByRole("img", { name: /, (bot|person)$/ }) !== null,
+      times: li.querySelectorAll("time").length,
+    }));
+  }
+  const shape = (groups: ReturnType<typeof timelineOf>) =>
+    groups.map(({ ids, named, times }) => ({ ids, named, times }));
+
+  test("a change and a comment by one author in one minute are one entry with one time, in the order sent", () => {
+    const groups = timelineOf(
+      priority("p", at(9, 10, 5, 2)),
+      commentEntry("c", at(9, 10, 5, 40)),
+    );
+    expect(shape(groups)).toEqual([{ ids: ["p", "c"], named: true, times: 1 }]);
+  });
+
+  test("a change after the comment joins it too, below the comment", () => {
+    const groups = timelineOf(
+      priority("p1", at(9, 10, 5)),
+      commentEntry("c", at(9, 10, 5)),
+      priority("p2", at(9, 10, 5)),
+    );
+    expect(shape(groups)).toEqual([
+      { ids: ["p1", "c", "p2"], named: true, times: 1 },
+    ]);
+  });
+
+  test("a second comment in the same minute starts its own entry, with its own time and no second name", () => {
+    const groups = timelineOf(
+      commentEntry("c1", at(9, 10, 5)),
+      commentEntry("c2", at(9, 10, 5)),
+    );
+    expect(shape(groups)).toEqual([
+      { ids: ["c1"], named: true, times: 1 },
+      { ids: ["c2"], named: false, times: 1 },
+    ]);
+  });
+
+  test("one author through a day is named once, and every later entry still names them to a screen reader", () => {
+    const groups = timelineOf(
+      commentEntry("c1", at(9, 10, 5)),
+      priority("p", at(9, 11, 0)),
+      commentEntry("c2", at(9, 12, 30)),
+    );
+    expect(shape(groups)).toEqual([
+      { ids: ["c1"], named: true, times: 1 },
+      { ids: ["p"], named: false, times: 1 },
+      { ids: ["c2"], named: false, times: 1 },
+    ]);
+    for (const { li } of groups.slice(1))
+      expect(within(li).getByText("Alpha")).toHaveClass("sr-only");
+  });
+
+  test("two authors never share an entry, and each is named", () => {
+    const groups = timelineOf(
+      priority("a", at(9, 10, 5)),
+      priority("b", at(9, 10, 5), beta),
+      priority("c", at(9, 10, 5)),
+    );
+    expect(shape(groups)).toEqual([
+      { ids: ["a"], named: true, times: 1 },
+      { ids: ["b"], named: true, times: 1 },
+      { ids: ["c"], named: true, times: 1 },
+    ]);
+    const authors = groups.map(({ li }) =>
+      within(li)
+        .getByRole("img", { name: /, (bot|person)$/ })
+        .getAttribute("aria-label"),
+    );
+    expect(authors).toEqual(["Alpha, bot", "Beta, bot", "Alpha, bot"]);
+  });
+
+  test("the name comes back on a new day by the viewer's clock, not UTC's", () => {
+    vi.stubEnv("TZ", "Asia/Kolkata");
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const midnight = timelineOf(
+      priority("late", "2026-11-09T18:29:00.000Z"),
+      priority("early", "2026-11-09T18:30:00.000Z"),
+    );
+    expect(midnight.map((g) => g.named)).toEqual([true, true]);
+    cleanup();
+    const midnightInUtc = timelineOf(
+      priority("before", "2026-11-09T23:59:00.000Z"),
+      priority("after", "2026-11-10T00:01:00.000Z"),
+    );
+    expect(midnightInUtc.map((g) => g.named)).toEqual([true, false]);
+  });
+
+  test("the same minute a year apart is two named entries, though both times read alike", () => {
+    const groups = timelineOf(
+      priority("then", at(9, 10, 5, 0, 2025)),
+      priority("now", at(9, 10, 5)),
+    );
+    expect(shape(groups)).toEqual([
+      { ids: ["then"], named: true, times: 1 },
+      { ids: ["now"], named: true, times: 1 },
+    ]);
+  });
+
+  test("an imported comment never joins its importer's own entry, and shows who wrote it", () => {
+    const imported = commentEntry("old", at(9, 10, 5), {
+      comment: { id: "c-old", body: "From before.", sourceAuthor: "Jordan" },
+    });
+    const groups = timelineOf(
+      priority("before", at(9, 10, 5)),
+      imported,
+      priority("after", at(9, 10, 5)),
+    );
+    expect(shape(groups)).toEqual([
+      { ids: ["before"], named: true, times: 1 },
+      { ids: ["old"], named: true, times: 1 },
+      { ids: ["after"], named: true, times: 1 },
+    ]);
+    expect(groups[1]?.li).toHaveTextContent("originally by Jordan");
+  });
+
+  test("a later imported comment that shows no name still tells a screen reader who wrote it", () => {
+    const imported = (id: string, createdAt: string) =>
+      commentEntry(id, createdAt, {
+        comment: {
+          id: `c-${id}`,
+          body: "From before.",
+          sourceAuthor: "Jordan",
+        },
+      });
+    const [, later] = timelineOf(
+      imported("old1", at(9, 10, 5)),
+      imported("old2", at(9, 11, 0)),
+    );
+    if (!later) throw new Error("no second entry");
+    expect(later.named).toBe(false);
+    expect(
+      within(later.li).getByText("Alpha originally by Jordan"),
+    ).toHaveClass("sr-only");
+  });
+
+  test("a kind the page has no words for leaves no empty entry and parts nothing", () => {
+    const groups = timelineOf(
+      priority("p", at(9, 10, 5)),
+      { ...priority("x", at(9, 10, 5)), kind: "from_a_newer_server" } as never,
+      commentEntry("c", at(9, 10, 5)),
+    );
+    expect(shape(groups)).toEqual([{ ids: ["p", "c"], named: true, times: 1 }]);
   });
 });
 
@@ -1348,6 +1601,7 @@ test("an assignment line shows the assignee's avatar before their name", () => {
   });
   const line = document.querySelector<HTMLElement>('[data-entry-id="assign"]');
   if (!line) throw new Error("no assignment line");
+  expect(line).toHaveTextContent("assigned this to A Alpha");
   const avatar = within(line).getByRole("img", { name: "Alpha, bot" });
   const name = within(line).getByText("Alpha");
   expect(
@@ -1606,7 +1860,7 @@ describe("about edits on a note's timeline", () => {
       },
     });
     expect(line("both")).toHaveTextContent(
-      "Alpha changed what this note is about: added TRL-3, TRL-5; removed TRL-1",
+      "changed what this note is about: added TRL-3, TRL-5; removed TRL-1",
     );
     expect(line("both")).not.toHaveTextContent(/other products/);
     for (const key of ["TRL-3", "TRL-5", "TRL-1"])
@@ -1714,9 +1968,7 @@ describe("waiting on a person", () => {
     const quoted = within(
       document.querySelector('[data-entry-id="a1"]') as HTMLElement,
     ).getByText(`See ${url}`);
-    expect(getComputedStyle(quoted).overflowWrap).toBe("break-word");
-    // a flex item: without min-width 0 its min-content is the whole token
-    expect(getComputedStyle(quoted).minWidth).toBe("0px");
+    expect(getComputedStyle(quoted).overflowWrap).toBe("anywhere");
   });
 
   test("a long unbroken name wraps inside the callout's name line", async () => {

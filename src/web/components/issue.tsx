@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import {
   type FormEvent,
+  Fragment,
   type ReactNode,
   type RefObject,
   useEffect,
@@ -18,7 +19,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { ActorAvatar, ActorName } from "@/components/actor";
+import { ActorAvatar, ActorName, BotTitle } from "@/components/actor";
 import { AppLink, textLinkFocus, textLinkTap } from "@/components/app-link";
 import { ItemDependencies } from "@/components/item-dependencies";
 import { Markdown } from "@/components/markdown";
@@ -45,7 +46,12 @@ import type {
 } from "@/lib/api-types";
 import type { Loadable } from "@/lib/loadable";
 import { paths } from "@/lib/paths";
-import { formatAbsolute, formatDay, formatWaitedLong } from "@/lib/time";
+import {
+  dayKey,
+  formatAbsolute,
+  formatDay,
+  formatWaitedLong,
+} from "@/lib/time";
 import { useMinuteClock } from "@/lib/use-minute-clock";
 import { cn } from "@/lib/utils";
 
@@ -109,21 +115,14 @@ export function IssueBreadcrumb({
   );
 }
 
-function Actor({
-  actor,
-  withTitle = true,
-}: {
-  actor: WebActorView;
-  /** False drops a bot's title, as the byline does. */
-  withTitle?: boolean;
-}) {
+function Creator({ actor }: { actor: WebActorView }) {
   return (
     <>
       <ActorAvatar actor={actor} size="xs" className="lg:size-5" />
       <ActorName
         actor={actor}
         nameClassName="font-medium text-foreground"
-        titleClassName={withTitle ? undefined : "hidden"}
+        titleClassName="hidden"
       />{" "}
     </>
   );
@@ -181,7 +180,7 @@ function Header({ issue }: { issue: WebItemView }) {
         <KeyText className={lead}>{issue.key}</KeyText>
         <span className={rest}>{createdBy[createdAs(issue)]}</span>
         <span className={cn("flex items-center gap-1.5", rest)}>
-          <Actor actor={issue.creator} withTitle={false} />
+          <Creator actor={issue.creator} />
         </span>
         {filedFor && <span className={rest}>for {strong(filedFor.name)}</span>}
         <time dateTime={issue.createdAt} className={rest}>
@@ -666,9 +665,8 @@ function othersClause({ from, to }: { from: number; to: number }) {
 }
 
 /**
- * "changed what this note is about: added ATL-3, ATL-5; removed ATL-1". The line is a flex
- * row, so each word run and key carries its own comma or semicolon, and the gap never
- * parts them.
+ * "changed what this note is about: added ATL-3, ATL-5; removed ATL-1". Each word run and
+ * key carries its own comma or semicolon, so a wrap never parts them.
  */
 function aboutPhrase(entry: Extract<EntryView, { kind: "about_changed" }>) {
   const others = othersClause(entry.others);
@@ -701,8 +699,21 @@ function aboutPhrase(entry: Extract<EntryView, { kind: "about_changed" }>) {
   );
 }
 
-/** The words after the actor in a one-line timeline entry. */
-function changePhrase(entry: EntryView): ReactNode {
+const labelChips = (names: string[]) =>
+  names.map((name) => (
+    <Fragment key={name}>
+      <LabelChip name={name} className="align-bottom" />{" "}
+    </Fragment>
+  ));
+
+/**
+ * A change in words, to run on as text. `current` is the ask in force: the callout shows its
+ * words, so only the other asks quote theirs.
+ */
+function changePhrase(
+  entry: EntryView,
+  current: EntryView | undefined,
+): ReactNode {
   switch (entry.kind) {
     case "item_created":
       return createdPhrase[entry.createdAs];
@@ -713,7 +724,7 @@ function changePhrase(entry: EntryView): ReactNode {
           <StatusLabel
             status={entry.to}
             namesTriage
-            className="text-sm font-medium"
+            className="align-bottom text-sm font-medium"
           />
         </>
       );
@@ -733,14 +744,10 @@ function changePhrase(entry: EntryView): ReactNode {
     case "labels_changed":
       return (
         <>
-          {entry.added.length > 0 && "added labels"}
-          {entry.added.map((name) => (
-            <LabelChip key={`+${name}`} name={name} />
-          ))}
-          {entry.removed.length > 0 && "removed labels"}
-          {entry.removed.map((name) => (
-            <LabelChip key={`-${name}`} name={name} />
-          ))}
+          {entry.added.length > 0 && "added labels "}
+          {labelChips(entry.added)}
+          {entry.removed.length > 0 && "removed labels "}
+          {labelChips(entry.removed)}
         </>
       );
     case "link_added":
@@ -751,7 +758,11 @@ function changePhrase(entry: EntryView): ReactNode {
       return entry.to ? (
         <>
           assigned this to{" "}
-          <ActorAvatar actor={entry.to} size="xs" className="lg:size-5" />
+          <ActorAvatar
+            actor={entry.to}
+            size="xs"
+            className="inline-grid align-bottom lg:size-5"
+          />{" "}
           {strong(entry.to.name)}
         </>
       ) : (
@@ -764,7 +775,16 @@ function changePhrase(entry: EntryView): ReactNode {
         <>set the estimate to {strong(`${entry.to} h`)}</>
       );
     case "asked":
-      return <>asked {strong(entry.waitingOn)}</>;
+      return (
+        <>
+          asked {strong(entry.waitingOn)}
+          {entry !== current && (
+            <>
+              : “<span>{entry.ask}</span>”
+            </>
+          )}
+        </>
+      );
     case "ask_cleared":
       return <>cleared the ask to {strong(entry.waitingOn)}</>;
     // product- and project-level kinds and comments never render as a change line
@@ -782,17 +802,6 @@ function changePhrase(entry: EntryView): ReactNode {
       entry satisfies never;
       return null;
   }
-}
-
-function EntryTime({ iso, className }: { iso: string; className?: string }) {
-  return (
-    <time
-      dateTime={iso}
-      className={cn("text-xs text-muted-foreground", className)}
-    >
-      {formatAbsolute(iso)}
-    </time>
-  );
 }
 
 /**
@@ -823,11 +832,9 @@ function useRenderedLines(ref: RefObject<HTMLElement | null>): number | null {
 /** Past this many lines a comment collapses to 4 (`max-h-[4lh]`), so a collapse hides 2 or more. */
 const fullLines = 5;
 
-function CommentWell({
-  entry,
-}: {
-  entry: Extract<EntryView, { kind: "comment" }>;
-}) {
+type CommentEntry = Extract<EntryView, { kind: "comment" }>;
+
+function Comment({ entry }: { entry: CommentEntry }) {
   const bodyId = useId();
   const contentRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -859,124 +866,79 @@ function CommentWell({
   const action = open ? "Show less" : "Show more";
   const Chevron = open ? ChevronUpIcon : ChevronDownIcon;
   return (
-    <li
-      data-entry-id={entry.id}
-      className="my-1.5 flex flex-col gap-1.5 rounded-lg bg-muted px-3 py-2.5"
-    >
-      <div className="flex items-center gap-1.5">
-        <Actor actor={entry.actor} />
-        {entry.comment.sourceAuthor && (
-          <span className="text-2xs text-muted-foreground">
-            originally by {entry.comment.sourceAuthor}
-          </span>
+    <>
+      {/* collapsed, 4 lines with the last one fading out (no motion: the height swaps instantly) */}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: not a control; it opens the body when focus moves in without a press (Tab onto a link the clamp hides), and its mouse and blur handlers only note which node was pressed or left with the window so a clicked link stays put */}
+      <div
+        id={bodyId}
+        className={cn(
+          long &&
+            !open &&
+            // hidden, not clip: find-in-page scrolls a hidden box to show a match; a clip box can't scroll
+            "max-h-[4lh] overflow-hidden mask-b-from-[calc(100%-1lh)]",
         )}
-        <EntryTime iso={entry.createdAt} className="ml-auto" />
-      </div>
-      <div>
-        {/* indented past the avatar at lg, so the body lines up with the name; collapsed,
-            4 lines with the last one fading out (no motion: the height swaps instantly) */}
-        {/* biome-ignore lint/a11y/noStaticElementInteractions: not a control; it opens the body when focus moves in without a press (Tab onto a link the clamp hides), and its mouse and blur handlers only note which node was pressed or left with the window so a clicked link stays put */}
-        <div
-          id={bodyId}
-          className={cn(
-            "lg:pl-7",
-            long &&
-              !open &&
-              // hidden, not clip: find-in-page scrolls a hidden box to show a match; a clip box can't scroll
-              "max-h-[4lh] overflow-hidden mask-b-from-[calc(100%-1lh)]",
-          )}
-          onMouseDown={(e) => {
-            pressed.current = e.target;
-          }}
-          onMouseUp={() => {
-            pressed.current = null;
-          }}
-          onBlur={(e) => {
-            if (document.hasFocus()) {
-              leftWithWindow.current = null;
-              return;
-            }
-            const left = e.target;
-            leftWithWindow.current = left;
-            // only the first focus after the window comes back can be the return; focus landing
-            // anywhere else (a click elsewhere, Tab in from the address bar) ends the remembering,
-            // so a later Tab onto this element opens. Capture runs before React's root listener
-            windowReturn.current?.abort();
-            windowReturn.current = new AbortController();
-            document.addEventListener(
-              "focusin",
-              (next) => {
-                if (next.target !== left) leftWithWindow.current = null;
-              },
-              {
-                capture: true,
-                once: true,
-                signal: windowReturn.current.signal,
-              },
-            );
-          }}
-          onFocus={(e) => {
-            const returning = leftWithWindow.current === e.target;
+        onMouseDown={(e) => {
+          pressed.current = e.target;
+        }}
+        onMouseUp={() => {
+          pressed.current = null;
+        }}
+        onBlur={(e) => {
+          if (document.hasFocus()) {
             leftWithWindow.current = null;
-            if (returning || !long) return;
-            const target = pressed.current;
-            if (target instanceof Node && e.target.contains(target)) {
-              return;
-            }
-            setOpen(true);
-          }}
-        >
-          {/* measured unclamped, so opening and closing never changes the count */}
-          <div ref={contentRef}>
-            <Markdown>{entry.comment.body}</Markdown>
-          </div>
+            return;
+          }
+          const left = e.target;
+          leftWithWindow.current = left;
+          // only the first focus after the window comes back can be the return; focus landing
+          // anywhere else (a click elsewhere, Tab in from the address bar) ends the remembering,
+          // so a later Tab onto this element opens. Capture runs before React's root listener
+          windowReturn.current?.abort();
+          windowReturn.current = new AbortController();
+          document.addEventListener(
+            "focusin",
+            (next) => {
+              if (next.target !== left) leftWithWindow.current = null;
+            },
+            {
+              capture: true,
+              once: true,
+              signal: windowReturn.current.signal,
+            },
+          );
+        }}
+        onFocus={(e) => {
+          const returning = leftWithWindow.current === e.target;
+          leftWithWindow.current = null;
+          if (returning || !long) return;
+          const target = pressed.current;
+          if (target instanceof Node && e.target.contains(target)) {
+            return;
+          }
+          setOpen(true);
+        }}
+      >
+        {/* measured unclamped, so opening and closing never changes the count */}
+        <div ref={contentRef}>
+          <Markdown>{entry.comment.body}</Markdown>
         </div>
-        {long && (
-          <button
-            ref={buttonRef}
-            type="button"
-            aria-expanded={open}
-            aria-controls={bodyId}
-            aria-label={`${action} of the comment by ${entry.actor.name}`}
-            onClick={() => setOpen(!open)}
-            className="inline-flex h-11 items-center gap-1 rounded-sm pr-1 font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring max-lg:-mb-1.5 max-lg:focus-visible:-outline-offset-2 lg:mt-0.5 lg:ml-7 lg:h-7 lg:px-1 lg:focus-visible:outline-offset-2"
-          >
-            {action}
-            <Chevron aria-hidden="true" className="size-3.5" />
-          </button>
-        )}
       </div>
-    </li>
-  );
-}
-
-function ChangeLine({
-  entry,
-  quote,
-}: {
-  entry: EntryView;
-  /** Under the line, indented past the avatar: an ask no longer in force. */
-  quote?: string;
-}) {
-  const phrase = changePhrase(entry);
-  if (phrase === null) return null;
-  return (
-    <li
-      data-entry-id={entry.id}
-      className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 py-1.25 text-muted-foreground lg:min-h-8 lg:gap-x-2"
-    >
-      <Actor actor={entry.actor} />
-      {/* below lg the time ends the actor's line and the phrase drops under the name */}
-      <span className="max-lg:order-2 max-lg:flex max-lg:basis-full max-lg:flex-wrap max-lg:items-center max-lg:gap-x-1.5 max-lg:pl-6 lg:contents">
-        {phrase}
-      </span>
-      <EntryTime iso={entry.createdAt} className="ml-auto" />
-      {quote && (
-        <p className="min-w-0 basis-full pl-6 break-words text-foreground max-lg:order-3 lg:pl-7">
-          {quote}
-        </p>
+      {long && (
+        <button
+          ref={buttonRef}
+          type="button"
+          aria-expanded={open}
+          aria-controls={bodyId}
+          aria-label={`${action} of the comment by ${entry.actor.name}`}
+          onClick={() => setOpen(!open)}
+          // below lg the margins cancel the height the 44px target adds to the 28px one
+          className="-ml-1 flex h-11 w-fit items-center gap-1 rounded-sm px-1 font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring max-lg:-mt-1.5 max-lg:-mb-3 max-lg:focus-visible:-outline-offset-2 lg:mt-0.5 lg:h-7 lg:focus-visible:outline-offset-2"
+        >
+          {action}
+          <Chevron aria-hidden="true" className="size-3.5" />
+        </button>
       )}
-    </li>
+    </>
   );
 }
 
@@ -995,29 +957,170 @@ function currentAskEntry(item: WebItemView): EntryView | undefined {
     : undefined;
 }
 
+/** One `<li>` of the timeline: what one author did in one minute, with at most one comment. */
+type EntryGroup = {
+  parts: [EntryView, ...EntryView[]];
+  /** Whether it opens with the author's avatar and name, or carries on from the group above. */
+  named: boolean;
+};
+
+const originalAuthor = (entry: EntryView) =>
+  entry.kind === "comment" ? entry.comment.sourceAuthor : null;
+
 /**
- * Oldest first: comments in a flat well, every other change as one line. An asked line
- * quotes its ask once another has replaced it or the wait has ended.
+ * Entries in the order given. One joins the entry before it when the author, the "originally
+ * by" name, the viewer's calendar day and the minute shown are the same and it brings no
+ * second comment. The name comes back when any of the first three changes.
  */
+function groupEntries(entries: EntryView[]): EntryGroup[] {
+  const groups: EntryGroup[] = [];
+  let before: EntryView | undefined;
+  for (const entry of entries) {
+    const sameRun =
+      before !== undefined &&
+      before.actor.id === entry.actor.id &&
+      originalAuthor(before) === originalAuthor(entry) &&
+      dayKey(before.createdAt) === dayKey(entry.createdAt);
+    const group = groups.at(-1);
+    if (
+      group &&
+      before &&
+      sameRun &&
+      formatAbsolute(before.createdAt) === formatAbsolute(entry.createdAt) &&
+      !(entry.kind === "comment" && group.parts.some(isComment))
+    ) {
+      group.parts.push(entry);
+    } else {
+      groups.push({ parts: [entry], named: !sameRun });
+    }
+    before = entry;
+  }
+  return groups;
+}
+
+const isComment = (entry: EntryView): entry is CommentEntry =>
+  entry.kind === "comment";
+
+/**
+ * One group. In a wide column the time sits left of the avatar and marks where the entry
+ * starts, and a change that opens a named group shares the name's line; in a narrow one the
+ * time comes under the name, with a change running on after it.
+ */
+function EntryGroupItem({
+  group,
+  current,
+  className,
+}: {
+  group: EntryGroup;
+  current: EntryView | undefined;
+  className?: string;
+}) {
+  const { parts, named } = group;
+  const [first] = parts;
+  const source = originalAuthor(first);
+  const alone = parts.length === 1;
+  const opensWithComment = isComment(first);
+  return (
+    <li
+      data-entry-id={alone ? first.id : undefined}
+      className={cn(
+        "flow-root @xl:grid @xl:grid-cols-[--spacing(21)_--spacing(5)_fit-content(60%)_minmax(0,1fr)] @xl:gap-x-2",
+        className,
+      )}
+    >
+      {named ? (
+        <div className="flex items-start gap-2 leading-5 @xl:col-[2/4] @xl:row-start-1">
+          <ActorAvatar
+            actor={first.actor}
+            size="xs"
+            className="mt-px @xl:mt-0 @xl:size-5"
+          />
+          <p className="min-w-0 wrap-anywhere">
+            {/* the gap trails each piece, so one that wraps starts flush with the name */}
+            <span className="mr-1 font-medium last:mr-0">
+              {first.actor.name}
+            </span>{" "}
+            <BotTitle actor={first.actor} wraps className="mr-1 last:mr-0" />
+            {source && (
+              <>
+                {" "}
+                <span className="text-2xs text-muted-foreground">
+                  originally by {source}
+                </span>
+              </>
+            )}
+          </p>
+        </div>
+      ) : (
+        <span className="sr-only">
+          {first.actor.name}
+          {source && ` originally by ${source}`}
+        </span>
+      )}{" "}
+      <time
+        dateTime={first.createdAt}
+        className={cn(
+          "block text-xs leading-[1lh] whitespace-nowrap text-muted-foreground @xl:col-start-1 @xl:row-start-1 @xl:mt-0",
+          named && "mt-0.5 @xl:leading-5",
+          !opensWithComment && "float-left mr-2 @xl:mr-0",
+        )}
+      >
+        {formatAbsolute(first.createdAt)}
+      </time>{" "}
+      {parts.map((entry, i) => {
+        const besideName = i === 0 && named && !isComment(entry);
+        const place = cn(
+          besideName
+            ? "mt-0.5 @xl:col-start-4 @xl:row-start-1 @xl:mt-0 @xl:leading-5"
+            : "mt-1 @xl:col-[3/-1]",
+          i === 0 && !besideName && (named ? "mt-0.5 @xl:mt-1" : "@xl:mt-0"),
+          i === 0 && !named && !opensWithComment && "mt-0",
+          // under a Show more, whose own box already adds space
+          i > 0 && "lg:[:has(>button)+&]:mt-0.5",
+        );
+        const id = alone ? undefined : entry.id;
+        return isComment(entry) ? (
+          <div key={entry.id} data-entry-id={id} className={place}>
+            <Comment entry={entry} />
+          </div>
+        ) : (
+          <p
+            key={entry.id}
+            data-entry-id={id}
+            className={cn("wrap-anywhere text-muted-foreground", place)}
+          >
+            {changePhrase(entry, current)}
+          </p>
+        );
+      })}
+    </li>
+  );
+}
+
+/** Oldest first, in the order the server sent. Space alone marks where an entry ends. */
 function Timeline({ item }: { item: WebItemView }) {
   const current = currentAskEntry(item);
+  const groups = groupEntries(
+    // a kind this page has no words for shows nothing, not a bare time
+    item.timeline.filter(
+      (entry) => isComment(entry) || changePhrase(entry, current) !== null,
+    ),
+  );
   return (
     <ol>
-      {item.timeline.map((entry) =>
-        entry.kind === "comment" ? (
-          <CommentWell key={entry.id} entry={entry} />
-        ) : (
-          <ChangeLine
-            key={entry.id}
-            entry={entry}
-            quote={
-              entry.kind === "asked" && entry !== current
-                ? entry.ask
-                : undefined
-            }
+      {groups.map((group, i) => {
+        const above = groups[i - 1];
+        const onlyChanges =
+          !group.parts.some(isComment) && !above?.parts.some(isComment);
+        return (
+          <EntryGroupItem
+            key={group.parts[0].id}
+            group={group}
+            current={current}
+            className={above && (onlyChanges ? "mt-3" : "mt-6")}
           />
-        ),
-      )}
+        );
+      })}
     </ol>
   );
 }
@@ -1052,7 +1155,7 @@ function CommentBox({
   };
 
   return (
-    <form onSubmit={submit} className="mt-6 flex flex-col">
+    <form onSubmit={submit} className="mt-10 flex flex-col">
       <label htmlFor={fieldId} className="mb-1.5 font-medium">
         Comment
       </label>
@@ -1128,10 +1231,13 @@ export function IssueView(props: IssueViewProps) {
         aria-labelledby={activityId}
         className="px-4 py-3.5 lg:mt-5.5 lg:p-0"
       >
-        <h2 id={activityId} className="mb-2 font-medium lg:mb-2.5">
+        <h2 id={activityId} className="mb-2.5 font-medium">
           Activity
         </h2>
-        <Timeline item={data} />
+        {/* its own column's width, not the viewport's: at 1024 the rail leaves it about 390px */}
+        <div className="@container">
+          <Timeline item={data} />
+        </div>
         <CommentBox
           viewer={props.viewer}
           onComment={props.onComment}
