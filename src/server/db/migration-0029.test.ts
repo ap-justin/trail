@@ -90,7 +90,7 @@ beforeAll(() => {
   ]) {
     before[table] = rows(db, `select * from ${table} order by 1, 2`);
   }
-  migrate(db);
+  migrate(db, through(29));
 });
 
 afterEach(() => {
