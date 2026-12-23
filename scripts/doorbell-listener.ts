@@ -100,9 +100,16 @@ function headersOf(lines: string, source: string): Headers {
 function reasonOf(err: unknown): string {
   if (err instanceof Failure) return err.message;
   if (!(err instanceof Error)) return "unknown error";
-  const { code } = (err.cause ?? err) as NodeJS.ErrnoException;
-  return code ? `${err.name} ${code}` : err.name;
+  const { code, path } = (err.cause ?? err) as NodeJS.ErrnoException;
+  // a DOMException's code is a bare number
+  return [err.name, code, path].filter((s) => typeof s === "string").join(" ");
 }
+
+/** How long to wait after this many failures in a row, up to half of it left to chance. */
+const waitAfter = (failures: number) =>
+  Math.min(FIRST_WAIT_MS * 2 ** failures, LONGEST_WAIT_MS) *
+  (0.5 + Math.random() / 2);
+const inSeconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
 /** The named events of an event stream; `onRead` runs at everything received, heartbeats included. */
 async function* eventsOf(
@@ -135,6 +142,8 @@ type ListenOptions = { url: string; keyFile: string; openbotDir: string };
 async function listen({ url, keyFile, openbotDir }: ListenOptions) {
   /** Ids of the messages a start went out for, so a reconnect or a restart doesn't repeat it. */
   let started = new Set<string>(JSON.parse(readIfThere(startedFile) ?? "[]"));
+  /** By bot id, the messages a start is running or waiting to be tried again for. */
+  const pending = new Map<string, Set<string>>();
 
   /** Starts the bot once for these messages. Throws when OpenBot can't take it now. */
   async function start(bot: BotRef, ids: string[]) {
@@ -167,30 +176,52 @@ async function listen({ url, keyFile, openbotDir }: ListenOptions) {
       );
       return;
     }
-    if (!res.ok)
-      throw new Failure(`OpenBot didn't start ${name}: HTTP ${res.status}`);
-    for (const id of ids) started.add(id);
+    if (!res.ok) throw new Failure(`HTTP ${res.status}`);
+    for (const id of ids) {
+      started.add(id);
+      // before the save: one that fails must not start the bot again
+      pending.get(bot.id)?.delete(id);
+    }
     writeJson(startedFile, [...started]);
     log(`started ${name} for ${ids.join(", ")}`);
   }
 
-  /** Starts each bot once for all of its messages here that haven't started it yet. */
-  async function startAll(messages: Heard[]) {
-    const waiting = new Map<string, { bot: BotRef; ids: string[] }>();
-    for (const { id, to } of messages) {
-      if (started.has(id)) continue;
-      const entry = waiting.get(to.id) ?? { bot: to, ids: [] };
-      entry.ids.push(id);
-      waiting.set(to.id, entry);
+  /** Starts the bot until none of its messages is pending, on its own waits. Never throws. */
+  async function startPending(bot: BotRef, ids: Set<string>) {
+    for (let failures = 0; ids.size > 0; ) {
+      const batch = [...ids];
+      try {
+        await start(bot, batch);
+        for (const id of batch) ids.delete(id);
+        failures = 0;
+      } catch (err) {
+        const wait = waitAfter(failures++);
+        log(
+          `OpenBot didn't start ${JSON.stringify(bot.name)} (${bot.id}): ${reasonOf(err)}: trying again in ${inSeconds(wait)}`,
+        );
+        await sleep(wait);
+      }
     }
-    const results = await Promise.allSettled(
-      [...waiting.values()].map(({ bot, ids }) => start(bot, ids)),
-    );
-    for (const result of results)
-      if (result.status === "rejected") throw result.reason;
+    pending.delete(bot.id);
   }
 
-  /** One connection, until it ends or a start has to be tried again; `onAlive` runs at each heartbeat. */
+  /** Starts each bot once for all of its messages here; a bot already being started gets them in its next start. */
+  function startAll(messages: Heard[]) {
+    const idle = new Map<BotRef, Set<string>>();
+    for (const { id, to } of messages) {
+      if (started.has(id)) continue;
+      let ids = pending.get(to.id);
+      if (!ids) {
+        ids = new Set();
+        pending.set(to.id, ids);
+        idle.set(to, ids);
+      }
+      ids.add(id);
+    }
+    for (const [bot, ids] of idle) void startPending(bot, ids);
+  }
+
+  /** One connection, until it ends; `onAlive` runs at each heartbeat. */
   async function connect(onAlive: () => void) {
     const silent = new AbortController();
     const watchdog = setTimeout(
@@ -220,13 +251,14 @@ async function listen({ url, keyFile, openbotDir }: ListenOptions) {
           // a message no longer listed is read: nothing brings it back
           const unread = new Set(messages.map((m) => m.id));
           started = new Set([...started].filter((id) => unread.has(id)));
+          for (const ids of pending.values())
+            for (const id of ids) if (!unread.has(id)) ids.delete(id);
           writeJson(startedFile, [...started]);
           log(`listening on ${url}, ${messages.length} unread`);
-          await startAll(messages);
+          startAll(messages);
         } else if (event === "message") {
-          await startAll([JSON.parse(data)]);
+          startAll([JSON.parse(data)]);
         }
-        watchdog.refresh();
       }
       throw new Failure("trail ended the stream");
     } finally {
@@ -241,12 +273,13 @@ async function listen({ url, keyFile, openbotDir }: ListenOptions) {
         failures = 0;
       });
     } catch (err) {
-      reason = reasonOf(err);
+      reason =
+        err instanceof Failure
+          ? err.message
+          : `connection to trail failed: ${reasonOf(err)}`;
     }
-    const wait =
-      Math.min(FIRST_WAIT_MS * 2 ** failures, LONGEST_WAIT_MS) *
-      (0.5 + Math.random() / 2);
-    log(`${reason}: connecting again in ${(wait / 1000).toFixed(1)}s`);
+    const wait = waitAfter(failures);
+    log(`${reason}: connecting again in ${inSeconds(wait)}`);
     await sleep(wait);
   }
 }
@@ -287,12 +320,20 @@ async function main() {
       throw new UsageError(`--${name} takes an id: letters, digits, - and _`);
     return value;
   };
+  const trailUrl = () => {
+    const value = required("url");
+    if (!/^https?:\/\//i.test(value) || !URL.canParse(value))
+      throw new UsageError(
+        "--url takes trail's address, like https://trail.example",
+      );
+    return value.replace(/\/+$/, "");
+  };
   const [command, ...rest] = positionals;
   if (rest.length > 0) throw new UsageError(`unexpected ${rest.join(" ")}`);
   switch (command) {
     case "listen":
       return listen({
-        url: required("url").replace(/\/+$/, ""),
+        url: trailUrl(),
         keyFile: values["key-file"] ?? join(configDir, "key"),
         openbotDir:
           values["openbot-dir"] ??
