@@ -14,7 +14,7 @@ import { serve } from "@hono/node-server";
 import { afterAll, afterEach, beforeEach, expect, test, vi } from "vitest";
 import { setupTestApp } from "./test-app.js";
 
-const SCRIPT = join(import.meta.dirname, "../../scripts/doorbell-listener.ts");
+const SCRIPT = join(import.meta.dirname, "../../scripts/trail-wake.ts");
 const OPENBOT_TOKEN = "openbot-token-0123456789";
 
 const { app, request, addBot } = setupTestApp();
@@ -77,7 +77,7 @@ beforeEach(() => {
   held.length = 0;
   failing = undefined;
   holding = undefined;
-  home = mkdtempSync(join(tmpdir(), "trail-doorbell-"));
+  home = mkdtempSync(join(tmpdir(), "trail-wake-"));
   const automation = join(home, ".config/OpenBot/automation");
   mkdirSync(automation, { recursive: true });
   writeFileSync(join(automation, "url"), `${urlOf(openbot)}\n`);
@@ -116,31 +116,33 @@ const run = (...args: string[]) =>
     timeout: 10_000,
   });
 
-/** Starts the listener on the doorbell's key and waits until it has the unread list. */
+type Bot = ReturnType<typeof addBot>;
+
+/** Starts the listener and waits until it listens for each of these bots. */
 async function listen(
-  bell: { key: string },
+  bots: Bot[],
   { url = urlOf(trail), nodeArgs = [] as string[] } = {},
 ) {
-  const keyFile = join(home, "key");
-  writeFileSync(keyFile, `${bell.key}\n`);
   const before = log.length;
   child = spawn(
     process.execPath,
-    [...nodeArgs, SCRIPT, "listen", `--url=${url}`, `--key-file=${keyFile}`],
+    [...nodeArgs, SCRIPT, "listen", `--url=${url}`],
     { env, stdio: ["ignore", "pipe", "pipe"] },
   );
   for (const stream of [child.stdout, child.stderr])
     stream?.on("data", (chunk) => {
       log += chunk;
     });
-  await connected(before);
+  await logged("waking the bots registered in", before);
+  for (const bot of bots) await connected(bot, before);
 }
 
 const logged = (text: string, since = 0) =>
   vi.waitFor(() => expect(log.slice(since)).toContain(text), {
     timeout: 10_000,
   });
-const connected = (since: number) => logged("listening", since);
+const connected = (bot: Bot, since = 0) =>
+  logged(`${bot.actor.displayName}: listening`, since);
 
 /** Waits for exactly these starts, and for the listener to have saved them: it logs each one after that. */
 async function started(ids: string[][]) {
@@ -152,29 +154,25 @@ async function started(ids: string[][]) {
 
 const connections = () => log.match(/listening/g);
 
-/** An asker, a doorbell, and a bot that named it and has a routine registered. */
-async function cast() {
-  const asker = addBot(`dl-asker${n}`);
-  const bell = addBot(`dl-bell${n}`);
-  const bot = addBot(`dl-bot${n}`);
-  await optIn(bot, bell);
+/** An asker, and a bot registered to wake by its routine. */
+function cast() {
+  const asker = addBot(`tw-asker${n}`);
+  const bot = addBot(`tw-bot${n}`);
   register(bot);
-  return { asker, bell, bot };
+  return { asker, bot };
 }
-type Bot = ReturnType<typeof addBot>;
 
-const optIn = (bot: Bot, bell: Bot) =>
-  request("PUT", "/api/v1/me/doorbell", {
-    key: bot.key,
-    json: { bot: bell.actor.id },
-  });
-
-function register(bot: Bot) {
+function register(
+  bot: Bot,
+  wakes = ["--agent=agent-1", `--routine=routine-${bot.actor.id}`],
+) {
+  const keyFile = join(home, `${bot.actor.displayName}.key`);
+  writeFileSync(keyFile, `${bot.key}\n`);
   const { status, stderr } = run(
     "add",
-    `--bot=${bot.actor.id}`,
-    "--agent=agent-1",
-    `--routine=routine-${bot.actor.id}`,
+    `--name=${bot.actor.displayName}`,
+    `--key-file=${keyFile}`,
+    ...wakes,
   );
   expect([status, stderr]).toEqual([0, ""]);
 }
@@ -189,8 +187,8 @@ async function send(from: Bot, to: Bot) {
 }
 
 test("a message starts the bot's routine once, and neither the key nor the token is logged", async () => {
-  const { asker, bell, bot } = await cast();
-  await listen(bell);
+  const { asker, bot } = cast();
+  await listen([bot]);
   const id = await send(asker, bot);
   await started([[id]]);
   expect(starts).toEqual([
@@ -201,42 +199,42 @@ test("a message starts the bot's routine once, and neither the key nor the token
     },
   ]);
   expect(log).toContain(id);
-  expect(log).not.toContain(bell.key);
+  expect(log).not.toContain(bot.key);
   expect(log).not.toContain(OPENBOT_TOKEN);
 }, 30_000);
 
 test("a dropped connection is reopened: what came meanwhile starts the bot, what already started it doesn't", async () => {
-  const { asker, bell, bot } = await cast();
-  await listen(bell);
+  const { asker, bot } = cast();
+  await listen([bot]);
   const first = await send(asker, bot);
   await started([[first]]);
 
   const before = log.length;
   trail.closeAllConnections();
   const meanwhile = await send(asker, bot);
-  await connected(before);
+  await connected(bot, before);
   await started([[first], [meanwhile]]);
   const after = await send(asker, bot);
   await started([[first], [meanwhile], [after]]);
 }, 30_000);
 
 test("a restarted listener starts each bot once for all it missed, and not again for what it already started", async () => {
-  const { asker, bell, bot } = await cast();
-  await listen(bell);
+  const { asker, bot } = cast();
+  await listen([bot]);
   const first = await send(asker, bot);
   await started([[first]]);
   await stop();
 
   const missed = [await send(asker, bot), await send(asker, bot)];
-  await listen(bell);
+  await listen([bot]);
   await started([[first], missed]);
 }, 30_000);
 
 test("a long backlog starts the bot once, for all of it", async () => {
-  const { asker, bell, bot } = await cast();
+  const { asker, bot } = cast();
   const backlog: string[] = [];
   for (let i = 0; i < 22; i++) backlog.push(await send(asker, bot));
-  await listen(bell);
+  await listen([bot]);
   await logged(`for ${backlog.join(", ")}\n`);
   // OpenBot refuses a payload over 4,000 characters, so a start names only the first ones
   expect(starts.map((s) => s.ids)).toEqual([backlog.slice(0, 20)]);
@@ -246,40 +244,72 @@ test("a long backlog starts the bot once, for all of it", async () => {
   expect(starts).toHaveLength(2);
 }, 30_000);
 
-test("a bot that named no doorbell, or has no routine registered, starts nothing", async () => {
-  const { asker, bell, bot } = await cast();
-  const silent = addBot(`dl-silent${n}`);
-  register(silent);
-  const unregistered = addBot(`dl-unregistered${n}`);
-  await optIn(unregistered, bell);
-  await listen(bell);
-  const unheard = await send(asker, silent);
-  await send(asker, unregistered);
+test("bots added and removed while it listens are followed without a restart", async () => {
+  const { asker, bot } = cast();
+  await listen([bot]);
+  const late = addBot(`tw-late${n}`);
+  const early = await send(asker, late);
+  register(late);
+  await started([[early]]);
+
+  expect(run("remove", `--name=${late.actor.displayName}`).status).toBe(0);
+  await logged(`${late.actor.displayName}: removed`);
+  const missed = await send(asker, late);
+  const id = await send(asker, bot);
+  await started([[early], [id]]);
+
+  register(late);
+  await started([[early], [id], [missed]]);
+}, 30_000);
+
+test("a bot registered again while it listens is woken in the new way", async () => {
+  const { asker, bot } = cast();
+  await listen([bot]);
+  const before = log.length;
+  register(bot, ["--agent=agent-2", "--routine=routine-2"]);
+  await logged(`${bot.actor.displayName}: changed`);
+  await connected(bot, before);
   const id = await send(asker, bot);
   await started([[id]]);
-  // the other two came before a whole start, so a start for either would be here by now
-  const next = await send(asker, bot);
-  await started([[id], [next]]);
-  expect(log).toContain(`no routine registered for "dl-unregistered${n}"`);
-  expect(log).not.toContain(unheard);
+  expect(starts[0]?.path).toBe(
+    "POST /v1/agents/agent-2/routines/routine-2/run",
+  );
+}, 30_000);
+
+test("a bot with a command is woken by running it with the message ids, again when it fails", async () => {
+  const asker = addBot(`tw-asker${n}`);
+  const bot = addBot(`tw-bot${n}`);
+  const runs = join(home, "runs");
+  const command = `const fs = require("node:fs");
+    const again = fs.existsSync(process.argv[1]);
+    fs.appendFileSync(process.argv[1], process.env.TRAIL_MESSAGE_IDS + "\\n");
+    process.exit(again ? 0 : 3);`;
+  register(bot, ["--", process.execPath, "-e", command, runs]);
+  const ids = [await send(asker, bot), await send(asker, bot)];
+  await listen([bot]);
+  await logged(`${bot.actor.displayName}: woken for ${ids.join(", ")}\n`);
+  expect(readFileSync(runs, "utf8")).toBe(`${ids.join(" ")}\n`.repeat(2));
+  expect(log).toContain(
+    `${bot.actor.displayName}: not woken: its command ended with status 3: trying again in `,
+  );
+  expect(starts).toEqual([]);
 }, 30_000);
 
 test.each([
-  [503, "HTTP 503"],
-  [401, "HTTP 401"],
-  [409, "HTTP 409"],
-  [429, "HTTP 429"],
+  [503, "OpenBot answered HTTP 503"],
+  [404, "OpenBot answered HTTP 404"],
+  [403, "OpenBot answered HTTP 403"],
   [HANG_UP, "TypeError UND_ERR_SOCKET"],
 ])(
-  "a start OpenBot fails with %i (0: a dropped socket) is tried again on the same connection, and the log names OpenBot and the bot",
+  "a start OpenBot fails with %i (0: a dropped socket) is tried again on the same connection, and the log says why",
   async (answer, reason) => {
-    const { asker, bell, bot } = await cast();
-    await listen(bell);
+    const { asker, bot } = cast();
+    await listen([bot]);
     answers.push(answer);
     const id = await send(asker, bot);
     await started([[id]]);
     expect(log).toContain(
-      `OpenBot didn't start "dl-bot${n}" (${bot.actor.id}): ${reason}: trying again in `,
+      `${bot.actor.displayName}: not woken: ${reason}: trying again in `,
     );
     expect(connections()).toHaveLength(1);
     expect(log).not.toContain(OPENBOT_TOKEN);
@@ -287,49 +317,52 @@ test.each([
   30_000,
 );
 
-/** Another bot that named the doorbell and has a routine registered. */
-async function addNeighbour(bell: Bot) {
-  const neighbour = addBot(`dl-neighbour${n}`);
-  await optIn(neighbour, bell);
+/** Another bot registered to wake by its routine. */
+function addNeighbour() {
+  const neighbour = addBot(`tw-neighbour${n}`);
   register(neighbour);
   return neighbour;
 }
 
 test("a bot whose starts fail holds up no other bot, and starts once for all that came meanwhile", async () => {
-  const { asker, bell, bot } = await cast();
-  const neighbour = await addNeighbour(bell);
-  await listen(bell);
+  const { asker, bot } = cast();
+  const neighbour = addNeighbour();
+  await listen([bot, neighbour]);
   failing = bot.actor.id;
   const waiting = [await send(asker, bot)];
-  await logged(`OpenBot didn't start "dl-bot${n}"`);
+  await logged(`${bot.actor.displayName}: not woken`);
   waiting.push(await send(asker, bot));
-  // sent last, so once it has started its bot the listener has heard the one before
   const prompt = await send(asker, neighbour);
   await started([[prompt]]);
   failing = undefined;
   await started([[prompt], waiting]);
-  expect(connections()).toHaveLength(1);
+  expect(connections()).toHaveLength(2);
 }, 30_000);
 
-test("a start still running holds up no other bot, and a reconnect meanwhile doesn't repeat it", async () => {
-  const { asker, bell, bot } = await cast();
-  const neighbour = await addNeighbour(bell);
-  await listen(bell);
+test("a start still running holds up no other bot, a reconnect meanwhile doesn't repeat it, and what comes meanwhile starts the bot next", async () => {
+  const { asker, bot } = cast();
+  const neighbour = addNeighbour();
+  await listen([bot, neighbour]);
   holding = bot.actor.id;
   const slow = await send(asker, bot);
   await vi.waitFor(() => expect(held).toHaveLength(1), { timeout: 10_000 });
   const prompt = await send(asker, neighbour);
   await started([[prompt]]);
-  expect(connections()).toHaveLength(1);
+  expect(connections()).toHaveLength(2);
 
   const before = log.length;
   trail.closeAllConnections();
-  await connected(before);
+  await connected(bot, before);
+  await connected(neighbour, before);
+  const meanwhile = await send(asker, bot);
+  // sent last: once it has started its bot, the listener has had the one before too
+  const last = await send(asker, neighbour);
+  await started([[prompt], [last]]);
+  // a repeated start would be held too, so it never shows in `starts`
+  expect(held).toHaveLength(1);
   holding = undefined;
   held[0]?.();
-  await started([[prompt], [slow]]);
-  const next = await send(asker, bot);
-  await started([[prompt], [slow], [next]]);
+  await started([[prompt], [last], [slow], [meanwhile]]);
 }, 30_000);
 
 test("a connection gone silent is dropped and opened again", async () => {
@@ -343,12 +376,13 @@ test("a connection gone silent is dropped and opened again", async () => {
   const hurry = `const wait = globalThis.setTimeout;
     globalThis.setTimeout = (run, ms, ...args) => wait(run, ms === 45_000 ? 1_000 : ms, ...args);`;
   try {
-    await listen(addBot(`dl-bell${n}`), {
+    const { bot } = cast();
+    await listen([bot], {
       url: urlOf(silentTrail),
       nodeArgs: [`--import=data:text/javascript,${encodeURIComponent(hurry)}`],
     });
     await logged("trail went silent: connecting again in ");
-    await connected(log.indexOf("trail went silent"));
+    await connected(bot, log.indexOf("trail went silent"));
   } finally {
     await stop();
     silentTrail.close();
@@ -356,38 +390,73 @@ test("a connection gone silent is dropped and opened again", async () => {
   }
 }, 30_000);
 
-test("a start OpenBot refuses is logged and leaves the other starts alone", async () => {
-  const { asker, bell, bot } = await cast();
-  await listen(bell);
-  for (const refusal of [404, 403]) {
-    answers.push(refusal);
-    await send(asker, bot);
-    await logged(`HTTP ${refusal}, so check its routine`);
-  }
+test("a message read before its start works is forgotten at the next connection", async () => {
+  const { asker, bot } = cast();
+  await listen([bot]);
+  failing = bot.actor.id;
   const id = await send(asker, bot);
-  await started([[id]]);
-  expect(log).toContain(`OpenBot refused to start "dl-bot${n}"`);
-  expect(connections()).toHaveLength(1);
+  await logged(`${bot.actor.displayName}: not woken`);
+  const read = await request("POST", "/api/v1/messages/read", {
+    key: bot.key,
+    json: { messageIds: [id] },
+  });
+  expect(read.status).toBe(200);
+  const before = log.length;
+  trail.closeAllConnections();
+  await connected(bot, before);
+  failing = undefined;
+  const next = await send(asker, bot);
+  await started([[next]]);
 }, 30_000);
 
-test("add replaces a bot's routine and remove forgets it", async () => {
-  const bot = addBot(`dl-cli${n}`);
-  register(bot);
-  const args = [`--bot=${bot.actor.id}`, "--agent=a2", "--routine=r2"];
-  expect(run("add", ...args).status).toBe(0);
-  const file = join(home, `.config/trail-doorbell/bots/${bot.actor.id}.json`);
+test("add replaces what a bot was registered with and remove forgets it", () => {
+  const { bot } = cast();
+  const name = `--name=${bot.actor.displayName}`;
+  const keyFile = join(home, "other.key");
+  writeFileSync(keyFile, bot.key);
+  const added = run("add", name, `--key-file=${keyFile}`, "--", "/bin/wake");
+  expect(added.status).toBe(0);
+  const file = join(
+    home,
+    `.config/trail-wake/bots/${bot.actor.displayName}.json`,
+  );
   expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
-    agent: "a2",
-    routine: "r2",
+    keyFile,
+    command: ["/bin/wake"],
   });
-  for (let i = 0; i < 2; i++)
-    expect(run("remove", `--bot=${bot.actor.id}`).status).toBe(0);
+  for (let i = 0; i < 2; i++) expect(run("remove", name).status).toBe(0);
+  expect(() => readFileSync(file)).toThrow("ENOENT");
+});
+
+test("add refuses a key file that isn't there", () => {
+  const { status, stderr } = run(
+    "add",
+    "--name=b",
+    "--key-file=/nowhere/key",
+    "--agent=a",
+    "--routine=r",
+  );
+  expect(status).toBe(1);
+  expect(stderr).toContain("/nowhere/key is missing");
+  const file = join(home, ".config/trail-wake/bots/b.json");
   expect(() => readFileSync(file)).toThrow("ENOENT");
 });
 
 test.each([
-  [["add", "--bot=../escape", "--agent=a", "--routine=r"], "--bot"],
-  [["add", "--bot=b", "--agent=a"], "--routine"],
+  [
+    ["add", "--name=../escape", "--key-file=k", "--agent=a", "--routine=r"],
+    "--name",
+  ],
+  [["add", "--name=b", "--agent=a", "--routine=r"], "--key-file"],
+  [["add", "--name=b", "--key-file=k", "--agent=a"], "--routine"],
+  [
+    ["add", "--name=b", "--key-file=k", "--", "wake"],
+    "wake is not a full path",
+  ],
+  [
+    ["add", "--name=b", "--key-file=k", "--agent=a", "--", "/bin/wake"],
+    "--agent",
+  ],
   [["listen"], "--url"],
   [["listen", "--url=trail.example"], "--url"],
   [["sing"], "sing"],

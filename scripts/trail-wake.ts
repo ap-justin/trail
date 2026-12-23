@@ -1,0 +1,421 @@
+#!/usr/bin/env node
+/**
+ * Wakes each bot on this computer the moment a trail message arrives for it.
+ * One file with no dependencies, for Node 24 or later; docs/wake.md is the
+ * guide.
+ */
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  watch,
+  writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { parseArgs } from "node:util";
+
+const HELP = `Usage:
+  trail-wake.ts listen --url=<trail's address> [--openbot-dir=<folder>]
+      Listen on trail with each registered bot's own key, and wake the bot when
+      a message arrives for it. Runs until stopped, and picks up bots added or
+      removed meanwhile.
+  trail-wake.ts add --name=<name> --key-file=<file> --agent=<OpenBot agent id> --routine=<OpenBot routine id>
+      Register a bot that wakes by starting its OpenBot routine, replacing
+      what was registered under that name.
+  trail-wake.ts add --name=<name> --key-file=<file> -- <command> [argument...]
+      Register a bot that wakes by running a command, given by its full path.
+      The ids of the messages are in its TRAIL_MESSAGE_IDS, with spaces between.
+  trail-wake.ts remove --name=<name>
+      Forget a bot.
+
+--key-file     holds the bot's own trail key
+--openbot-dir  OpenBot's automation folder, with the files url and headers
+               (default ~/.config/OpenBot/automation)`;
+
+const FIRST_WAIT_MS = 1_000;
+const LONGEST_WAIT_MS = 60_000;
+/** trail sends a heartbeat every 15 seconds: a stream silent for three of them is dead. */
+const SILENCE_MS = 45_000;
+const START_TIMEOUT_MS = 10_000;
+/** Most message ids one start names: OpenBot refuses a payload over 4,000 characters. */
+const IDS_NAMED = 20;
+
+/** An error whose message is safe to log: it never quotes a key, a token or a header. */
+class Failure extends Error {}
+class UsageError extends Error {}
+
+type Registration = { keyFile: string } & (
+  | { agent: string; routine: string }
+  | { command: string[] }
+);
+
+const folder = (variable: string, fallback: string) => {
+  const set = process.env[variable];
+  return set && isAbsolute(set) ? set : join(homedir(), fallback);
+};
+const botsDir = join(folder("XDG_CONFIG_HOME", ".config"), "trail-wake/bots");
+const stateDir = join(folder("XDG_STATE_HOME", ".local/state"), "trail-wake");
+const botFile = (name: string) => join(botsDir, `${name}.json`);
+
+const log = (line: string) => console.error(line);
+
+/** The file's text, or undefined when there is no such file. */
+function readIfThere(file: string): string | undefined {
+  try {
+    return readFileSync(file, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw err;
+  }
+}
+
+/** Writes the file whole or not at all, so a crash never leaves half of it. */
+function writeJson(file: string, value: unknown) {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(`${file}.tmp`, `${JSON.stringify(value)}\n`);
+  renameSync(`${file}.tmp`, file);
+}
+
+function readSetting(file: string): string {
+  const text = readIfThere(file)?.trim();
+  if (!text) throw new Failure(`${file} is missing or empty`);
+  return text;
+}
+
+/** Headers of "Name: value" lines. Headers' own error quotes the value, so it never gets out. */
+function headersOf(lines: string, source: string): Headers {
+  try {
+    const headers = new Headers();
+    for (const line of lines.split("\n")) {
+      const colon = line.indexOf(":");
+      if (colon > 0)
+        headers.append(line.slice(0, colon), line.slice(colon + 1).trim());
+    }
+    return headers;
+  } catch {
+    throw new Failure(`${source} doesn't hold a usable header`);
+  }
+}
+
+/** Why it failed, in words that quote nothing of the request. */
+function reasonOf(err: unknown): string {
+  if (err instanceof Failure) return err.message;
+  if (!(err instanceof Error)) return "unknown error";
+  const { code, path } = (err.cause ?? err) as NodeJS.ErrnoException;
+  // a DOMException's code is a bare number
+  return [err.name, code, path].filter((s) => typeof s === "string").join(" ");
+}
+
+/** How long to wait after this many failures in a row, up to half of it left to chance. */
+const waitAfter = (failures: number) =>
+  Math.min(FIRST_WAIT_MS * 2 ** failures, LONGEST_WAIT_MS) *
+  (0.5 + Math.random() / 2);
+const inSeconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
+
+/** The named events of an event stream; `onRead` runs at everything received, heartbeats included. */
+async function* eventsOf(
+  body: ReadableStream<Uint8Array>,
+  onRead: (text: string) => void,
+) {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for await (const chunk of body) {
+    const text = decoder.decode(chunk, { stream: true });
+    onRead(text);
+    buffer += text;
+    const blocks = buffer.split("\n\n");
+    buffer = blocks.pop() ?? "";
+    for (const block of blocks) {
+      const field = (name: string) =>
+        block
+          .split("\n")
+          .filter((line) => line.startsWith(`${name}: `))
+          .map((line) => line.slice(name.length + 2))
+          .join("\n");
+      const event = field("event");
+      if (event) yield { event, data: field("data") };
+    }
+  }
+}
+
+/** Starts the bot's OpenBot routine, naming the messages. */
+async function startRoutine(
+  { agent, routine }: { agent: string; routine: string },
+  ids: string[],
+  openbotDir: string,
+) {
+  const named = ids.slice(0, IDS_NAMED).join(", ");
+  const more = ids.length - IDS_NAMED;
+  const headersFile = join(openbotDir, "headers");
+  const headers = headersOf(readSetting(headersFile), headersFile);
+  headers.set("content-type", "application/json");
+  const res = await fetch(
+    `${readSetting(join(openbotDir, "url"))}/v1/agents/${agent}/routines/${routine}/run`,
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        payload: `Unread in your trail inbox: ${named}${more > 0 ? ` and ${more} more` : ""}`,
+      }),
+      redirect: "error",
+      signal: AbortSignal.timeout(START_TIMEOUT_MS),
+    },
+  );
+  await res.body?.cancel();
+  if (!res.ok) throw new Failure(`OpenBot answered HTTP ${res.status}`);
+}
+
+/** Runs the bot's command until it exits. What it prints may quote a message, so only its errors reach the log. */
+async function runCommand([file = "", ...args]: string[], ids: string[]) {
+  const child = spawn(file, args, {
+    stdio: ["ignore", "ignore", "inherit"],
+    env: { ...process.env, TRAIL_MESSAGE_IDS: ids.join(" ") },
+  });
+  const [code, signal] = await once(child, "exit");
+  if (code !== 0)
+    throw new Failure(`its command ended with ${signal ?? `status ${code}`}`);
+}
+
+type ListenOptions = { url: string; openbotDir: string };
+
+/** Wakes one bot for its messages, until `removed` aborts. */
+async function listenFor(
+  name: string,
+  bot: Registration,
+  { url, openbotDir }: ListenOptions,
+  removed: AbortSignal,
+) {
+  const wokenFile = join(stateDir, `${name}.json`);
+  /** Ids of the messages the bot was woken for, so a reconnect or a restart doesn't repeat it. */
+  let woken = new Set<string>(JSON.parse(readIfThere(wokenFile) ?? "[]"));
+  /** The messages a wake is running or waiting to be tried again for. */
+  const pending = new Set<string>();
+  let waking = false;
+
+  const wait = (ms: number) =>
+    sleep(ms, undefined, { signal: removed }).catch(() => {});
+
+  /** Wakes the bot once for all of its pending messages, until none is left. Never throws. */
+  async function wake() {
+    if (waking) return;
+    waking = true;
+    for (let failures = 0; pending.size > 0 && !removed.aborted; ) {
+      const ids = [...pending];
+      try {
+        if ("command" in bot) await runCommand(bot.command, ids);
+        else await startRoutine(bot, ids, openbotDir);
+        for (const id of ids) {
+          woken.add(id);
+          // before the save: one that fails must not wake the bot again
+          pending.delete(id);
+        }
+        writeJson(wokenFile, [...woken]);
+        log(`${name}: woken for ${ids.join(", ")}`);
+        failures = 0;
+      } catch (err) {
+        const ms = waitAfter(failures++);
+        log(
+          `${name}: not woken: ${reasonOf(err)}: trying again in ${inSeconds(ms)}`,
+        );
+        await wait(ms);
+      }
+    }
+    waking = false;
+  }
+
+  /** One connection, until it ends; `onAlive` runs at each heartbeat. */
+  async function connect(onAlive: () => void) {
+    const silent = new AbortController();
+    const watchdog = setTimeout(
+      () => silent.abort(new Failure("trail went silent")),
+      SILENCE_MS,
+    );
+    try {
+      const res = await fetch(`${url}/api/v1/messages/stream`, {
+        headers: headersOf(
+          `authorization: Bearer ${readSetting(bot.keyFile)}`,
+          bot.keyFile,
+        ),
+        redirect: "error",
+        signal: AbortSignal.any([silent.signal, removed]),
+      });
+      if (!res.ok || !res.body) {
+        await res.body?.cancel();
+        throw new Failure(`trail answered HTTP ${res.status}`);
+      }
+      const events = eventsOf(res.body, (text) => {
+        watchdog.refresh();
+        if (text.includes(": heartbeat")) onAlive();
+      });
+      for await (const { event, data } of events) {
+        if (event === "unread") {
+          const { messages }: { messages: { id: string }[] } = JSON.parse(data);
+          // a message no longer listed is read: nothing brings it back
+          const unread = new Set(messages.map((m) => m.id));
+          woken = new Set([...woken].filter((id) => unread.has(id)));
+          for (const id of pending) if (!unread.has(id)) pending.delete(id);
+          for (const id of unread) if (!woken.has(id)) pending.add(id);
+          writeJson(wokenFile, [...woken]);
+          log(`${name}: listening, ${unread.size} unread`);
+        } else if (event === "message") {
+          pending.add(JSON.parse(data).id);
+        }
+        void wake();
+      }
+      throw new Failure("trail ended the stream");
+    } finally {
+      clearTimeout(watchdog);
+    }
+  }
+
+  for (let failures = 0; ; failures++) {
+    let reason = "";
+    try {
+      await connect(() => {
+        failures = 0;
+      });
+    } catch (err) {
+      reason =
+        err instanceof Failure
+          ? err.message
+          : `connection to trail failed: ${reasonOf(err)}`;
+    }
+    if (removed.aborted) return;
+    const ms = waitAfter(failures);
+    log(`${name}: ${reason}: connecting again in ${inSeconds(ms)}`);
+    await wait(ms);
+    if (removed.aborted) return;
+  }
+}
+
+/** Listens for every registered bot, following the folder as bots are added, changed and removed. */
+function listen(options: ListenOptions) {
+  const listening = new Map<string, { text: string; end: AbortController }>();
+  const follow = () => {
+    const registered = new Map<string, string>();
+    for (const file of readdirSync(botsDir)) {
+      const text = file.endsWith(".json")
+        ? readIfThere(join(botsDir, file))
+        : undefined;
+      if (text) registered.set(file.slice(0, -".json".length), text);
+    }
+    for (const [name, { text, end }] of listening) {
+      if (registered.get(name) === text) continue;
+      end.abort();
+      listening.delete(name);
+      log(`${name}: ${registered.has(name) ? "changed" : "removed"}`);
+    }
+    for (const [name, text] of registered) {
+      if (listening.has(name)) continue;
+      const end = new AbortController();
+      listening.set(name, { text, end });
+      void listenFor(name, JSON.parse(text), options, end.signal);
+    }
+  };
+  mkdirSync(botsDir, { recursive: true });
+  watch(botsDir, follow);
+  log(`waking the bots registered in ${botsDir}`);
+  follow();
+}
+
+const options = {
+  url: { type: "string" },
+  "key-file": { type: "string" },
+  "openbot-dir": { type: "string" },
+  name: { type: "string" },
+  agent: { type: "string" },
+  routine: { type: "string" },
+  help: { type: "boolean", short: "h" },
+} as const;
+
+function parse() {
+  try {
+    return parseArgs({ options, allowPositionals: true });
+  } catch (err) {
+    throw new UsageError((err as Error).message);
+  }
+}
+
+async function main() {
+  const { values, positionals } = parse();
+  if (values.help) {
+    console.log(HELP);
+    return;
+  }
+  const required = (
+    option: "url" | "name" | "key-file" | "agent" | "routine",
+  ) => {
+    const value = values[option];
+    if (!value) throw new UsageError(`--${option} is required`);
+    return value;
+  };
+  /** Safe in a file name and a URL path. */
+  const id = (option: "name" | "agent" | "routine") => {
+    const value = required(option);
+    if (!/^[\w-]+$/.test(value))
+      throw new UsageError(`--${option} takes letters, digits, - and _`);
+    return value;
+  };
+  const trailUrl = () => {
+    const value = required("url");
+    if (!/^https?:\/\//i.test(value) || !URL.canParse(value))
+      throw new UsageError(
+        "--url takes trail's address, like https://trail.example",
+      );
+    return value.replace(/\/+$/, "");
+  };
+  const [command, ...rest] = positionals;
+  if (rest.length > 0 && command !== "add")
+    throw new UsageError(`unexpected ${rest.join(" ")}`);
+  switch (command) {
+    case "listen":
+      return listen({
+        url: trailUrl(),
+        openbotDir:
+          values["openbot-dir"] ??
+          join(homedir(), ".config/OpenBot/automation"),
+      });
+    case "add": {
+      const file = botFile(id("name"));
+      const keyFile = resolve(required("key-file"));
+      const [program] = rest;
+      if (program && (values.agent || values.routine))
+        throw new UsageError("give --agent and --routine, or a command");
+      // the listener has its own working folder and PATH
+      if (program && !isAbsolute(program))
+        throw new UsageError(`${program} is not a full path`);
+      const wakes = program
+        ? { command: rest }
+        : { agent: id("agent"), routine: id("routine") };
+      readSetting(keyFile);
+      writeJson(file, { keyFile, ...wakes });
+      console.log(`registered in ${file}`);
+      return;
+    }
+    case "remove":
+      rmSync(botFile(id("name")), { force: true });
+      return;
+    default:
+      throw new UsageError(
+        command ? `unknown command ${command}` : "a command is required",
+      );
+  }
+}
+
+try {
+  await main();
+} catch (err) {
+  const usage = err instanceof UsageError;
+  console.error(
+    usage
+      ? `${err.message}\nRun with --help for usage.`
+      : `stopped: ${reasonOf(err)}`,
+  );
+  process.exitCode = usage ? 2 : 1;
+}
