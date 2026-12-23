@@ -422,6 +422,8 @@ test("add refuses a key file that isn't there", () => {
   );
   expect(status).toBe(1);
   expect(stderr).toContain("/nowhere/key is missing");
+  const file = join(home, ".config/trail-wake/bots/b.json");
+  expect(() => readFileSync(file)).toThrow("ENOENT");
 });
 
 test.each([
