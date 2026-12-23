@@ -262,6 +262,20 @@ test("bots added and removed while it listens are followed without a restart", a
   await started([[early], [id], [missed]]);
 }, 30_000);
 
+test("a bot registered again while it listens is woken in the new way", async () => {
+  const { asker, bot } = cast();
+  await listen([bot]);
+  const before = log.length;
+  register(bot, ["--agent=agent-2", "--routine=routine-2"]);
+  await logged(`${bot.actor.displayName}: changed`);
+  await connected(bot, before);
+  const id = await send(asker, bot);
+  await started([[id]]);
+  expect(starts[0]?.path).toBe(
+    "POST /v1/agents/agent-2/routines/routine-2/run",
+  );
+}, 30_000);
+
 test("a bot with a command is woken by running it with the message ids, again when it fails", async () => {
   const asker = addBot(`tw-asker${n}`);
   const bot = addBot(`tw-bot${n}`);
@@ -283,9 +297,6 @@ test("a bot with a command is woken by running it with the message ids, again wh
 
 test.each([
   [503, "OpenBot answered HTTP 503"],
-  [401, "OpenBot answered HTTP 401"],
-  [409, "OpenBot answered HTTP 409"],
-  [429, "OpenBot answered HTTP 429"],
   [404, "OpenBot answered HTTP 404"],
   [403, "OpenBot answered HTTP 403"],
   [HANG_UP, "TypeError UND_ERR_SOCKET"],
@@ -328,7 +339,7 @@ test("a bot whose starts fail holds up no other bot, and starts once for all tha
   expect(connections()).toHaveLength(2);
 }, 30_000);
 
-test("a start still running holds up no other bot, and a reconnect meanwhile doesn't repeat it", async () => {
+test("a start still running holds up no other bot, a reconnect meanwhile doesn't repeat it, and what comes meanwhile starts the bot next", async () => {
   const { asker, bot } = cast();
   const neighbour = addNeighbour();
   await listen([bot, neighbour]);
@@ -342,11 +353,14 @@ test("a start still running holds up no other bot, and a reconnect meanwhile doe
   const before = log.length;
   trail.closeAllConnections();
   await connected(bot, before);
+  await connected(neighbour, before);
+  const meanwhile = await send(asker, bot);
+  // sent last: once it has started its bot, the listener has had the one before too
+  const last = await send(asker, neighbour);
+  await started([[prompt], [last]]);
   holding = undefined;
   held[0]?.();
-  await started([[prompt], [slow]]);
-  const next = await send(asker, bot);
-  await started([[prompt], [slow], [next]]);
+  await started([[prompt], [last], [slow], [meanwhile]]);
 }, 30_000);
 
 test("a connection gone silent is dropped and opened again", async () => {

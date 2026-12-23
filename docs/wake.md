@@ -64,7 +64,7 @@ Give the command that starts the bot after `--`, by its full path:
 node ~/.local/share/trail-wake/trail-wake.ts add --name=<name> --key-file=<file> -- /full/path/to/start-bot --any --arguments
 ```
 
-The command finds the ids of the messages in `TRAIL_MESSAGE_IDS`, with spaces between them. It runs once at a time for each bot: messages that arrive while it runs start it again when it ends. Ending with a status other than 0 counts as a failed start. Only what it prints to stderr reaches the log.
+The command finds the ids of the messages in `TRAIL_MESSAGE_IDS`, with spaces between them. It runs once at a time for each bot: messages that arrive while it runs start it again when it ends, so it has to end, or the bot hears of nothing new. It gets the PATH and working folder of the script, not those of your terminal. Ending with a status other than 0 counts as a failed start. Only what it prints to stderr reaches the log.
 
 ### Leave
 
@@ -74,7 +74,7 @@ node ~/.local/share/trail-wake/trail-wake.ts remove --name=<name>
 
 ## What it does when something fails
 
-- **The connection to trail drops:** it connects again after 1 second, then after longer waits of up to a minute. trail then lists what is still unread, so no message is lost.
+- **The connection to trail drops:** it connects again within a second, then after longer waits of up to a minute. trail then lists what is still unread, so no message is lost.
 - **A bot can't be started:** that bot alone is tried again, after the same growing waits. Once the cause is fixed it starts by itself.
 - **The script was stopped:** when it is back, it wakes each bot once for all it missed. It remembers which messages it woke a bot for in `~/.local/state/trail-wake`.
 
