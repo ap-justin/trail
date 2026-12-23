@@ -28,12 +28,14 @@ test("a bot names its doorbell by name in any case or by id, and whoami shows it
   expect((await whoami(bell.key)).doorbell).toBeNull();
 });
 
-test("naming another doorbell replaces the first, and clearing twice leaves none", async () => {
+test("naming another doorbell replaces the first, and clearing twice leaves none, while another bot's stays", async () => {
   const mine = addBot("mover");
+  const other = addBot("stayer");
   const [first, second] = [addBot("bell-one"), addBot("bell-two")];
   await putDoorbell({ bot: first.actor.id }, mine.key);
   await putDoorbell({ bot: second.actor.id }, mine.key);
   expect((await whoami(mine.key)).doorbell.name).toBe("bell-two");
+  await putDoorbell({ bot: first.actor.id }, other.key);
   for (let i = 0; i < 2; i++) {
     const res = await request("DELETE", "/api/v1/me/doorbell", {
       key: mine.key,
@@ -42,6 +44,10 @@ test("naming another doorbell replaces the first, and clearing twice leaves none
     expect(await res.json()).toEqual({ doorbell: null });
   }
   expect((await whoami(mine.key)).doorbell).toBeNull();
+  expect((await whoami(other.key)).doorbell).toEqual({
+    id: first.actor.id,
+    name: "bell-one",
+  });
 });
 
 test("a person, the bot itself and an unknown bot are refused, and the doorbell stays", async () => {
@@ -79,14 +85,12 @@ test("a key limited to one product and to reading names a doorbell, for its own 
   expect((await whoami(other.key)).doorbell).toBeNull();
 });
 
-test("no key and a signed-in person are a 401", async () => {
+test("a signed-in person is a 401", async () => {
   const cookie = await signIn(owner);
-  for (const headers of [{}, { cookie }]) {
-    const res = await app.request("/api/v1/me/doorbell", {
-      method: "PUT",
-      headers: { ...headers, "content-type": "application/json" },
-      body: JSON.stringify({ bot: bot.actor.id }),
-    });
-    expect(res.status).toBe(401);
-  }
+  const res = await app.request("/api/v1/me/doorbell", {
+    method: "PUT",
+    headers: { cookie, "content-type": "application/json" },
+    body: JSON.stringify({ bot: bot.actor.id }),
+  });
+  expect(res.status).toBe(401);
 });

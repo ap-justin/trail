@@ -307,32 +307,60 @@ test("a doorbell's inbox webhook hears that a message waits, by id and recipient
   });
 });
 
-test("a waiting notice still queued is dropped once the message is read or its recipient has another doorbell, and the next one goes out", async () => {
+test("a waiting notice still queued is dropped once its message is read or its recipient clears or moves its doorbell, while the recipient's own copy and the next notice go out", async () => {
   const { alpha, beta } = bots();
-  const bell = addBot(`bell-in${n}`);
-  await api(bell.key, "POST", "/webhooks", {
-    kind: "inbox",
-    url: `https://bell.example.com/dropped${n}`,
-    secret: SECRET,
-  });
-  const name = () =>
-    api(beta.key, "PUT", "/me/doorbell", { bot: bell.actor.id });
+  const [bell, nextBell] = [addBot(`bell-in${n}`), addBot(`next-bell-in${n}`)];
+  const hook = async (bot: { key: string }, path: string) => {
+    const url = `https://hooks.example.com/${path}${n}`;
+    await api(bot.key, "POST", "/webhooks", {
+      kind: "inbox",
+      url,
+      secret: SECRET,
+    });
+    return url;
+  };
+  const bellUrl = await hook(bell, "bell");
+  const nextBellUrl = await hook(nextBell, "next-bell");
+  const ownUrl = await hook(beta, "own");
+  /** The ids of the messages sent to `url` since the last tick began. */
+  const got = (url: string) =>
+    sent
+      .filter((s) => s.url === url)
+      .map((s) => JSON.parse(s.body).data.message.id);
+  const tick = async () => {
+    sent.length = 0;
+    await worker.tick();
+  };
+  const name = (doorbell: typeof bell) =>
+    api(beta.key, "PUT", "/me/doorbell", { bot: doorbell.actor.id });
   const send = async (text: string) =>
     (await api(alpha.key, "POST", "/messages", { to: beta.actor.id, text }))
       .message.id as string;
-  await name();
+
+  await name(bell);
   const read = await send("read before the notice went out");
+  const unread = await send("still unread");
   await api(beta.key, "POST", "/messages/read", { messageIds: [read] });
-  await worker.tick();
-  expect(sent).toEqual([]);
+  await tick();
+  expect(got(bellUrl)).toEqual([unread]);
+  expect(got(ownUrl)).toEqual([read, unread]);
 
-  await send("cleared before the notice went out");
+  const cleared = await send("cleared before the notice went out");
   await api(beta.key, "DELETE", "/me/doorbell");
-  await worker.tick();
-  expect(sent).toEqual([]);
+  await tick();
+  expect(got(bellUrl)).toEqual([]);
+  expect(got(ownUrl)).toEqual([cleared]);
 
-  await name();
+  await name(bell);
+  const moved = await send("moved before the notice went out");
+  await name(nextBell);
+  await tick();
+  expect(got(bellUrl)).toEqual([]);
+  expect(got(nextBellUrl)).toEqual([]);
+  expect(got(ownUrl)).toEqual([moved]);
+
   const heard = await send("heard");
-  await worker.tick();
-  expect(sent.map((s) => JSON.parse(s.body).data.message.id)).toEqual([heard]);
+  await tick();
+  expect(got(nextBellUrl)).toEqual([heard]);
+  expect(got(bellUrl)).toEqual([]);
 });

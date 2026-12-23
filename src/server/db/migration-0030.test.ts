@@ -42,7 +42,7 @@ const errorCode = (sql: string) => {
 let db: Db;
 const before: Record<string, unknown[]> = {};
 
-// a database as it stood at 0029: a person, two bots, a key and a message hanging from them
+// a database as it stood at 0029: a person, two bots (one handled by the person) and a message between them
 beforeAll(() => {
   db = openDatabase(join(dir, "doorbell.db"));
   migrate(db, through(29));

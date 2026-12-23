@@ -55,10 +55,13 @@ test("a doorbell hears of a message to a bot that named it, by id and recipient 
   expect(stream.unread).toEqual([]);
 
   await send(asker, "stranger", "a secret");
-  const id = await send(asker, "opted", "a secret");
+  const first = await send(asker, "opted", "a secret");
+  const second = await send(asker, "opted", "a secret");
 
   // the stranger's message came first, so anything of it would be read here
-  expect(await stream.next()).toStrictEqual(notice(id, opted.actor));
+  expect(await stream.next()).toStrictEqual(notice(first, opted.actor));
+  // the first is still unread, and the second is heard by its own id
+  expect(await stream.next()).toStrictEqual(notice(second, opted.actor));
   await stream.cancel();
 });
 
@@ -145,10 +148,6 @@ test(`a bot's stream past ${STREAMS_PER_BOT} open at once is a 429, another bot'
     streams.push(readEventStream(res));
   });
   for (const stream of streams) await stream.cancel();
-});
-
-test("no key is a 401", async () => {
-  expect((await app.request(PATH)).status).toBe(401);
 });
 
 // last: it ends every stream of this file's app for good

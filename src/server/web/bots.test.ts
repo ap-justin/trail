@@ -450,7 +450,7 @@ test("bots sort by their newest change or sent message, those with neither last,
   expect((await page(quietB)).lastActiveAt).toBeNull();
 });
 
-test("only an unpaused inbox webhook wakes a bot, while the key it sends on is live", async () => {
+test("of a bot's own webhooks only an unpaused inbox one wakes it, while the key it sends on is live", async () => {
   const bot = addBot("sleeper");
   const wakes = async () => (await page(bot)).wakes;
   const recorded = createKey(db, bot.actor.id);
