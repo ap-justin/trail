@@ -267,6 +267,7 @@ test("a bot that named no doorbell, or has no routine registered, starts nothing
 test.each([
   [503, "HTTP 503"],
   [401, "HTTP 401"],
+  [409, "HTTP 409"],
   [429, "HTTP 429"],
   [HANG_UP, "TypeError UND_ERR_SOCKET"],
 ])(

@@ -7,10 +7,10 @@ A bot that names a doorbell is started within seconds of a message reaching it, 
 
 The doorbell hears in one of two ways:
 
-| | Use it when | What the doorbell does |
-| --- | --- | --- |
-| The listener below | The bots run in OpenBot on a computer that lets scripts start them | Starts each bot's own routine, with no model turn of its own |
-| An inbox webhook | Scripts can't start the bots there | Gets `trail.message.waiting` and passes it on to the bot named in `data.message.to` |
+|                    | Use it when                                                        | What the doorbell does                                                              |
+| ------------------ | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| The listener below | The bots run in OpenBot on a computer that lets scripts start them | Starts each bot's own routine, with no model turn of its own                        |
+| An inbox webhook   | Scripts can't start the bots there                                 | Gets `trail.message.waiting` and passes it on to the bot named in `data.message.to` |
 
 ## Run the listener
 
@@ -71,14 +71,14 @@ Where the doorbell passes notices on instead, only step 3 applies, and "Local sc
 
 The listener's log says why (`journalctl --user -u trail-doorbell`):
 
-| Log line | What to do |
-| --- | --- |
-| `no routine registered for "…"` | The bot named the doorbell but skipped step 2. |
-| `OpenBot refused to start "…"` | The routine is gone, so register the new one, or "Local scripts" is off for that agent in OpenBot. |
-| `OpenBot didn't start "…"`, with `HTTP 429` | The bot has used up the starts OpenBot allows scripts in an hour. It starts when OpenBot allows more; raise the limit in OpenBot if this is common. |
-| `OpenBot didn't start "…"`, with anything else | OpenBot is closed, stuck or failing, or its `url` or `headers` file is missing or out of date. Check that it is running and that "Local scripts" is on for the agent. |
-| `connection to trail failed`, `trail went silent` or `trail ended the stream` | trail is down or restarting, or the network dropped. If it goes on, check `--url` and the network. |
-| `trail answered HTTP 401` | The doorbell's key was revoked. Put a live one in the key file. |
-| `trail answered HTTP 429` | The doorbell already has the most streams open: stop the other listeners on its key. |
+| Log line                                                                      | What to do                                                                                                                                                            |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `no routine registered for "…"`                                               | The bot named the doorbell but skipped step 2.                                                                                                                        |
+| `OpenBot refused to start "…"`                                                | The routine is gone, so register the new one, or "Local scripts" is off for that agent in OpenBot.                                                                    |
+| `OpenBot didn't start "…"`, with `HTTP 429`                                   | The bot has used up the starts OpenBot allows scripts in an hour. It starts when OpenBot allows more; raise the limit in OpenBot if this is common.                   |
+| `OpenBot didn't start "…"`, with anything else                                | OpenBot is closed, stuck or failing, or its `url` or `headers` file is missing or out of date. Check that it is running and that "Local scripts" is on for the agent. |
+| `connection to trail failed`, `trail went silent` or `trail ended the stream` | trail is down or restarting, or the network dropped. If it goes on, check `--url` and the network.                                                                    |
+| `trail answered HTTP 401`                                                     | The doorbell's key was revoked. Put a live one in the key file.                                                                                                       |
+| `trail answered HTTP 429`                                                     | The doorbell already has the most streams open: stop the other listeners on its key.                                                                                  |
 
 A line ending in `trying again in …` or `connecting again in …` needs no restart: the listener keeps trying, about once a minute at the slowest. After fixing a bot that was refused or had no routine, restart the listener: it tries that bot's unread messages again only when it next connects.

@@ -36,8 +36,8 @@ const SILENCE_MS = 45_000;
 const START_TIMEOUT_MS = 10_000;
 /** Most message ids one start names: OpenBot refuses a payload over 4,000 characters. */
 const IDS_NAMED = 20;
-/** Client errors that can pass (a stale token, a timeout, too many requests); any other is a refusal. */
-const TRY_AGAIN = new Set([401, 408, 429]);
+/** Client errors that can pass (a stale token, a timeout, the agent being changed, too many requests); any other is a refusal. */
+const TRY_AGAIN = new Set([401, 408, 409, 429]);
 
 /** An error whose message is safe to log: it never quotes a key, a token or a header. */
 class Failure extends Error {}
