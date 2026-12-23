@@ -358,6 +358,8 @@ test("a start still running holds up no other bot, a reconnect meanwhile doesn't
   // sent last: once it has started its bot, the listener has had the one before too
   const last = await send(asker, neighbour);
   await started([[prompt], [last]]);
+  // a repeated start would be held too, so it never shows in `starts`
+  expect(held).toHaveLength(1);
   holding = undefined;
   held[0]?.();
   await started([[prompt], [last], [slow], [meanwhile]]);
