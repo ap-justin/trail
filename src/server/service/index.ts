@@ -6235,7 +6235,7 @@ export function createService({
       }
       if (kind === "inbox" && input.includeOwnEvents !== undefined) {
         throw new ValidationError(
-          "an inbox webhook takes no includeOwnEvents (it only delivers messages other bots send you): leave includeOwnEvents out, or create a webhook with kind activity",
+          "an inbox webhook takes no includeOwnEvents (it only carries messages, never product events): leave includeOwnEvents out, or create a webhook with kind activity",
         );
       }
       const includeOwnEvents =
@@ -6362,7 +6362,7 @@ export function createService({
       }
       if (current.kind === "inbox" && patch.includeOwnEvents !== undefined) {
         throw new ValidationError(
-          `webhook ${id} is an inbox webhook, which takes no includeOwnEvents (it only delivers messages other bots send you): leave includeOwnEvents out, or create a webhook with kind activity`,
+          `webhook ${id} is an inbox webhook, which takes no includeOwnEvents (it only carries messages, never product events): leave includeOwnEvents out, or create a webhook with kind activity`,
         );
       }
       const follows = followsSent(patch)

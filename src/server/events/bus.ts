@@ -17,7 +17,7 @@ export type ActorUpdate = {
 
 export type ActorSubscriber = (update: ActorUpdate) => void;
 
-/** A message committed: its id and recipient. Live-only; it wakes the inbox webhooks' sender. */
+/** A message committed: its id and recipient. Live-only; it wakes the inbox webhooks' sender and the open message streams. */
 export type MessageNotice = { id: string; recipientId: string };
 
 export type MessageSubscriber = (notice: MessageNotice) => void;

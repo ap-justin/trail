@@ -37,7 +37,7 @@ const clearDoorbell = createRoute({
   method: "delete",
   path: "/me/doorbell",
   summary: "Remove your doorbell bot",
-  description: `The bot you named hears of none of your messages from then on, not even one already on its way. Succeeds when you have none too. ${anyKey}`,
+  description: `The bot you named hears of none of your messages from then on, not even one still queued. Succeeds when you have none too. ${anyKey}`,
   tags,
   responses: {
     200: jsonContent(myDoorbellRemovedSchema, "The bot has no doorbell"),
