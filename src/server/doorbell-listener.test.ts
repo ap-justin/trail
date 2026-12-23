@@ -232,6 +232,20 @@ test("a restarted listener starts each bot once for all it missed, and not again
   await started([[first], missed]);
 }, 30_000);
 
+test("a long backlog starts the bot once, for all of it", async () => {
+  const { asker, bell, bot } = await cast();
+  const backlog: string[] = [];
+  for (let i = 0; i < 22; i++) backlog.push(await send(asker, bot));
+  await listen(bell);
+  await logged(`for ${backlog.join(", ")}\n`);
+  // OpenBot refuses a payload over 4,000 characters, so a start names only the first ones
+  expect(starts.map((s) => s.ids)).toEqual([backlog.slice(0, 20)]);
+
+  const next = await send(asker, bot);
+  await logged(`for ${next}\n`);
+  expect(starts).toHaveLength(2);
+}, 30_000);
+
 test("a bot that named no doorbell, or has no routine registered, starts nothing", async () => {
   const { asker, bell, bot } = await cast();
   const silent = addBot(`dl-silent${n}`);
@@ -255,18 +269,22 @@ test.each([
   [401, "HTTP 401"],
   [429, "HTTP 429"],
   [HANG_UP, "TypeError UND_ERR_SOCKET"],
-])("a start OpenBot fails with %i (0: a dropped socket) is tried again on the same connection, and the log names OpenBot and the bot", async (answer, reason) => {
-  const { asker, bell, bot } = await cast();
-  await listen(bell);
-  answers.push(answer);
-  const id = await send(asker, bot);
-  await started([[id]]);
-  expect(log).toContain(
-    `OpenBot didn't start "dl-bot${n}" (${bot.actor.id}): ${reason}: trying again in `,
-  );
-  expect(connections()).toHaveLength(1);
-  expect(log).not.toContain(OPENBOT_TOKEN);
-}, 30_000);
+])(
+  "a start OpenBot fails with %i (0: a dropped socket) is tried again on the same connection, and the log names OpenBot and the bot",
+  async (answer, reason) => {
+    const { asker, bell, bot } = await cast();
+    await listen(bell);
+    answers.push(answer);
+    const id = await send(asker, bot);
+    await started([[id]]);
+    expect(log).toContain(
+      `OpenBot didn't start "dl-bot${n}" (${bot.actor.id}): ${reason}: trying again in `,
+    );
+    expect(connections()).toHaveLength(1);
+    expect(log).not.toContain(OPENBOT_TOKEN);
+  },
+  30_000,
+);
 
 /** Another bot that named the doorbell and has a routine registered. */
 async function addNeighbour(bell: Bot) {

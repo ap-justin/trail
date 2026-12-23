@@ -150,6 +150,20 @@ test(`a bot's stream past ${STREAMS_PER_BOT} open at once is a 429, another bot'
   for (const stream of streams) await stream.cancel();
 });
 
+test("a HEAD answers like GET with no body and holds no place", async () => {
+  const { key } = addBot("head-bell");
+  for (let i = 0; i < STREAMS_PER_BOT; i++) {
+    const res = await app.request(PATH, {
+      method: "HEAD",
+      headers: { authorization: `Bearer ${key}` },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/event-stream");
+    expect(await res.text()).toBe("");
+  }
+  await (await openStream(key)).cancel();
+});
+
 // last: it ends every stream of this file's app for good
 test("a drain ends the stream", async () => {
   const stream = await openStream(addBot("drained-bell").key);

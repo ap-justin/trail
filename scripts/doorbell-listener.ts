@@ -34,6 +34,8 @@ const LONGEST_WAIT_MS = 60_000;
 /** trail sends a heartbeat every 15 seconds: a stream silent for three of them is dead. */
 const SILENCE_MS = 45_000;
 const START_TIMEOUT_MS = 10_000;
+/** Most message ids one start names: OpenBot refuses a payload over 4,000 characters. */
+const IDS_NAMED = 20;
 /** Client errors that can pass (a stale token, a timeout, too many requests); any other is a refusal. */
 const TRY_AGAIN = new Set([401, 408, 429]);
 
@@ -154,6 +156,8 @@ async function listen({ url, keyFile, openbotDir }: ListenOptions) {
       return;
     }
     const { agent, routine }: Registration = JSON.parse(registered);
+    const named = ids.slice(0, IDS_NAMED).join(", ");
+    const more = ids.length - IDS_NAMED;
     const headersFile = join(openbotDir, "headers");
     const headers = headersOf(readSetting(headersFile), headersFile);
     headers.set("content-type", "application/json");
@@ -163,7 +167,7 @@ async function listen({ url, keyFile, openbotDir }: ListenOptions) {
         method: "POST",
         headers,
         body: JSON.stringify({
-          payload: `Unread in your trail inbox: ${ids.join(", ")}`,
+          payload: `Unread in your trail inbox: ${named}${more > 0 ? ` and ${more} more` : ""}`,
         }),
         redirect: "error",
         signal: AbortSignal.timeout(START_TIMEOUT_MS),
