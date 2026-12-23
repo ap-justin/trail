@@ -194,7 +194,6 @@ export { importedEventPayload } from "./import.js";
 export type { Actor } from "./keys.js";
 export type {
   BotRef,
-  Conversation,
   MarkReadResult,
   Message,
   SentMessage,

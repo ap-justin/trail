@@ -10,7 +10,6 @@ import {
 import { modes, peers } from "@/components/bot-access-messaging";
 import { actionKeys, actions, levels } from "@/components/bot-access-scope";
 import { RowTime } from "@/components/feed";
-import { byId } from "@/components/messages";
 import {
   EmptyState,
   ErrorState,
@@ -357,41 +356,10 @@ const FIRST_ROWS = 10;
 
 const count = (n: number) => n.toLocaleString("en-US");
 
-function MessagesLink({
-  bot,
-  contact,
-  className,
-  children,
-}: {
-  bot: WebActorView;
-  contact: WebBotContactView;
-  className?: string;
-  children: string;
-}) {
-  return (
-    <AppLink
-      href={paths.conversation(...byId(bot.id, contact.bot.id))}
-      aria-label={`${counted(contact.messages, "message")} between ${bot.name} and ${contact.bot.name}`}
-      // over the row's own link
-      className={cn(
-        textLinkFocus,
-        "relative text-foreground underline decoration-muted-foreground underline-offset-3",
-        className,
-      )}
-    >
-      {children}
-    </AppLink>
-  );
-}
-
-function CountCell({ n, children }: { n: number; children?: ReactNode }) {
+function CountCell({ n }: { n: number }) {
   return (
     <TableCell className={cn(cell, "text-right")}>
-      {n === 0 ? (
-        <span className="text-muted-foreground">0</span>
-      ) : (
-        (children ?? count(n))
-      )}
+      {n === 0 ? <span className="text-muted-foreground">0</span> : count(n)}
     </TableCell>
   );
 }
@@ -400,12 +368,11 @@ const head = "h-8 px-0 pr-6 last:pr-0";
 const cell = "px-0 pr-6 last:pr-0";
 
 type ContactsProps = {
-  bot: WebActorView;
   contacts: WebBotContactView[];
   now: Date;
 };
 
-function ContactsTable({ bot, contacts, now }: ContactsProps) {
+function ContactsTable({ contacts, now }: ContactsProps) {
   return (
     <Table className="w-auto">
       <TableHeader className="[&_tr]:border-b">
@@ -437,11 +404,7 @@ function ContactsTable({ bot, contacts, now }: ContactsProps) {
             <TableCell className={cn(cell, "text-right font-medium")}>
               {count(contact.total)}
             </TableCell>
-            <CountCell n={contact.messages}>
-              <MessagesLink bot={bot} contact={contact}>
-                {count(contact.messages)}
-              </MessagesLink>
-            </CountCell>
+            <CountCell n={contact.messages} />
             <CountCell n={contact.items} />
             <CountCell n={contact.comments} />
             <TableCell
@@ -456,7 +419,7 @@ function ContactsTable({ bot, contacts, now }: ContactsProps) {
   );
 }
 
-function ContactsList({ bot, contacts, now }: ContactsProps) {
+function ContactsList({ contacts, now }: ContactsProps) {
   return (
     <>
       <div className="flex h-8 items-center justify-between border-b text-xs text-muted-foreground">
@@ -482,14 +445,7 @@ function ContactsList({ bot, contacts, now }: ContactsProps) {
               </div>{" "}
               <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
                 {contact.messages > 0 && (
-                  // the tap area reaches past the line without making it taller
-                  <MessagesLink
-                    bot={bot}
-                    contact={contact}
-                    className={cn(textLinkTap, "-my-3.5")}
-                  >
-                    {counted(contact.messages, "message")}
-                  </MessagesLink>
+                  <span>{counted(contact.messages, "message")}</span>
                 )}{" "}
                 {contact.items > 0 && (
                   <span>{counted(contact.items, "item")}</span>
@@ -552,7 +508,6 @@ function WorksWith({
     );
 
   const shown = {
-    bot,
     now,
     contacts: all ? contacts : contacts.slice(0, FIRST_ROWS),
   };

@@ -1318,9 +1318,9 @@ export const message = sqliteTable(
       t.recipientId,
       t.createdAt,
     ),
-    // the operator's conversation list: each unordered pair, its count and its newest message.
-    // A query matches it only by spelling the same expressions as messagePair; the bare
-    // columns after seq let the scan skip the table, which the planner won't do on the expressions alone
+    // the operator's reads: every pair of bots that has messaged, and one pair's messages in
+    // order. A query matches it only by spelling the same expressions as messagePair. Neither
+    // read needs sender_id and recipient_id after seq; dropping them takes a migration
     index("message_pair_seq_idx").on(
       ...messagePair(t),
       t.seq,

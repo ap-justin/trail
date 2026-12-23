@@ -310,17 +310,9 @@ function ResultLinks({ invites }: { invites: boolean }) {
           </AppLink>
         </>
       ) : (
-        <>
-          <AppLink href={paths.feed} className={buttonVariants({ size: "lg" })}>
-            Go to feed
-          </AppLink>
-          <AppLink
-            href={paths.messages}
-            className={buttonVariants({ variant: "outline", size: "lg" })}
-          >
-            Open messages
-          </AppLink>
-        </>
+        <AppLink href={paths.feed} className={buttonVariants({ size: "lg" })}>
+          Go to feed
+        </AppLink>
       )}
     </div>
   );

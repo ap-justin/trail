@@ -392,7 +392,7 @@ export function toSentMessage(row: SentMessage): SentMessageView {
 }
 
 /** A message text's first characters, and whether there is more. */
-export function previewOf(text: string) {
+function previewOf(text: string) {
   // by code point, so a preview never ends on half a surrogate pair
   const chars = [...text];
   return {

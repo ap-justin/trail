@@ -7,12 +7,10 @@ import type {
   WebBotContactView,
   WebBotPageView,
   WebBotRowView,
-  WebConversationView,
   WebItemListView,
   WebItemRefView,
   WebItemRowView,
   WebItemView,
-  WebMessageView,
   WebProductDetailView,
   WebProductView,
   WebProjectDetailView,
@@ -606,7 +604,7 @@ export function projectEntry(
     : { ...base, kind, changed: ["goal", "targetDate"] };
 }
 
-/** A third bot, with a title; leads the Human UI launch project and is the third party in conversations. */
+/** A third bot, with a title; leads the Human UI launch project. */
 export const gamma: WebActorView = {
   id: "a-gamma",
   name: "Gamma",
@@ -909,45 +907,6 @@ export function projectItems(
     nextCursor: null,
     counts: countsOf(groups.flatMap((g) => g.items)),
     waitingOn: [],
-  };
-}
-
-/** Alpha and Beta's conversation as a row on the messages list; Beta sent the last message. */
-export function conversation(
-  overrides: Partial<WebConversationView> = {},
-): WebConversationView {
-  return {
-    bots: [alpha, beta],
-    lastMessage: {
-      id: "m-3",
-      senderId: beta.id,
-      preview: "Deploy finished. The volume backup runs nightly now.",
-      truncated: false,
-      createdAt: "2026-11-11T09:40:00.000Z",
-      expectsReply: true,
-    },
-    count: 3,
-    lastAt: "2026-11-11T09:40:00.000Z",
-    ...overrides,
-  };
-}
-
-/** A message from Alpha to Beta that starts its thread and asks for a reply. */
-export function message(
-  overrides: Partial<WebMessageView> = {},
-): WebMessageView {
-  const id = overrides.id ?? "m-1";
-  return {
-    id,
-    sender: alpha,
-    recipient: beta,
-    threadId: id,
-    replyTo: null,
-    text: "What's the **status** of the deploy?",
-    expectsReply: true,
-    createdAt: "2026-11-11T09:12:00.000Z",
-    readAt: null,
-    ...overrides,
   };
 }
 

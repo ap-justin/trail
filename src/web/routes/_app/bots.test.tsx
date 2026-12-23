@@ -8,6 +8,7 @@ import type {
   WebBotPageView,
   WebBotRowView,
 } from "@/lib/api-types";
+import { createQueryClient } from "@/lib/queries";
 import {
   notFound,
   renderApp,
@@ -557,7 +558,7 @@ test("a bot's facts follow its level, its projects and its messaging", async () 
   expect(facts()).toEqual([]);
 });
 
-test("the bots it works with link to their pages and conversations, ten until the rest are asked for", async () => {
+test("the bots it works with link to their pages beside plain counts, ten until the rest are asked for", async () => {
   const user = userEvent.setup();
   serveBot(
     botPage({
@@ -615,15 +616,10 @@ test("the bots it works with link to their pages and conversations, ten until th
   // the table's row, and the list's on a phone
   for (const contact of [first, contactItem("Beta")]) {
     expect(times(contact)).toEqual(["2026-11-10T08:00:00.000Z"]);
-    expect(within(contact).getByRole("link", { name: "Beta" })).toHaveAttribute(
-      "href",
-      "/people/bots/a-beta",
-    );
-    expect(
-      within(contact).getByRole("link", {
-        name: "1,240 messages between Alpha and Beta",
-      }),
-    ).toHaveAttribute("href", "/messages/a-alpha/a-beta");
+    // the only link: the counts open nothing
+    const link = within(contact).getByRole("link");
+    expect(link).toHaveAccessibleName("Beta");
+    expect(link).toHaveAttribute("href", "/people/bots/a-beta");
   }
   // the header row, then ten bots
   expect(within(table).getAllByRole("row")).toHaveLength(11);
@@ -634,9 +630,6 @@ test("the bots it works with link to their pages and conversations, ten until th
     screen.queryByRole("button", { name: /^Show/ }),
   ).not.toBeInTheDocument();
   expect(within(table).getByRole("link", { name: "Bot10" })).toHaveFocus();
-  // no messages, so no conversation to open
-  const last = within(table).getAllByRole("row").at(-1) as HTMLElement;
-  expect(within(last).getAllByRole("link")).toHaveLength(1);
   // the list leaves out what they have none of
   expect(contactItem("Gamma")).toHaveTextContent(/Gamma 1 1 item /);
   expect(contactItem("Gamma")).not.toHaveTextContent(/message|comment/);
@@ -644,12 +637,7 @@ test("the bots it works with link to their pages and conversations, ten until th
   await user.click(within(table).getByRole("link", { name: "Beta" }));
   await screen.findByRole("heading", { level: 1, name: "Beta" });
   expect(screen.getByText("1 bot")).toBeVisible();
-  // the lower id first, though this page is the other bot's
-  expect(
-    within(screen.getByRole("table")).getByRole("link", {
-      name: "1 message between Beta and Alpha",
-    }),
-  ).toHaveAttribute("href", "/messages/a-alpha/a-beta");
+  expect(contactItem("Alpha")).toHaveTextContent("1 message ");
 
   await router.navigate({ href: "/people/bots/a-gamma" });
   await screen.findByRole("heading", { level: 1, name: "Gamma" });
@@ -673,6 +661,34 @@ test("a bot that works with nobody yet says how others show up", async () => {
   expect(screen.queryByText(/^All-time messages/)).not.toBeInTheDocument();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
 });
+
+test.each([
+  [404, "Page not found", 1],
+  [403, "Couldn't load this bot", 1],
+  [500, "Couldn't load this bot", 3],
+])(
+  "on the app's own retry policy, a %i shows %s after %i request(s)",
+  async (status, shown, requests) => {
+    signedInAs("owner");
+    let asked = 0;
+    server.use(
+      http.get("/api/web/bots/a-alpha", () => {
+        asked++;
+        return HttpResponse.json(
+          { error: { code: "failed", message: "Failed." } },
+          { status },
+        );
+      }),
+    );
+    renderApp(
+      "/people/bots/a-alpha",
+      createQueryClient({ defaultOptions: { queries: { retryDelay: 0 } } }),
+    );
+    // the error shows only once the query has stopped retrying, so every request is counted
+    await screen.findAllByText(shown);
+    expect(asked).toBe(requests);
+  },
+);
 
 test("a bot's page can be retried, offline included, and says when there is no such bot", async () => {
   const user = userEvent.setup();
