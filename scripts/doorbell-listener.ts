@@ -34,7 +34,7 @@ const LONGEST_WAIT_MS = 60_000;
 /** trail sends a heartbeat every 15 seconds: a stream silent for three of them is dead. */
 const SILENCE_MS = 45_000;
 const START_TIMEOUT_MS = 10_000;
-/** Client errors that are not about the one bot: a stale token, a timeout, too many requests. */
+/** Client errors that can pass (a stale token, a timeout, too many requests); any other is a refusal. */
 const TRY_AGAIN = new Set([401, 408, 429]);
 
 /** An error whose message is safe to log: it never quotes a key, a token or a header. */

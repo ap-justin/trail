@@ -27,7 +27,7 @@ const trail = listener;
 type Start = { path: string; authorization: string | undefined; ids: string[] };
 const starts: Start[] = [];
 const HANG_UP = 0;
-/** What OpenBot answers the next starts with, 202 once these are used up. */
+/** What OpenBot answers the next starts with (HANG_UP drops the socket), 202 once these are used up. */
 const answers: number[] = [];
 /** Id of a bot whose every start gets a 503. */
 let failing: string | undefined;
@@ -255,7 +255,7 @@ test.each([
   [401, "HTTP 401"],
   [429, "HTTP 429"],
   [HANG_UP, "TypeError UND_ERR_SOCKET"],
-])("a start OpenBot answers with %i is tried again on the same connection, and the log names OpenBot and the bot", async (answer, reason) => {
+])("a start OpenBot fails with %i (0: a dropped socket) is tried again on the same connection, and the log names OpenBot and the bot", async (answer, reason) => {
   const { asker, bell, bot } = await cast();
   await listen(bell);
   answers.push(answer);
