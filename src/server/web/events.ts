@@ -29,13 +29,13 @@ import { eventsAfter, feedFilters, ofItemType } from "./feed.js";
 import { visibleIds } from "./visible.js";
 
 // under the idle timeout of Fly's proxy, which drops a stream that sends nothing
-const HEARTBEAT_MS = 15_000;
+export const HEARTBEAT_MS = 15_000;
 // a resume further back than this is told to refetch /feed instead
 const REPLAY_MAX = 500;
 // events queued for a client that isn't reading; past this it is told to refetch, and dropped
 const QUEUE_MAX = 1000;
-/** Per-person caps on open streams, by kind, each counted apart. */
-const STREAMS_PER_PERSON = {
+/** Per-actor caps on open streams, by kind, each counted apart: `messages` are bots', the rest people's. */
+export const STREAMS_PER_ACTOR = {
   // a few feed pages plus a reconnect's overlap: each stream projects every event
   // through the one SQLite connection, and re-checks its session
   feed: 5,
@@ -43,13 +43,15 @@ const STREAMS_PER_PERSON = {
   // person per 0.75 s, and a member's stream also reads their products once per
   // workflow notice, plus the project's for a reorder
   actors: 20,
+  // one listener, and room for a reconnect the server hasn't seen the old stream end for
+  messages: 3,
 } as const;
 
-type StreamKind = keyof typeof STREAMS_PER_PERSON;
+type StreamKind = keyof typeof STREAMS_PER_ACTOR;
 
 /**
- * The event streams open in this process: per person, at most
- * STREAMS_PER_PERSON of each kind; all ended by `end()`.
+ * The event streams open in this process: per actor, at most
+ * STREAMS_PER_ACTOR of each kind; all ended by `end()`.
  */
 export class LiveStreams {
   readonly #ending = new AbortController();
@@ -68,7 +70,7 @@ export class LiveStreams {
   admit(actorId: string, kind: StreamKind) {
     const slot = `${kind}:${actorId}`;
     const open = this.#open.get(slot) ?? 0;
-    if (open >= STREAMS_PER_PERSON[kind]) return undefined;
+    if (open >= STREAMS_PER_ACTOR[kind]) return undefined;
     this.#open.set(slot, open + 1);
     return async (body: () => Promise<void>) => {
       const running = body();
@@ -82,6 +84,11 @@ export class LiveStreams {
         else this.#open.set(slot, left);
       }
     };
+  }
+
+  /** Whether the actor has a stream of the kind open now. */
+  has(actorId: string, kind: StreamKind): boolean {
+    return this.#open.has(`${kind}:${actorId}`);
   }
 
   /** Ends every stream; resolves once each has stopped, and with it its queries. */
@@ -107,7 +114,7 @@ const streamEvents = createRoute({
     404: jsonContent(errorSchema, "No such product or project to filter by"),
     429: jsonContent(
       errorSchema,
-      `The person already has ${STREAMS_PER_PERSON.feed} streams open, or ${STREAMS_PER_PERSON.actors} with only=actors, which are counted apart: close one first`,
+      `The person already has ${STREAMS_PER_ACTOR.feed} streams open, or ${STREAMS_PER_ACTOR.actors} with only=actors, which are counted apart: close one first`,
     ),
   },
 });
@@ -397,7 +404,7 @@ export function eventRoutes(
   return createWebRouter().openapi(streamEvents, (c) => {
     const member = c.var.member;
     const query = c.req.valid("query");
-    const kind: StreamKind = query.only === "actors" ? "actors" : "feed";
+    const kind = query.only === "actors" ? "actors" : "feed";
     // resolved before the stream opens, so a product or project the member can't see is the feed's 404
     const filters = feedFilters(db, member, query);
     // actor events are never replayed, so an actors-only stream has nothing to resume
@@ -602,7 +609,7 @@ export function eventRoutes(
         c,
         429,
         "too_many_streams",
-        `at most ${STREAMS_PER_PERSON[kind]} ${which} streams per person: close one first`,
+        `at most ${STREAMS_PER_ACTOR[kind]} ${which} streams per person: close one first`,
       );
     }
     return streamSSE(c, (stream) => run(() => live(stream)));

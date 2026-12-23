@@ -1,0 +1,2 @@
+-- column constraints, not drizzle-kit's rebuild of actor: nearly every table references it, and every existing row passes with null
+ALTER TABLE `actor` ADD `doorbell_id` text REFERENCES actor(id) CONSTRAINT "actor_doorbell_check" CHECK("doorbell_id" is null or ("kind" = 'bot' and "doorbell_id" <> "id"));

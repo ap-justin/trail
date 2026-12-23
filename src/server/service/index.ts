@@ -90,7 +90,7 @@ import {
   type KeyScope,
   scopedMessagePeerIds,
 } from "./keys.js";
-import { createMessaging } from "./messages.js";
+import { type BotRef, createMessaging } from "./messages.js";
 import {
   decodeFeedCursor,
   encodeFeedCursor,
@@ -569,6 +569,8 @@ export type Whoami = ActorWithPhoto & {
   /** The slugs of the projects its key reads through its products, A to Z; see `implicitProjectsOf`. */
   impliedProjects: string[];
   unreadMessages: number;
+  /** the bot it lets hear of its messages */
+  doorbell: BotRef | null;
   /** its own team, whatever its key reaches */
   team: Product | null;
   /** the person it works for, with their address: whoami is the one place a bot reads it */
@@ -5983,6 +5985,7 @@ export function createService({
         products: fileableProducts(db, actor),
         impliedProjects: implicitProjectsOf(db, actor).map((p) => p.slug),
         unreadMessages: messaging.unreadMessages(actor),
+        doorbell: messaging.doorbellOf(actor.id),
         team: owned.find((p) => p.kind === "team") ?? null,
         ...(owned.length === 0 && { hint: ownsNothingHint(actor.scope) }),
       };
@@ -6077,6 +6080,19 @@ export function createService({
       requireBot(actor, "clear a title");
       setTitle(actor.id, null);
       return { title: null };
+    },
+
+    /** Lets one bot hear of the calling bot's messages. Any bot key may. */
+    setMyDoorbell(actor: ActingActor, ref: string): { doorbell: BotRef } {
+      requireBot(actor, "name a doorbell");
+      return { doorbell: messaging.setDoorbell(actor, ref) };
+    },
+
+    /** Any bot key may. */
+    clearMyDoorbell(actor: ActingActor): { doorbell: null } {
+      requireBot(actor, "remove a doorbell");
+      messaging.clearDoorbell(actor);
+      return { doorbell: null };
     },
 
     /**

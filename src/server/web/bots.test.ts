@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { syncEmailActor } from "../auth/identity.js";
 import {
   activityEvent,
@@ -20,11 +20,12 @@ import {
   revokeKey,
   setBotHandler,
 } from "../service/keys.js";
-import { setupTestApp } from "../test-app.js";
+import { readEventStream, setupTestApp } from "../test-app.js";
 import type { Body } from "./test-seed.js";
 import { webSeed } from "./test-seed.js";
 
 const {
+  app,
   db,
   request,
   signIn,
@@ -472,6 +473,36 @@ test("only an unpaused inbox webhook wakes a bot, while the key it sends on is l
   expect(await wakes()).toBe(true);
   revokeKey(db, prefixOf(bot));
   expect(await wakes()).toBe(false);
+});
+
+test("a bot is woken through its doorbell while the doorbell listens or its inbox webhook is unpaused", async () => {
+  const [bell, named, other] = ["wb bell", "wb named", "wb other"].map(
+    addBot,
+  ) as [Bot, Bot, Bot];
+  const wake = () =>
+    Promise.all([bell, named, other].map(async (b) => (await page(b)).wakes));
+  await request("PUT", "/api/v1/me/doorbell", {
+    key: named.key,
+    json: { bot: "wb bell" },
+  });
+  expect(await wake()).toEqual([false, false, false]);
+
+  const stream = readEventStream(
+    await app.request("/api/v1/messages/stream", {
+      headers: { authorization: `Bearer ${bell.key}` },
+    }),
+  );
+  await stream.next();
+  expect(await wake()).toEqual([true, true, false]);
+  await stream.cancel();
+  await vi.waitFor(async () =>
+    expect(await wake()).toEqual([false, false, false]),
+  );
+
+  addWebhook(bell, "inbox", { pausedAt: at(1) });
+  expect(await wake()).toEqual([false, false, false]);
+  addWebhook(bell, "inbox");
+  expect(await wake()).toEqual([true, true, false]);
 });
 
 test("a bot's handler is named without their address", async () => {

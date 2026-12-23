@@ -1,15 +1,19 @@
 import type { Db } from "../db/client.js";
+import type { EventBus } from "../events/bus.js";
 import type { Service } from "../service/index.js";
+import type { LiveStreams } from "../web/events.js";
 import { activityRoutes } from "./activity.js";
 import { actorRoutes } from "./actors.js";
 import { bearerKey } from "./auth.js";
 import { botAccessRoutes } from "./bot-access.js";
 import { commentRoutes } from "./comments.js";
+import { doorbellRoutes } from "./doorbell.js";
 import { createRouter } from "./env.js";
 import { handleError } from "./errors.js";
 import { importRoutes } from "./import.js";
 import { issueRoutes } from "./issues.js";
 import { itemRoutes } from "./items.js";
+import { messageStreamRoutes } from "./message-stream.js";
 import { messageRoutes } from "./messages.js";
 import { photoRoutes } from "./photos.js";
 import { productRoutes } from "./products.js";
@@ -22,11 +26,15 @@ import { webhookRoutes } from "./webhooks.js";
 export function createApi({
   db,
   service,
+  bus,
+  streams,
   publicUrl,
   now,
 }: {
   db: Db;
   service: Service;
+  bus: EventBus;
+  streams: LiveStreams;
   publicUrl?: string;
   now?: () => number;
 }) {
@@ -62,7 +70,9 @@ export function createApi({
   api.route("/", activityRoutes(service));
   api.route("/", actorRoutes(service));
   api.route("/", titleRoutes(service));
+  api.route("/", doorbellRoutes(service));
   api.route("/", webhookRoutes(service));
   api.route("/", messageRoutes(service));
+  api.route("/", messageStreamRoutes({ db, service, bus, streams }));
   return api;
 }

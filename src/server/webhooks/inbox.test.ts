@@ -271,3 +271,68 @@ test("an inbox webhook takes no products, and an activity webhook can't be made 
     "or send kind inbox for the messages other bots send you",
   );
 });
+
+test("a doorbell's inbox webhook hears that a message waits, by id and recipient alone, only for the bots that named it", async () => {
+  const { alpha, beta } = bots();
+  const bell = addBot(`bell-in${n}`);
+  const silent = addBot(`silent-in${n}`);
+  const url = `https://bell.example.com/inbox${n}`;
+  await api(bell.key, "POST", "/webhooks", {
+    kind: "inbox",
+    url,
+    secret: SECRET,
+  });
+  await api(beta.key, "PUT", "/me/doorbell", { bot: bell.actor.id });
+  await api(alpha.key, "POST", "/messages", {
+    to: silent.actor.id,
+    text: "nobody named a doorbell here",
+  });
+  const { message } = await api(alpha.key, "POST", "/messages", {
+    to: beta.actor.id,
+    text: "private words",
+  });
+  await worker.tick();
+  expect(sent.map((s) => s.url)).toEqual([url]);
+  const [delivery] = sent as [Sent];
+  expect(verify(delivery)).toBe(true);
+  expect(JSON.parse(delivery.body)).toEqual({
+    type: "trail.message.waiting",
+    occurredAt: message.createdAt,
+    data: {
+      message: {
+        id: message.id,
+        to: { id: beta.actor.id, name: beta.actor.displayName },
+      },
+    },
+  });
+});
+
+test("a waiting notice still queued is dropped once the message is read or its recipient has another doorbell, and the next one goes out", async () => {
+  const { alpha, beta } = bots();
+  const bell = addBot(`bell-in${n}`);
+  await api(bell.key, "POST", "/webhooks", {
+    kind: "inbox",
+    url: `https://bell.example.com/dropped${n}`,
+    secret: SECRET,
+  });
+  const name = () =>
+    api(beta.key, "PUT", "/me/doorbell", { bot: bell.actor.id });
+  const send = async (text: string) =>
+    (await api(alpha.key, "POST", "/messages", { to: beta.actor.id, text }))
+      .message.id as string;
+  await name();
+  const read = await send("read before the notice went out");
+  await api(beta.key, "POST", "/messages/read", { messageIds: [read] });
+  await worker.tick();
+  expect(sent).toEqual([]);
+
+  await send("cleared before the notice went out");
+  await api(beta.key, "DELETE", "/me/doorbell");
+  await worker.tick();
+  expect(sent).toEqual([]);
+
+  await name();
+  const heard = await send("heard");
+  await worker.tick();
+  expect(sent.map((s) => JSON.parse(s.body).data.message.id)).toEqual([heard]);
+});

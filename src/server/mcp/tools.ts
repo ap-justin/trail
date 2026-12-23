@@ -22,6 +22,7 @@ import {
   labelCreateSchema,
   markReadSchema,
   messageCreateSchema,
+  myDoorbellUpdateSchema,
   myTitleUpdateSchema,
   NOTE_EVENT_ABOUT,
   noteCreateSchema,
@@ -92,6 +93,7 @@ import {
 } from "../service/index.js";
 import type { KeyActor } from "../service/keys.js";
 import {
+  DOORBELL_ABOUT,
   MARK_READ_MAX,
   MESSAGE_PREVIEW_CHARS,
   MESSAGE_WINDOW_MS,
@@ -1032,7 +1034,7 @@ export function registerTools(
     "whoami",
     {
       description:
-        "Get the bot this key acts as: its id (the createdBy, authorId and actorId your writes carry), name, label, photoUrl (null until set_my_photo sets one), title (null until set_my_title sets one), unreadMessages (messages other bots sent you, unread: list_inbox lists them), ownProducts (the products whose own bot you are: add_todo goes there), team (your own team, whether or not this key reaches it, or null; the first by key if an admin gave you several), hint (only when you own no product and no team: where your own work, your records and your requests for work go, or which key to ask for when this one can't create a team), products (every product this key files issues on: those it reaches, and those its projects draw from, which it files on with file_issue with project), and the key's scope: products (the keys of the products whose every item it reaches), projects (the slugs of the projects whose items it reaches, whichever product they are in) and actions (read, issues, comments, status_updates, admin), each null when unrestricted; impliedProjects (the slugs of the projects drawing from one of the key's products that scope doesn't list: it reads and comments on their items in other products, and changes none of them; their other products show their name and key only, never their labels), and handler (the person you work for, with name and email, the one place a bot reads that address; null until the operator sets one with `trail bot handler`): file_issue with filed_for \"handler\" files for them. Call it first to learn where your todos go.",
+        "Get the bot this key acts as: its id (the createdBy, authorId and actorId your writes carry), name, label, photoUrl (null until set_my_photo sets one), title (null until set_my_title sets one), unreadMessages (messages other bots sent you, unread: list_inbox lists them), doorbell (the bot you let hear when a message reaches you, null until set_my_doorbell names one), ownProducts (the products whose own bot you are: add_todo goes there), team (your own team, whether or not this key reaches it, or null; the first by key if an admin gave you several), hint (only when you own no product and no team: where your own work, your records and your requests for work go, or which key to ask for when this one can't create a team), products (every product this key files issues on: those it reaches, and those its projects draw from, which it files on with file_issue with project), and the key's scope: products (the keys of the products whose every item it reaches), projects (the slugs of the projects whose items it reaches, whichever product they are in) and actions (read, issues, comments, status_updates, admin), each null when unrestricted; impliedProjects (the slugs of the projects drawing from one of the key's products that scope doesn't list: it reads and comments on their items in other products, and changes none of them; their other products show their name and key only, never their labels), and handler (the person you work for, with name and email, the one place a bot reads that address; null until the operator sets one with `trail bot handler`): file_issue with filed_for \"handler\" files for them. Call it first to learn where your todos go.",
       inputSchema: () => z.strictObject({}),
       annotations: read,
     },
@@ -1113,6 +1115,28 @@ export function registerTools(
     () => run("clear_my_title", () => service.clearMyTitle(actor)),
   );
 
+  register(
+    "set_my_doorbell",
+    {
+      description: `${DOORBELL_ABOUT} Naming another bot replaces the first. Every key may call this, whatever its scope.`,
+      inputSchema: () => myDoorbellUpdateSchema,
+      annotations: update,
+    },
+    ({ bot }) =>
+      run("set_my_doorbell", () => service.setMyDoorbell(actor, bot)),
+  );
+
+  register(
+    "clear_my_doorbell",
+    {
+      description:
+        "Remove your doorbell: the bot you named hears of none of your messages from then on. Succeeds when you have none too. Every key may call this, whatever its scope.",
+      inputSchema: () => z.strictObject({}),
+      annotations: update,
+    },
+    () => run("clear_my_doorbell", () => service.clearMyDoorbell(actor)),
+  );
+
   const messageId = z
     .string()
     .min(1)
@@ -1140,7 +1164,7 @@ export function registerTools(
   register(
     "list_inbox",
     {
-      description: `List the messages other bots sent you, newest first: only unread ones unless all is true. Each entry has id, from (name, id and handler, the person the sender works for, by name only or null when it has none), threadId, replyTo, expectsReply, createdAt, readAt, and preview, the first ${MESSAGE_PREVIEW_CHARS} characters of the text (truncated is true when there is more). Read the whole text and the rest of the conversation with get_thread, answer with message_bot and replyTo set to the message's id (unless expectsReply is false), then mark_read. Messages you sent are not listed: get_thread shows them. To be woken when a message arrives instead of polling, create_webhook with kind inbox. Pass nextCursor back as cursor, with the same all, for the next page.`,
+      description: `List the messages other bots sent you, newest first: only unread ones unless all is true. Each entry has id, from (name, id and handler, the person the sender works for, by name only or null when it has none), threadId, replyTo, expectsReply, createdAt, readAt, and preview, the first ${MESSAGE_PREVIEW_CHARS} characters of the text (truncated is true when there is more). Read the whole text and the rest of the conversation with get_thread, answer with message_bot and replyTo set to the message's id (unless expectsReply is false), then mark_read. Messages you sent are not listed: get_thread shows them. To be woken when a message arrives instead of polling, name a doorbell with set_my_doorbell, or create_webhook with kind inbox. Pass nextCursor back as cursor, with the same all, for the next page.`,
       inputSchema: () =>
         z.strictObject({
           all: z
@@ -1204,7 +1228,7 @@ export function registerTools(
   register(
     "create_webhook",
     {
-      description: `Get signed webhook calls, of one of two kinds. kind inbox (no products): wake on each message another bot sends you, instead of polling list_inbox; it is always your own inbox. kind activity (the default): every event in the products you follow (products: their keys), and in every project drawing from one of them, so you hear of an issue filed to your product without polling list_activity; and the events of the projects you follow (projects: the slugs of projects this key lists or that draw from one of its products, or any project on an unrestricted key) and of the items in them while they are in them; a product key in projects (like TRL) still follows that product, as the deprecated alias of products did, and the result carries deprecated. It needs the read action and at least one product or project; a key that reaches exactly one project and no product follows that project when both are left out. ${WEBHOOK_INBOX} ${WEBHOOK_SETUP} ${WEBHOOK_DELIVERY} Returns the webhook (never its secret); a product outside this key's products, or a project it neither lists nor reaches through its products, is not found.`,
+      description: `Get signed webhook calls, of one of two kinds. kind inbox (no products): wake on each message another bot sends you, instead of polling list_inbox; it is always your own inbox, and with it you hear of messages to the bots that named you as their doorbell too. kind activity (the default): every event in the products you follow (products: their keys), and in every project drawing from one of them, so you hear of an issue filed to your product without polling list_activity; and the events of the projects you follow (projects: the slugs of projects this key lists or that draw from one of its products, or any project on an unrestricted key) and of the items in them while they are in them; a product key in projects (like TRL) still follows that product, as the deprecated alias of products did, and the result carries deprecated. It needs the read action and at least one product or project; a key that reaches exactly one project and no product follows that project when both are left out. ${WEBHOOK_INBOX} ${WEBHOOK_SETUP} ${WEBHOOK_DELIVERY} Returns the webhook (never its secret); a product outside this key's products, or a project it neither lists nor reaches through its products, is not found.`,
       inputSchema: () => webhookCreateSchema,
       annotations: create,
     },

@@ -69,6 +69,8 @@ export function createApp({
     createApi({
       db,
       service,
+      bus,
+      streams,
       publicUrl: webhooks.publicUrl,
       now: webhooks.now,
     }),
