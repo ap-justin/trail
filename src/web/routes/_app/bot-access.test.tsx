@@ -108,6 +108,10 @@ test("only the edited signup is approved and the response replaces the form", as
     screen.getByRole("button", { name: "Approve signup" }),
   );
   await screen.findByRole("heading", { name: "Access approved for Pip BG" });
+  expect(screen.getByRole("link", { name: "Go to feed" })).toHaveAttribute(
+    "href",
+    "/",
+  );
   expect(writes).toEqual([
     {
       name: "Pip BG",

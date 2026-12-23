@@ -63,7 +63,7 @@ export function LabelChip({
   );
 }
 
-/** After a team's name and key: the outline chip "Asked for no reply" wears, neutral, so the one hue stays on bots. */
+/** After a team's name and key: a small outline chip, neutral, so the one hue stays on bots. */
 export function TeamBadge({ className }: { className?: string }) {
   return (
     <Badge

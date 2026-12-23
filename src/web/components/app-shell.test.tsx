@@ -452,21 +452,19 @@ const names = (nav: HTMLElement) =>
     .map((link) => link.textContent);
 
 describe("main nav", () => {
-  test("the sidebar reads Feed, Products, Projects, People, Messages; the tab bar adds Account", () => {
+  test("the sidebar reads Feed, Products, Projects, People; the tab bar adds Account", () => {
     renderShell(owner);
     expect(names(sidebarNav())).toEqual([
       "Feed",
       "Products",
       "Projects",
       "People",
-      "Messages",
     ]);
     expect(names(tabNav())).toEqual([
       "Feed",
       "Products",
       "Projects",
       "People",
-      "Messages",
       "Account",
     ]);
     for (const nav of mainNavs()) {
@@ -489,15 +487,13 @@ describe("main nav", () => {
       "lucide-package",
       "lucide-folder",
       "lucide-users",
-      "lucide-messages-square",
       "lucide-user",
     ].entries()) {
       expect(glyphs[index]).toContain(icon);
     }
   });
 
-  // equal-width tabs put the owner's six labels edge to edge at 320; jsdom has no layout,
-  // so this pins the classes that keep them apart (measured: 8px between labels at 320)
+  // jsdom has no layout, so this pins the classes that keep the gaps between labels even
   test("each tab sizes to its label, padded, at least 44px wide", () => {
     renderShell(owner);
     for (const tab of within(tabNav()).getAllByRole("link")) {

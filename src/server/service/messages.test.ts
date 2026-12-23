@@ -5,6 +5,7 @@ import { setupTestApp } from "../test-app.js";
 import { ForbiddenError, NoReplyWantedError, NotFoundError } from "./errors.js";
 import { createService } from "./index.js";
 import { authenticateKey, createBot, type KeyScopeInput } from "./keys.js";
+import { conversationMessages, listConversations } from "./messages.js";
 
 const { db, bus, webhooks, pullRequests, addBot } = setupTestApp();
 const service = createService({ db, bus, webhooks, pullRequests });
@@ -228,53 +229,26 @@ test("an all-peers key still starts a message to any bot and lists every bot", (
   expect(listedBotIds(caller)).toContain(stranger.id);
 });
 
-test("the operator's conversation list has each pair once, newest first, with its last message and count", () => {
-  const { ab2, bg1, ag1 } = conversations();
-  const page = service.listConversations();
-  expect(
-    page.items
-      .slice(0, 3)
-      .map((c) => [
-        c.bots.map((b) => b.name.replace(/-op\d+$/, "")).sort(),
-        c.messageCount,
-        c.lastMessage.id,
-      ]),
-  ).toEqual([
-    [["alpha", "gamma"], 1, ag1.id],
-    [["alpha", "beta"], 2, ab2.id],
-    [["beta", "gamma"], 1, bg1.id],
+test("the operator's conversation list has each pair once, newest first, with its count and last time", () => {
+  const { alpha, beta, gamma, ab2, bg1, ag1 } = conversations();
+  const ref = ({ id, displayName }: Bot) => ({ id, name: displayName });
+  const pair = (a: Bot, b: Bot) =>
+    a.id < b.id ? [ref(a), ref(b)] : [ref(b), ref(a)];
+  expect(listConversations(db).slice(0, 3)).toEqual([
+    { bots: pair(alpha, gamma), messageCount: 1, lastAt: ag1.createdAt },
+    { bots: pair(alpha, beta), messageCount: 2, lastAt: ab2.createdAt },
+    { bots: pair(beta, gamma), messageCount: 1, lastAt: bg1.createdAt },
   ]);
 });
 
-test("the conversation list pages to its end without repeating or skipping a pair", () => {
-  const { ab2, bg1, ag1 } = conversations();
-  const first = service.listConversations({ limit: 2 });
-  expect(first.items.map((c) => c.lastMessage.id)).toEqual([ag1.id, ab2.id]);
-  expect(first.nextCursor).not.toBeNull();
-  const seen = first.items.map((c) => c.lastMessage.id);
-  let cursor = first.nextCursor;
-  while (cursor !== null) {
-    const next = service.listConversations({ limit: 2, cursor });
-    seen.push(...next.items.map((c) => c.lastMessage.id));
-    cursor = next.nextCursor;
-  }
-  expect(seen.slice(0, 3)).toEqual([ag1.id, ab2.id, bg1.id]);
-  expect(new Set(seen).size).toBe(seen.length);
-});
-
 test("the operator reads one pair's messages oldest first, whichever bot is named first", () => {
-  const { alpha, beta, gamma, bg1 } = conversations();
+  const { alpha, beta, ab1, ab2 } = conversations();
   for (const [a, b] of [
     [alpha, beta],
     [beta, alpha],
   ] as const) {
-    expect(
-      service.conversationMessages(a.id, b.id).items.map((m) => m.text),
-    ).toEqual(["ab one", "ab two"]);
+    expect(conversationMessages(db, a.id, b.id)).toEqual([ab1, ab2]);
   }
-  expect(
-    service.conversationMessages(beta.id, gamma.id).items.map((m) => m.id),
-  ).toEqual([bg1.id]);
 });
 
 test("a person, through the service, has no messages and finds none", () => {

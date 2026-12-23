@@ -10,7 +10,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import type { EventBus } from "../events/bus.js";
-import { createMessaging } from "../service/messages.js";
+import {
+  conversationMessages,
+  createMessaging,
+  listConversations,
+} from "../service/messages.js";
 import { type Db, migrate, openDatabase } from "./client.js";
 import { newId } from "./id.js";
 import { message } from "./schema.js";
@@ -379,7 +383,6 @@ function plansOf(run: () => unknown) {
   return issued
     .filter((sql) => /^select/i.test(sql))
     .map((sql) => ({
-      sql,
       steps: (
         rows(
           db,
@@ -428,8 +431,8 @@ test.each([
 
 test("the service reads a two-bot conversation off the pair index, from either side, with no sort", () => {
   const reads = [
-    ...plansOf(() => service().conversationMessages("alpha", "beta")),
-    ...plansOf(() => service().conversationMessages("beta", "alpha")),
+    ...plansOf(() => conversationMessages(db, "alpha", "beta")),
+    ...plansOf(() => conversationMessages(db, "beta", "alpha")),
   ];
   expect(reads).toHaveLength(2);
   for (const { steps } of reads) {
@@ -442,19 +445,10 @@ test("the service reads a two-bot conversation off the pair index, from either s
   }
 });
 
-test("the operator's conversation list groups off the pair index and finds each newest message by its unique seq", () => {
-  const plans = plansOf(() => service().listConversations());
-  expect(plans).toHaveLength(2);
-  const grouping = plans.find(({ sql }) => /group by/i.test(sql));
-  const newest = plans.find(({ sql }) => /\bin \(/i.test(sql));
-  expect(messageSteps(grouping?.steps ?? [])).toEqual([
-    expect.stringContaining(
-      "SCAN message USING COVERING INDEX message_pair_seq_idx",
-    ),
-  ]);
-  // grouped in the index's own order, with no separate pass to group
-  expect(grouping?.steps.join("\n")).not.toContain("FOR GROUP BY");
-  expect(messageSteps(newest?.steps ?? [])).toEqual([
-    expect.stringContaining("USING INDEX message_seq_unique"),
+test("the operator's list of conversations reads messages off the pair index", () => {
+  const reads = plansOf(() => listConversations(db));
+  expect(reads).toHaveLength(1);
+  expect(messageSteps(reads[0]?.steps ?? [])).toEqual([
+    expect.stringContaining("message_pair_seq_idx"),
   ]);
 });

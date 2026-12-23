@@ -5,7 +5,6 @@ import {
   FolderIcon,
   LogOutIcon,
   type LucideIcon,
-  MessagesSquareIcon,
   PackageIcon,
   PlusIcon,
   SearchIcon,
@@ -61,7 +60,6 @@ export type ShellSection =
   | "products"
   | "projects"
   | "people"
-  | "messages"
   | "account";
 
 export type AppShellProps = {
@@ -149,12 +147,6 @@ function navItems(isOwner: boolean, withAccount: boolean): NavItem[] {
             label: "People",
             href: paths.people,
             icon: UsersIcon,
-          } as const,
-          {
-            section: "messages",
-            label: "Messages",
-            href: paths.messages,
-            icon: MessagesSquareIcon,
           } as const,
         ]
       : []),
@@ -459,8 +451,8 @@ function TabBar({
       className="fixed inset-x-0 bottom-0 z-10 flex h-14 bg-frame lg:hidden"
     >
       {navItems(viewer.isOwner, true).map((item) => (
-        // sized to the label with the leftover shared, not equal shares: six equal tabs at
-        // 320px are narrower than "Messages", so labels would run together
+        // sized to the label with the leftover shared, not equal shares, so the gaps
+        // between labels stay even
         <AppLink
           key={item.section}
           href={item.href}

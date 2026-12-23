@@ -95,10 +95,10 @@ export type MarkReadResult = {
   }[];
   unreadMessages: number;
 };
-export type Conversation = {
+type Conversation = {
   bots: [BotRef, BotRef];
   messageCount: number;
-  lastMessage: Message;
+  lastAt: Date;
 };
 
 /**
@@ -161,10 +161,39 @@ export function findMessage(db: Db | Tx, id: string): Message | undefined {
   return row && toMessage(row);
 }
 
-/** The pair `a`, `b` as `messagePair` orders it, lower id first. */
-const ordered = (a: string, b: string): [string, string] =>
-  a < b ? [a, b] : [b, a];
 const [pairLow, pairHigh] = messagePair(message);
+
+/** For the operator, behind no key: each pair of bots with any message between them, answered or not, the pair with the newest message first. */
+export function listConversations(db: Db): Conversation[] {
+  return db
+    .select({
+      low: { id: sender.id, name: sender.displayName },
+      high: { id: recipient.id, name: recipient.displayName },
+      messageCount: sql<number>`count(*)`,
+      lastAt: sql`max(${message.createdAt})`.mapWith(message.createdAt),
+    })
+    .from(message)
+    .innerJoin(sender, eq(sender.id, pairLow))
+    .innerJoin(recipient, eq(recipient.id, pairHigh))
+    .groupBy(pairLow, pairHigh)
+    .orderBy(desc(sql`max(${message.seq})`))
+    .all()
+    .map(({ low, high, ...pair }) => ({ bots: [low, high], ...pair }));
+}
+
+/** For the operator, behind no key: every message between bots `a` and `b`, oldest first. */
+export function conversationMessages(
+  db: Db | Tx,
+  a: string,
+  b: string,
+): Message[] {
+  const [low, high] = a < b ? [a, b] : [b, a];
+  return selectMessages(db)
+    .where(and(sql`${pairLow} = ${low}`, sql`${pairHigh} = ${high}`))
+    .orderBy(asc(message.seq))
+    .all()
+    .map(toMessage);
+}
 
 function validText(text: string): string {
   const bytes = Buffer.byteLength(text, "utf8");
@@ -649,90 +678,6 @@ export function createMessaging({
     /** How many messages to the caller are unread. */
     unreadMessages(caller: Caller): number {
       return unreadCount(db, caller.id);
-    },
-
-    /**
-     * For the operator's read-only view, behind no key (the web layer checks
-     * the viewer): each pair of bots that has exchanged messages, with its
-     * newest message and count, newest conversation first.
-     */
-    listConversations(query: PageQuery = {}): Page<Conversation> {
-      const limit = pageLimit(query.limit);
-      const scope = { list: "conversations" };
-      const lastSeq = sql<number>`max(${message.seq})`;
-      const before =
-        query.cursor === undefined
-          ? undefined
-          : sql`${lastSeq} < ${decodeSeqCursor(query.cursor, scope, "conversations")}`;
-      const pairs = db
-        .select({ lastSeq, count: sql<number>`count(*)` })
-        .from(message)
-        .groupBy(pairLow, pairHigh)
-        .having(before)
-        .orderBy(desc(lastSeq))
-        .limit(limit + 1)
-        .all();
-      const page = pairs.slice(0, limit);
-      const lasts = new Map(
-        page.length === 0
-          ? []
-          : selectMessages(db)
-              .where(
-                inArray(
-                  message.seq,
-                  page.map((p) => p.lastSeq),
-                ),
-              )
-              .all()
-              .map((row) => [row.seq, toMessage(row)]),
-      );
-      const items = page.map((p) => {
-        const last = lasts.get(p.lastSeq) as Message;
-        const bots = [{ id: last.from.id, name: last.from.name }, last.to].sort(
-          (a, b) => (a.id < b.id ? -1 : 1),
-        ) as [BotRef, BotRef];
-        return { bots, messageCount: p.count, lastMessage: last };
-      });
-      const tail = page.at(-1);
-      return {
-        items,
-        nextCursor:
-          pairs.length > limit && tail
-            ? encodeSeqCursor(tail.lastSeq, scope)
-            : null,
-      };
-    },
-
-    /** For the operator's read-only view: every message between bots `a` and `b`, oldest first. */
-    conversationMessages(
-      a: string,
-      b: string,
-      query: PageQuery = {},
-    ): Page<Message> {
-      const limit = pageLimit(query.limit);
-      const [low, high] = ordered(a, b);
-      const scope = { list: "conversation", low, high };
-      const filters: (SQL | undefined)[] = [
-        sql`${pairLow} = ${low}`,
-        sql`${pairHigh} = ${high}`,
-      ];
-      if (query.cursor !== undefined) {
-        filters.push(
-          gt(message.seq, decodeSeqCursor(query.cursor, scope, "conversation")),
-        );
-      }
-      const rows = selectMessages(db)
-        .where(and(...filters))
-        .orderBy(asc(message.seq))
-        .limit(limit + 1)
-        .all();
-      const items = rows.slice(0, limit).map(toMessage);
-      const last = items.at(-1);
-      return {
-        items,
-        nextCursor:
-          rows.length > limit && last ? encodeSeqCursor(last.seq, scope) : null,
-      };
     },
   };
 }

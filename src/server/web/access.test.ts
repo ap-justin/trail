@@ -196,16 +196,6 @@ const matrix: [string, Call, Record<Viewer, number>][] = [
     },
     members(204, 404, 404),
   ],
-  [
-    "GET /messages",
-    { method: "GET", path: () => "/messages" },
-    members(200, 404, 404),
-  ],
-  [
-    "GET /messages/:a/:b",
-    { method: "GET", path: () => `/messages/${bot.actor.id}/${other.id}` },
-    members(200, 404, 404),
-  ],
   ["GET /bots", { method: "GET", path: () => "/bots" }, members(200, 404, 404)],
   [
     "GET /bots/:id",

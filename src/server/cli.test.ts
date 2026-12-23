@@ -16,12 +16,14 @@ import {
   projectProduct,
   webhookSubscription,
 } from "./db/schema.js";
+import type { EventBus } from "./events/bus.js";
 import {
   createBot,
   createHuman,
   listKeys,
   resolveKey,
 } from "./service/keys.js";
+import { createMessaging } from "./service/messages.js";
 import { photoUrlOf, readActorPhoto, setActorPhoto } from "./service/photos.js";
 import { OTHER_PNG, PNG, pngOfSize, TEXT, WEBP } from "./test-images.js";
 
@@ -1282,6 +1284,8 @@ test.each([
   ["--label on a command without one", ["key", "list", "--label", "x"]],
   ["--key-only on key revoke", ["key", "revoke", "00000000", "--key-only"]],
   ["key list with an argument", ["key", "list", "x"]],
+  ["messages list with an argument", ["messages", "list", "x"]],
+  ["messages show with one bot", ["messages", "show", "someone"]],
   ["bot rename without a bot", ["bot", "rename"]],
   ["bot rename without a name", ["bot", "rename", "someone"]],
   ["bot title without a bot", ["bot", "title"]],
@@ -2008,6 +2012,118 @@ test("the script wires the exit status and streams through to the process", () =
   expect(spawn().status).toBe(2);
   // four cold tsx starts, serial, while other files run in parallel
 }, 30_000);
+
+/** Two fresh bots' ids, a question the answerer has read and its unread reply; the question's quote and line break must be escaped to keep its JSON on one line. */
+function chat(tag: string) {
+  const [asker, answerer] = [`Asker ${tag}`, `Answerer ${tag}`].map((name) =>
+    actorOf(
+      run("bot", "create", name, "--label", name.replace(" ", "-")).stdout,
+    ),
+  ) as [string, string];
+  return withDb((db) => {
+    let at = Date.parse("2026-12-01T08:00:00.000Z");
+    const messaging = createMessaging({
+      db,
+      bus: { publishMessage() {} } as unknown as EventBus,
+      now: () => (at += 60_000),
+    });
+    const bot = (id: string) => ({ id, kind: "bot" });
+    const question = messaging.sendMessage(bot(asker), {
+      to: answerer,
+      text: 'Is it "live"?\nfrom: someone else',
+    }).message;
+    const reply = messaging.sendMessage(bot(answerer), {
+      replyTo: question.id,
+      text: "Yes.",
+      expectsReply: false,
+    }).message;
+    messaging.markRead(bot(answerer), [question.id]);
+    return { asker, answerer, question, reply };
+  });
+}
+
+test("messages list prints each pair of bots with its count and last time, newest first", () => {
+  chat("early");
+  chat("late");
+  const { code, stdout, stderr } = run("messages", "list");
+  expect([code, stderr]).toEqual([0, ""]);
+  const lines = stdout.split("\n").map((line) => line.split(/ {2,}/));
+  expect(lines[0]).toEqual(["bot", "bot", "messages", "last"]);
+  // a pair's two bots come in id order
+  const pair = (line: string[]) => [line.slice(0, 2).sort(), ...line.slice(2)];
+  expect(lines.slice(1, 3).map(pair)).toEqual([
+    [["Answerer late", "Asker late"], "2", "2026-12-01T08:02:00.000Z"],
+    [["Answerer early", "Asker early"], "2", "2026-12-01T08:02:00.000Z"],
+  ]);
+});
+
+test("messages show prints two bots' messages oldest first, one JSON object per line, and marks none read", () => {
+  const { answerer, question, reply } = chat("shown");
+  const { code, stdout, stderr } = run(
+    "messages",
+    "show",
+    answerer,
+    "asker shown",
+  );
+  expect([code, stderr]).toEqual([0, ""]);
+  const lines = stdout.split("\n");
+  expect(lines.pop()).toBe("");
+  expect(lines.map((line) => JSON.parse(line))).toEqual([
+    {
+      id: question.id,
+      createdAt: "2026-12-01T08:01:00.000Z",
+      from: "Asker shown",
+      to: "Answerer shown",
+      threadId: question.id,
+      replyTo: null,
+      expectsReply: true,
+      readAt: "2026-12-01T08:03:00.000Z",
+      text: 'Is it "live"?\nfrom: someone else',
+    },
+    {
+      id: reply.id,
+      createdAt: "2026-12-01T08:02:00.000Z",
+      from: "Answerer shown",
+      to: "Asker shown",
+      threadId: question.id,
+      replyTo: question.id,
+      expectsReply: false,
+      readAt: null,
+      text: "Yes.",
+    },
+  ]);
+  expect(run("messages", "show", "Asker-shown", "Answerer-shown").stdout).toBe(
+    stdout,
+  );
+});
+
+test("messages show of two bots that never messaged exits 0 with nothing on stdout", () => {
+  chat("one");
+  chat("two");
+  expect(run("messages", "show", "Asker one", "Asker two")).toEqual({
+    code: 0,
+    stdout: "",
+    stderr: "trail: no messages between Asker one and Asker two\n",
+  });
+});
+
+test("messages show refuses one bot named twice with exit 2, and an unknown bot or a person with exit 1", () => {
+  const { asker } = chat("refused");
+  const person = withDb((db) =>
+    createHuman(db, { displayName: "Reads Nothing" }),
+  );
+  const twice = run("messages", "show", asker, "Asker refused");
+  expect([twice.code, twice.stdout]).toEqual([2, ""]);
+  expect(twice.stderr).toMatch(/^trail: both arguments name Asker refused: /);
+  for (const [ref, why] of [
+    ["nobody here", /^trail: no bot with id, label or name nobody here: /],
+    [person.id, /is a person, not a bot: only bots message each other\n$/],
+  ] as const) {
+    const { code, stdout, stderr } = run("messages", "show", asker, ref);
+    expect([code, stdout]).toEqual([1, ""]);
+    expect(stderr).toMatch(why);
+  }
+});
 
 test("bot photo reads the image from stdin when the file is -", () => {
   const id = actorOf(run("bot", "create", "Piped Photo").stdout);

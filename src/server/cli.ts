@@ -9,7 +9,9 @@ import { type Db, migrate, openDatabase } from "./db/client.js";
 import { actor, project } from "./db/schema.js";
 import { ValidationError } from "./service/errors.js";
 import {
+  type Actor,
   andList,
+  botByRef,
   createBot,
   createKey,
   editKeyScope,
@@ -25,6 +27,7 @@ import {
   setBotPhoto,
   setBotTitle,
 } from "./service/keys.js";
+import { conversationMessages, listConversations } from "./service/messages.js";
 import { PHOTO_MAX_BYTES, PHOTO_MAX_SIDE } from "./service/photos.js";
 import {
   clearProductOwner,
@@ -83,6 +86,11 @@ const usage = `Usage:
                                    those recording no key once the bot has no
                                    live key left, or, for an activity webhook,
                                    none with the read action
+  trail messages list              list each pair of bots that has messaged,
+                                   with the count and last time, newest first
+  trail messages show <bot-id-label-or-name> <bot-id-label-or-name>
+                                   print two bots' messages, oldest first, one
+                                   JSON object per line; marks nothing read
   trail products owners            list each product's current owner bot, or none
   trail products set-owner <key> <bot-id-label-or-name>
   trail products set-owner <key> --clear
@@ -828,6 +836,65 @@ function printTable(io: CliIo, rows: string[][]): void {
   }
 }
 
+const messagesList: Command<null> = {
+  flags: [],
+  parse(args) {
+    if (args.length > 0) {
+      throw new UsageError("'messages list' takes no arguments");
+    }
+    return null;
+  },
+  run(db, _, io) {
+    printTable(io, [
+      ["bot", "bot", "messages", "last"],
+      ...listConversations(db).map(({ bots: [a, b], messageCount, lastAt }) => [
+        a.name,
+        b.name,
+        String(messageCount),
+        lastAt.toISOString(),
+      ]),
+    ]);
+  },
+};
+
+const messagesShow: Command<[string, string]> = {
+  flags: [],
+  parse: (args) =>
+    twoArgs(args, "bot-id-label-or-name", "bot-id-label-or-name"),
+  run(db, refs, io) {
+    db.transaction((tx) => {
+      const [a, b] = refs.map((ref) =>
+        botByRef(tx, ref, "only bots message each other"),
+      ) as [Actor, Actor];
+      if (a.id === b.id) {
+        throw new UsageError(
+          `both arguments name ${a.displayName}: name the two bots of a conversation`,
+        );
+      }
+      const messages = conversationMessages(tx, a.id, b.id);
+      if (messages.length === 0) {
+        io.stderr.write(
+          `trail: no messages between ${a.displayName} and ${b.displayName}\n`,
+        );
+      }
+      for (const m of messages) {
+        const line = {
+          id: m.id,
+          createdAt: m.createdAt,
+          from: m.from.name,
+          to: m.to.name,
+          threadId: m.threadId,
+          replyTo: m.replyToId,
+          expectsReply: m.expectsReply,
+          readAt: m.readAt,
+          text: m.text,
+        };
+        io.stdout.write(`${JSON.stringify(line)}\n`);
+      }
+    });
+  },
+};
+
 const productsOwners: Command<null> = {
   flags: [],
   parse(args) {
@@ -914,6 +981,8 @@ const commands: Record<string, Command<unknown> | undefined> = {
   "key list": keyList,
   "key revoke": keyRevoke,
   "key scope": keyScope,
+  "messages list": messagesList,
+  "messages show": messagesShow,
   "products owners": productsOwners,
   "products set-owner": productsSetOwner,
   "products set-repo": productsSetRepo,
