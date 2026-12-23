@@ -1349,8 +1349,8 @@ export type WebhookSubscriptionKind = (typeof webhookSubscriptionKinds)[number];
 /**
  * A bot's webhook: an https URL that receives signed POSTs for every activity
  * event of its products, or for an inbox subscription every message sent to the
- * bot. It belongs to the bot, not to the key that made it, so a key rotation
- * keeps it.
+ * bot and a notice of each one sent to a bot that named it as its doorbell. It
+ * belongs to the bot, not to the key that made it, so a key rotation keeps it.
  */
 export const webhookSubscription = sqliteTable(
   "webhook_subscription",
