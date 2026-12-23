@@ -56,7 +56,7 @@ export function createWeb({
   web.route("/", waitingOnRoutes(db));
   web.route("/", searchRoutes(db));
   web.route("/", peopleRoutes(db, bus));
-  web.route("/", botRoutes(db));
+  web.route("/", botRoutes(db, streams));
   web.route("/", eventRoutes(db, bus, auth, streams));
   return web;
 }

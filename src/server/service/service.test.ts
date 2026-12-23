@@ -1077,6 +1077,7 @@ test("whoami is the calling actor's row, label included", () => {
     ...labelled,
     photoUrl: null,
     unreadMessages: 0,
+    doorbell: null,
     team: null,
     handler: null,
     hint: expect.stringContaining("create_team"),

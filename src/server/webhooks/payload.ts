@@ -11,7 +11,11 @@ import {
   projectStatusUpdate,
 } from "../db/schema.js";
 import type { ActivityEvent } from "../events/bus.js";
-import { findMessage, MESSAGE_RECEIVED } from "../service/messages.js";
+import {
+  findMessage,
+  MESSAGE_RECEIVED,
+  MESSAGE_WAITING,
+} from "../service/messages.js";
 
 /** How much of an event's payload a webhook carries, in characters of its JSON. */
 export const PAYLOAD_MAX_CHARS = 2000;
@@ -243,5 +247,19 @@ export function buildMessageEnvelope(
         createdAt,
       },
     },
+  };
+}
+
+/** The trail.message.waiting body for a doorbell's inbox webhook: which message waits for whom, never its text or sender. */
+export function buildWaitingEnvelope(
+  db: Db,
+  messageId: string,
+): Envelope | undefined {
+  const found = findMessage(db, messageId);
+  if (!found) return undefined;
+  return {
+    type: MESSAGE_WAITING,
+    occurredAt: found.createdAt.toISOString(),
+    data: { message: { id: found.id, to: found.to } },
   };
 }

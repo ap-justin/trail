@@ -170,17 +170,34 @@ export function messagingOf(
   return { mode, allBots: false, bots };
 }
 
-/** The bot has an unpaused inbox webhook with a key to send on, so a new message wakes it. */
-export const wakesOnMessage = (db: Db, botId: string): boolean =>
-  db
-    .select()
-    .from(webhookSubscription)
-    .where(
-      and(
-        eq(webhookSubscription.actorId, botId),
-        eq(webhookSubscription.kind, "inbox"),
-        isNull(webhookSubscription.pausedAt),
-      ),
-    )
-    .all()
-    .some((sub) => "keyId" in deliveryKey(db, sub, null));
+/**
+ * A new message wakes the bot: it, or the doorbell it named, has a message
+ * stream open (`listening`) or an unpaused inbox webhook with a key to send on.
+ */
+export function wakesOnMessage(
+  db: Db,
+  botId: string,
+  listening: (botId: string) => boolean,
+): boolean {
+  const doorbellId = db
+    .select({ id: actor.doorbellId })
+    .from(actor)
+    .where(eq(actor.id, botId))
+    .get()?.id;
+  const hearers = doorbellId ? [botId, doorbellId] : [botId];
+  return (
+    hearers.some(listening) ||
+    db
+      .select()
+      .from(webhookSubscription)
+      .where(
+        and(
+          inArray(webhookSubscription.actorId, hearers),
+          eq(webhookSubscription.kind, "inbox"),
+          isNull(webhookSubscription.pausedAt),
+        ),
+      )
+      .all()
+      .some((sub) => "keyId" in deliveryKey(db, sub, null))
+  );
+}

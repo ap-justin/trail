@@ -13,6 +13,7 @@ import {
   updateServerInvite,
 } from "../service/server-invites.js";
 import { setupTestApp, testWebhookSettings } from "../test-app.js";
+import { LiveStreams } from "../web/events.js";
 import { createWebhookWorker } from "../webhooks/worker.js";
 import { createApi } from "./index.js";
 
@@ -347,7 +348,12 @@ describe("POST /api/v1/bot-access/requests and /poll", () => {
         fetch: async () => new Response(null, { status: 404 }),
       }),
     });
-    const noUrlApi = createApi({ db, service });
+    const noUrlApi = createApi({
+      db,
+      service,
+      bus,
+      streams: new LiveStreams(),
+    });
     const res = await noUrlApi.request("/bot-access/requests", {
       method: "POST",
       headers: { "content-type": "application/json" },

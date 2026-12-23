@@ -20,6 +20,7 @@ import {
 import { NotFoundError } from "../service/errors.js";
 import { handlerOf } from "../service/keys.js";
 import { createWebRouter, ownerOnly } from "./env.js";
+import type { LiveStreams } from "./events.js";
 import {
   actorsById,
   selectWebActors,
@@ -56,7 +57,7 @@ const readBot = createRoute({
 });
 
 /** The bots, what they reach and who they work with, read-only and for the person who runs trail alone. */
-export function botRoutes(db: Db) {
+export function botRoutes(db: Db, streams: LiveStreams) {
   const bots = createWebRouter();
   bots.use("/bots", ownerOnly);
   bots.use("/bots/*", ownerOnly);
@@ -115,7 +116,9 @@ export function botRoutes(db: Db) {
           liveKeys: scopes.length,
           actions: allowedActions(scopes),
           messaging: messagingOf(db, bot.id, scopes),
-          wakes: wakesOnMessage(db, bot.id),
+          wakes: wakesOnMessage(db, bot.id, (id) =>
+            streams.has(id, "messages"),
+          ),
           handler: handlerOf(db, handlerId)?.name ?? null,
           worksWith: contacts.map((w) => ({
             ...w,

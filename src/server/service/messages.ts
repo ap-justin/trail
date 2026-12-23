@@ -59,7 +59,12 @@ export const MESSAGES_PER_PAIR = 30;
 export const MESSAGE_WINDOW_MS = 10 * 60_000;
 /** Most ids one mark_read takes. */
 export const MARK_READ_MAX = 100;
+/** What a doorbell is, for the bot naming one: REST and MCP both carry it. */
+export const DOORBELL_ABOUT =
+  "Name the one bot that may hear when a message reaches you, so that it can wake you: your doorbell. It gets your id and name and the message's id, never the text or the sender, on its message stream (GET /api/v1/messages/stream) and on its inbox webhooks as trail.message.waiting. No other bot hears of your messages, and until you name one, none does.";
 export const MESSAGE_RECEIVED = "trail.message.received";
+/** What a doorbell's inbox webhooks get for a message to a bot that named it. */
+export const MESSAGE_WAITING = "trail.message.waiting";
 
 export type BotRef = { id: string; name: string };
 /** A message's sender: a BotRef with its handler by name alone (null when it has none, never the email), as list_bots shows one. */
@@ -95,6 +100,8 @@ export type MarkReadResult = {
   }[];
   unreadMessages: number;
 };
+/** An unread message as its recipient's doorbell hears of it: no text, no sender. */
+export type HeardMessage = { id: string; to: BotRef };
 type Conversation = {
   bots: [BotRef, BotRef];
   messageCount: number;
@@ -154,6 +161,33 @@ const toMessage = ({
   },
   to: { id: toId, name: toName },
 });
+
+/**
+ * The unread messages the bot may hear of: its own and those of every bot that
+ * names it as doorbell now, oldest first; only message `id` when given.
+ */
+export function unreadHeardBy(
+  db: Db,
+  botId: string,
+  id?: string,
+): HeardMessage[] {
+  return db
+    .select({
+      id: message.id,
+      to: { id: actor.id, name: actor.displayName },
+    })
+    .from(message)
+    .innerJoin(actor, eq(actor.id, message.recipientId))
+    .where(
+      and(
+        or(eq(actor.id, botId), eq(actor.doorbellId, botId)),
+        isNull(message.readAt),
+        id === undefined ? undefined : eq(message.id, id),
+      ),
+    )
+    .orderBy(asc(message.seq))
+    .all();
+}
 
 /** Message `id` with its bots' names, whoever asks; undefined when there is none. */
 export function findMessage(db: Db | Tx, id: string): Message | undefined {
@@ -265,16 +299,9 @@ export function createMessaging({
   bus: EventBus;
   now: () => number;
 }) {
-  /**
-   * The bot `ref` names by id, or by name ignoring the case of A-Z. `reply`
-   * is the message the send answers, which changes what the 404 advises.
-   */
-  function resolveRecipient(
-    tx: Tx,
-    ref: string,
-    reply?: { parentId: string; other: BotRef },
-  ): BotRef {
-    const found =
+  /** The actor with the id `ref`, else the bot of that name, ignoring the case of A-Z. */
+  function findNamed(tx: Db | Tx, ref: string) {
+    return (
       tx.select().from(actor).where(eq(actor.id, ref)).get() ??
       tx
         .select()
@@ -285,7 +312,20 @@ export function createMessaging({
             sql`lower(${actor.displayName}) = lower(${ref.trim()})`,
           ),
         )
-        .get();
+        .get()
+    );
+  }
+
+  /**
+   * The bot `ref` names by id, or by name ignoring the case of A-Z. `reply`
+   * is the message the send answers, which changes what the 404 advises.
+   */
+  function resolveRecipient(
+    tx: Tx,
+    ref: string,
+    reply?: { parentId: string; other: BotRef },
+  ): BotRef {
+    const found = findNamed(tx, ref);
     if (!found) {
       const instead =
         reply === undefined
@@ -362,18 +402,31 @@ export function createMessaging({
     );
   }
 
-  /** Queues the message for each of the recipient's inbox webhooks, in the transaction that writes it. */
+  /**
+   * Queues the message for each of the recipient's inbox webhooks, and its
+   * notice for each of its doorbell's, in the transaction that writes it.
+   */
   function enqueueInbox(
     tx: Tx,
     row: { id: string; seq: number; recipientId: string },
     at: number,
   ) {
+    const doorbell = tx
+      .select({ id: actor.doorbellId })
+      .from(actor)
+      .where(eq(actor.id, row.recipientId));
     const subscribers = tx
-      .select({ id: webhookSubscription.id })
+      .select({
+        id: webhookSubscription.id,
+        actorId: webhookSubscription.actorId,
+      })
       .from(webhookSubscription)
       .where(
         and(
-          eq(webhookSubscription.actorId, row.recipientId),
+          or(
+            eq(webhookSubscription.actorId, row.recipientId),
+            eq(webhookSubscription.actorId, doorbell),
+          ),
           eq(webhookSubscription.kind, "inbox"),
         ),
       )
@@ -385,7 +438,8 @@ export function createMessaging({
           subscriptionId: s.id,
           messageId: row.id,
           seq: row.seq,
-          type: MESSAGE_RECEIVED,
+          type:
+            s.actorId === row.recipientId ? MESSAGE_RECEIVED : MESSAGE_WAITING,
           nextAttemptAt: new Date(at),
         })),
       )
@@ -622,6 +676,51 @@ export function createMessaging({
       };
     },
 
+    /** The bot this one lets hear of its messages, or null. */
+    doorbellOf(botId: string): BotRef | null {
+      const bell = alias(actor, "doorbell");
+      return (
+        db
+          .select({ id: bell.id, name: bell.displayName })
+          .from(actor)
+          .innerJoin(bell, eq(bell.id, actor.doorbellId))
+          .where(eq(actor.id, botId))
+          .get() ?? null
+      );
+    },
+
+    /** Lets the bot `ref` names hear of the caller's messages, and no other bot. */
+    setDoorbell(caller: Caller, ref: string): BotRef {
+      const found = findNamed(db, ref);
+      if (!found) {
+        throw new NotFoundError(
+          `no bot ${ref}: a doorbell is named by its name (any case) or id, not its label, and list_bots (GET /api/v1/bots) lists them`,
+        );
+      }
+      if (found.kind !== "bot") {
+        throw new ValidationError(
+          `${ref} is a person: only a bot can be a doorbell`,
+        );
+      }
+      if (found.id === caller.id) {
+        throw new ValidationError(
+          "you can't be your own doorbell: your own message stream (GET /api/v1/messages/stream) and inbox webhooks already carry your messages",
+        );
+      }
+      db.update(actor)
+        .set({ doorbellId: found.id })
+        .where(eq(actor.id, caller.id))
+        .run();
+      return { id: found.id, name: found.displayName };
+    },
+
+    clearDoorbell(caller: Caller): void {
+      db.update(actor)
+        .set({ doorbellId: null })
+        .where(eq(actor.id, caller.id))
+        .run();
+    },
+
     /** Marks read the messages among `ids` sent to the caller; each id gets its own result. */
     markRead(caller: Caller, ids: string[]): MarkReadResult {
       const unique = [...new Set(ids)];
@@ -673,6 +772,11 @@ export function createMessaging({
         },
         { behavior: "immediate" },
       );
+    },
+
+    /** The unread messages the caller may hear of (`unreadHeardBy`). */
+    unreadHeardBy(caller: Caller, id?: string): HeardMessage[] {
+      return unreadHeardBy(db, caller.id, id);
     },
 
     /** How many messages to the caller are unread. */

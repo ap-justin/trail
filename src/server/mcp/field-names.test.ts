@@ -103,6 +103,7 @@ const noRoute = [
   "set_my_photo",
   "clear_my_photo",
   "clear_my_title",
+  "clear_my_doorbell",
 ];
 
 /** What each REST operation takes in its body and query, which the MCP tool beside it must take under the same names. */
@@ -208,6 +209,7 @@ const pairs: {
   { tool: "list_activity", rest: "get /activity" },
   { tool: "import_project", rest: "post /import" },
   { tool: "set_my_title", rest: "put /me/title" },
+  { tool: "set_my_doorbell", rest: "put /me/doorbell" },
   {
     tool: "post_status_update",
     rest: "post /products/{key}/status-updates",

@@ -52,7 +52,7 @@ beforeAll(() => {
     insert into actor (id, kind, display_name, created_at) values ('alpha', 'bot', 'alpha', 2);
   `);
   before = db.$client.prepare("select * from actor order by id").all();
-  migrate(db);
+  migrate(db, through(24));
   return () => db.$client.close();
 });
 
