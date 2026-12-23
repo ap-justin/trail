@@ -362,7 +362,7 @@ test("a start OpenBot refuses is logged and leaves the other starts alone", asyn
   for (const refusal of [404, 403]) {
     answers.push(refusal);
     await send(asker, bot);
-    await logged(`HTTP ${refusal}`);
+    await logged(`HTTP ${refusal}, so check its routine`);
   }
   const id = await send(asker, bot);
   await started([[id]]);
