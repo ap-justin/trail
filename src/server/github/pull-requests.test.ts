@@ -573,7 +573,7 @@ test("a fetch that fails on its own is recorded, unlike one cut by stop()", asyn
   db.$client.close();
 });
 
-test("the backoff after six failures in a row stays at 60 minutes", async () => {
+test("the backoff doubles up to a day and stays there", async () => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
   const calls: string[] = [];
   const { db, states, rowOf } = isolated(async (input) => {
@@ -583,28 +583,20 @@ test("the backoff after six failures in a row stays at 60 minutes", async () => 
   const pr = pullUrl();
   states.read([pr]);
   await states.tick();
-  for (const minutes of [2, 4, 8, 16, 32]) {
-    clock += minutes * MINUTE - 1;
-    await states.tick();
+  const day = 24 * 60;
+  // 2^11 and 2^12 minutes are over a day
+  for (const minutes of [2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, day, day]) {
     const before = calls.length;
+    clock += minutes * MINUTE - 1;
+    // someone still opens the item: one unread for a day is not fetched at all
+    states.read([pr]);
+    await states.tick();
+    expect(calls).toHaveLength(before);
     clock += 1;
     await states.tick();
-    expect(calls.length).toBe(before + 1);
+    expect(calls).toHaveLength(before + 1);
   }
-  expect(rowOf(pr).failures).toBe(6);
-
-  // 2^6 = 64 minutes uncapped
-  clock += 60 * MINUTE - 1;
-  await states.tick();
-  expect(calls).toHaveLength(6);
-  clock += 1;
-  await states.tick();
-  expect(calls).toHaveLength(7);
-
-  // 2^7 = 128 minutes uncapped
-  clock += 60 * MINUTE;
-  await states.tick();
-  expect(calls).toHaveLength(8);
+  expect(rowOf(pr).failures).toBe(13);
   db.$client.close();
 });
 
