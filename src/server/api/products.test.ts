@@ -470,6 +470,30 @@ describe("PATCH /products/:key with a new key", () => {
     expect(await stored(product.key)).toMatchObject({ name: "stays put" });
   });
 
+  test("a limited key learns nothing of what holds the key it asks for", async () => {
+    const seen = await createProduct("seen");
+    const { key: old } = await createProduct("hidden");
+    const now = projectKey();
+    await rename(old, now);
+    const slug = projectKey().toLowerCase();
+    await ok("POST", "/projects", { name: "x", slug, products: [now] });
+    const limited = createBot(db, "limited renamer", {
+      scope: { products: [seen.key], actions: ["read", "admin"] },
+    });
+    for (const key of [now, old, slug]) {
+      const res = await patchOf(seen.key, { key }, limited.key);
+      expect([res.status, ((await res.json()) as Body).error.message]).toEqual([
+        409,
+        "that key is not available: choose another key",
+      ]);
+    }
+    const next = projectKey();
+    for (const key of [next, seen.key]) {
+      const res = await patchOf(seen.key, { key }, limited.key);
+      expect(res.status, key).toBe(200);
+    }
+  });
+
   test("a hidden product's old key answers as a key that never was", async () => {
     const seen = await createProduct("seen");
     const { key: old } = await createProduct("hidden");

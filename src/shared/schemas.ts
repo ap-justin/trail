@@ -1499,7 +1499,7 @@ const productFields = {
   name,
   key: productKey.meta({
     description:
-      "2 to 10 letters A-Z or digits, unique across products and never a project's slug in any case (a 409); lowercase is stored uppercased. Its items' keys are this, a dash and their number: TRL-12. Only update_product (PATCH /products/{key}) changes it.",
+      "2 to 10 letters A-Z or digits, unique across products, counting keys they had before a rename, and never a project's slug in any case (a 409); lowercase is stored uppercased. Its items' keys are this, a dash and their number: TRL-12. Only update_product (PATCH /products/{key}) changes it.",
     example: "TRL",
   }),
   description: text.optional(),
@@ -2287,7 +2287,7 @@ export const importSchema = z
     externalRef: sourceRef,
     key: productKey.meta({
       description:
-        "The product's key, like TRL: 2 to 10 letters A-Z or digits. Fixed once imported; a re-run sends the same key.",
+        "The product's key, like TRL: 2 to 10 letters A-Z or digits. A re-run sends the key the product has now or one it had; an import never changes it (update_product does).",
       example: "TRL",
     }),
     name,

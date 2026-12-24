@@ -4206,7 +4206,7 @@ export function createService({
     requireKeyNoSlug(tx, key);
   }
 
-  /** Refuses a new product's key that is a project's slug in another case. */
+  /** Refuses a product's key, on a create or a rename, that is a project's slug in another case. */
   function requireKeyNoSlug(tx: Tx, key: string): void {
     const clash = tx
       .select({ slug: project.slug })
@@ -4432,12 +4432,13 @@ export function createService({
   }
 
   /**
-   * Refuses a team's key that a product holds or that is a project's slug, in
-   * words that tell neither apart: create_team's caller may see neither.
+   * `requireKeyFree` for a caller who may see neither the product nor the
+   * project in the way: its words tell neither apart.
    */
-  function requireKeyAvailable(tx: Tx, key: string): void {
+  function requireKeyAvailable(tx: Tx, key: string, own?: Product): void {
+    const taken = productKeyedAs(tx, key);
     const held =
-      productKeyedAs(tx, key) !== undefined ||
+      (taken !== undefined && taken.id !== own?.id) ||
       tx
         .select({ id: project.id })
         .from(project)
@@ -4638,7 +4639,11 @@ export function createService({
           return { result: productView(tx, current), event: null };
         }
         if (next.key !== undefined && next.key !== current.key) {
-          requireKeyFree(tx, next.key, current);
+          if (actor.scope?.products) {
+            requireKeyAvailable(tx, next.key, current);
+          } else {
+            requireKeyFree(tx, next.key, current);
+          }
           tx.delete(productKeyAlias)
             .where(eq(productKeyAlias.key, next.key))
             .run();
@@ -5851,7 +5856,7 @@ export function createService({
               slug === undefined ? undefined : productKeyedAs(tx, slug);
             if (keyed) {
               throw new ConflictError(
-                `slug ${slug} is the key of product ${slug?.toUpperCase()}, and a project's slug never matches a product's key: pick another slug, or leave slug out to derive a free one from the name`,
+                `slug ${slug} is a product's key, now or from before a rename, and a project's slug never matches one: pick another slug, or leave slug out to derive a free one from the name`,
               );
             }
             const created = tx

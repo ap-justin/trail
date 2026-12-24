@@ -10,8 +10,9 @@ const upperCased = (keys: readonly string[]) => [
 /**
  * The ids of the products these keys name, by upper-cased key: a product's own
  * key or one it had before a rename, in any case. A key that names none is left
- * out. Every read of a product or item key goes through here; it knows nothing
- * of who asks, so the caller still checks what they may see.
+ * out. Every lookup by a whole product key goes through here, while the searches
+ * match part of a key themselves. It knows nothing of who asks, so the caller
+ * still checks what they may see.
  */
 export function productIdsByKey(
   db: Db | Tx,

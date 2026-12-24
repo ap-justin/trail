@@ -88,8 +88,8 @@ function ProjectPage() {
     queryKey: keys.project(slug),
     queryFn: () => api.project(slug),
   });
-  // an old product link, /projects/trl, or a ?product= the project has no product by: either
-  // may be a key a product had
+  // an old product link, /projects/trl, or a ?product= that matches none of the project's
+  // products: either may be a key a product had
   const asked = isNotFound(project.error)
     ? slug.toUpperCase()
     : project.data?.products.every((p) => p.key !== search.product)

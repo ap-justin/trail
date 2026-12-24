@@ -215,7 +215,7 @@ test("product tools create, get, list and update as the key's bot; a retried cre
   });
 });
 
-test("after update_product changes a key, the old product and item keys work in every tool that takes one", async () => {
+test("after update_product changes a key, the old product and item keys still work to read, add, update, comment and list", async () => {
   const client = await connect(bot.key);
   await call(client, "create_product", { key: "MCO", name: "old name" });
   await call(client, "add_todo", { product: "MCO", title: "first" });
