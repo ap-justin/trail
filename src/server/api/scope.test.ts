@@ -674,6 +674,7 @@ test("the spec documents each gated operation's 403 with the action it needs", a
     "GET /messages/stream": null,
     "GET /messages/{id}/thread": null,
     "POST /messages/read": null,
+    "POST /inbox/unfollow": needs("read"),
     "POST /bot-access/requests": null,
     "POST /bot-access/poll": null,
   });

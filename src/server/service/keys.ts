@@ -1001,19 +1001,16 @@ export function scopedMessagePeerIds(
   return ids;
 }
 
-/** The products and projects of the key with this id, as they are now; undefined for a revoked or missing key. */
-export function liveKeyScope(
-  db: Db | Tx,
-  keyId: string,
-):
-  | Pick<KeyScope, "products" | "projects" | "inboxOnly" | "messaging">
-  | undefined {
+/** The current scope of this key, or undefined for a revoked or missing key. */
+export function liveKeyScope(db: Db | Tx, keyId: string): KeyScope | undefined {
   const live = db
-    .select({ id: apiKey.id })
+    .select({ actions: apiKey.actions })
     .from(apiKey)
     .where(and(eq(apiKey.id, keyId), isNull(apiKey.revokedAt)))
     .get();
-  return live && scopesOf(db, [keyId]).get(keyId);
+  if (!live) return undefined;
+  const scope = scopesOf(db, [keyId]).get(keyId);
+  return scope && { ...scope, actions: scope.inboxOnly ? [] : live.actions };
 }
 
 /** These keys' scopes as people read them, by key id, revoked keys included. */

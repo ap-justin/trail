@@ -10,6 +10,8 @@ import {
   pageSchema,
   sentMessageSchema,
   threadPageSchema,
+  unfollowItemSchema,
+  unifiedEntrySchema,
 } from "../../shared/schemas.js";
 import type { Service } from "../service/index.js";
 import {
@@ -21,6 +23,7 @@ import {
 } from "../service/messages.js";
 import { createRouter } from "./env.js";
 import {
+  forbiddenError,
   idempotencyHeaders,
   jsonBody,
   jsonContent,
@@ -34,6 +37,7 @@ import {
   toMessage,
   toPage,
   toSentMessage,
+  toUnifiedEntry,
 } from "./serialize.js";
 
 const tags = ["messages"];
@@ -100,12 +104,15 @@ const sendMessage = createRoute({
 const listInbox = createRoute({
   method: "get",
   path: "/messages",
-  summary: "List the messages other bots sent you",
-  description: `Your inbox, newest first: only unread messages unless all=true. Each entry carries the first ${MESSAGE_PREVIEW_CHARS} characters of the text as preview; GET /messages/{id}/thread has the whole of it. Messages you sent are not listed. ${anyKey}`,
+  summary: "List your inbox",
+  description: `Newest first, unread only unless all=true. With includeItems=true each entry has kind message or item. Only items within this key’s read access appear. Open an item by key and read its comments. A message carries the first ${MESSAGE_PREVIEW_CHARS} characters of the text as preview; GET /messages/{id}/thread has the whole of it. Messages you sent are not listed. ${anyKey}`,
   tags,
   request: { query: inboxQuerySchema },
   responses: {
-    200: jsonContent(pageSchema(inboxEntrySchema), "A page of your inbox"),
+    200: jsonContent(
+      z.union([pageSchema(unifiedEntrySchema), pageSchema(inboxEntrySchema)]),
+      "A page of your inbox",
+    ),
     ...readErrors,
   },
 });
@@ -127,13 +134,32 @@ const getThread = createRoute({
 const markRead = createRoute({
   method: "post",
   path: "/messages/read",
-  summary: "Mark messages sent to you as read",
-  description: `Takes 1 to ${MARK_READ_MAX} message ids and is safe to repeat. Each id gets its own result: read, already_read, or not_found (an id that matches no message sent to you, such as a message you sent), so one bad id fails nothing. ${anyKey}`,
+  summary: "Mark inbox entries as read",
+  description: `Send 1 to ${MARK_READ_MAX} ids in messageIds, noticeIds or both. Each id gets its own result. Item notices require current read access. A newer item update replaces its notice id, so marking the old one returns not_found and leaves the new one unread. ${anyKey}`,
   tags,
   request: { body: jsonBody(markReadSchema) },
   responses: {
-    200: jsonContent(markReadResultSchema, "Each message id's result"),
+    200: jsonContent(markReadResultSchema, "Each id's result"),
     ...writeErrors,
+  },
+});
+
+const unfollowItem = createRoute({
+  method: "post",
+  path: "/inbox/unfollow",
+  summary: "Mute an item until someone mentions you",
+  description:
+    "Remove this item from your inbox and stop receiving updates until someone mentions you by @name in a comment.",
+  tags,
+  request: { body: jsonBody(unfollowItemSchema) },
+  responses: {
+    200: jsonContent(
+      z.object({ following: z.literal(false) }),
+      "The item is muted",
+    ),
+    ...writeErrors,
+    ...notFoundError,
+    ...forbiddenError("read"),
   },
 });
 
@@ -150,12 +176,12 @@ export function messageRoutes(service: Service) {
       ),
     )
     .openapi(listInbox, (c) => {
-      const { all, ...query } = c.req.valid("query");
+      const { all, includeItems, ...query } = c.req.valid("query");
+      const page = { ...query, all: all === "true" };
       return c.json(
-        toPage(
-          service.listInbox(c.var.actor, { ...query, all: all === "true" }),
-          toInboxEntry,
-        ),
+        includeItems === "true"
+          ? toPage(service.listUnifiedInbox(c.var.actor, page), toUnifiedEntry)
+          : toPage(service.listInbox(c.var.actor, page), toInboxEntry),
         200,
       );
     })
@@ -174,12 +200,16 @@ export function messageRoutes(service: Service) {
         200,
       );
     })
-    .openapi(markRead, (c) =>
-      c.json(
+    .openapi(markRead, (c) => {
+      const { messageIds, noticeIds } = c.req.valid("json");
+      return c.json(
         toMarkReadResult(
-          service.markRead(c.var.actor, c.req.valid("json").messageIds),
+          service.markRead(c.var.actor, messageIds ?? [], noticeIds),
         ),
         200,
-      ),
+      );
+    })
+    .openapi(unfollowItem, (c) =>
+      c.json(service.unfollowItem(c.var.actor, c.req.valid("json").item), 200),
     );
 }

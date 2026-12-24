@@ -17,7 +17,7 @@ import { setupTestApp } from "./test-app.js";
 const SCRIPT = join(import.meta.dirname, "../../scripts/trail-wake.ts");
 const OPENBOT_TOKEN = "openbot-token-0123456789";
 
-const { app, request, addBot } = setupTestApp();
+const { app, request, addBot, addProject } = setupTestApp();
 
 const listener = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
 // serve() types an http2 server too, which only a createServer option yields
@@ -186,6 +186,69 @@ async function send(from: Bot, to: Bot) {
   return ((await res.json()) as { message: { id: string } }).message.id;
 }
 
+async function assign(bot: Bot) {
+  const product = addProject().key;
+  const created = await request("POST", "/api/v1/items", {
+    json: { product, type: "todo", title: "Draft", assignee: bot.actor.id },
+  });
+  expect(created.status).toBe(201);
+  return ((await created.json()) as { key: string }).key;
+}
+
+async function notice(bot: Bot, item: string) {
+  const res = await request("GET", "/api/v1/messages?includeItems=true", {
+    key: bot.key,
+  });
+  const { items } = (await res.json()) as {
+    items: { id: string; kind: string; key?: string }[];
+  };
+  const row = items.find((r) => r.kind === "item" && r.key === item);
+  if (!row) throw new Error(`no notification for ${item}`);
+  return row.id;
+}
+
+async function comment(item: string, body: string) {
+  const res = await request("POST", `/api/v1/items/${item}/comments`, {
+    json: { body },
+  });
+  expect(res.status).toBe(201);
+}
+
+test("a comment wakes the assignee after the assignment is read, even after a reconnect", async () => {
+  const { bot } = cast();
+  const item = await assign(bot);
+  const assignment = await notice(bot, item);
+  await listen([bot]);
+  await started([[assignment]]);
+  const read = await request("POST", "/api/v1/messages/read", {
+    key: bot.key,
+    json: { noticeIds: [assignment] },
+  });
+  expect(read.status).toBe(200);
+  await comment(item, "Check the draft");
+  const first = await notice(bot, item);
+  await started([[assignment], [first]]);
+  const before = log.length;
+  trail.closeAllConnections();
+  await connected(bot, before);
+  await comment(item, "Check the revision");
+  await started([[assignment], [first], [await notice(bot, item)]]);
+}, 30_000);
+
+test("--items-only skips messages both before and after connecting when a webhook already handles them", async () => {
+  const asker = addBot(`tw-asker${n}`);
+  const bot = addBot(`tw-bot${n}`);
+  register(bot, ["--agent=a", "--routine=r", "--items-only"]);
+  await send(asker, bot);
+  const item = await assign(bot);
+  const assignment = await notice(bot, item);
+  await listen([bot]);
+  await started([[assignment]]);
+  await send(asker, bot);
+  await comment(item, "Check this");
+  await started([[assignment], [await notice(bot, item)]]);
+}, 30_000);
+
 test("a message starts the bot's routine once, and neither the key nor the token is logged", async () => {
   const { asker, bot } = cast();
   await listen([bot]);
@@ -285,6 +348,7 @@ test("a bot with a command is woken by running it with the message ids, again wh
     fs.appendFileSync(process.argv[1], process.env.TRAIL_MESSAGE_IDS + "\\n");
     process.exit(again ? 0 : 3);`;
   register(bot, ["--", process.execPath, "-e", command, runs]);
+  await assign(bot);
   const ids = [await send(asker, bot), await send(asker, bot)];
   await listen([bot]);
   await logged(`${bot.actor.displayName}: woken for ${ids.join(", ")}\n`);
@@ -458,6 +522,10 @@ test.each([
     "--agent",
   ],
   [["listen"], "--url"],
+  [
+    ["add", "--name=b", "--key-file=k", "--items-only", "--", "/bin/wake"],
+    "--items-only",
+  ],
   [["listen", "--url=trail.example"], "--url"],
   [["sing"], "sing"],
   [["add", "--bogus"], "--bogus"],

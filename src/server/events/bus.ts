@@ -22,6 +22,11 @@ export type MessageNotice = { id: string; recipientId: string };
 
 export type MessageSubscriber = (notice: MessageNotice) => void;
 
+/** A fresh item notice for one bot's inbox, published only after commit. */
+export type ItemNotice = { id: string; recipientId: string };
+
+export type ItemSubscriber = (notice: ItemNotice) => void;
+
 /**
  * An invite's products were set (possibly to the same list), or it was removed,
  * named by the invite's GitHub id or email; subscribers match it to a holder.
@@ -54,6 +59,8 @@ export interface EventBus {
   publishMessage(notice: MessageNotice): void;
   /** Returns the unsubscribe function; messages never reach `subscribe`'s subscribers. */
   subscribeMessages(fn: MessageSubscriber): () => void;
+  publishItem(notice: ItemNotice): void;
+  subscribeItems(fn: ItemSubscriber): () => void;
   /** Calls every access subscriber in turn; one that throws is logged and skipped. */
   publishAccess(notice: AccessNotice): void;
   /** Returns the unsubscribe function; access notices never reach `subscribe`'s subscribers. */
@@ -82,6 +89,7 @@ export function createEventBus(): EventBus {
   const subscribers = new Set<Subscriber>();
   const actorSubscribers = new Set<ActorSubscriber>();
   const messageSubscribers = new Set<MessageSubscriber>();
+  const itemSubscribers = new Set<ItemSubscriber>();
   const accessSubscribers = new Set<AccessSubscriber>();
   const workflowSubscribers = new Set<WorkflowSubscriber>();
   return {
@@ -105,6 +113,13 @@ export function createEventBus(): EventBus {
     subscribeMessages(fn) {
       messageSubscribers.add(fn);
       return () => messageSubscribers.delete(fn);
+    },
+    publishItem(notice) {
+      callEach(itemSubscribers, notice, `item notice ${notice.id}`);
+    },
+    subscribeItems(fn) {
+      itemSubscribers.add(fn);
+      return () => itemSubscribers.delete(fn);
     },
     publishAccess(notice) {
       callEach(

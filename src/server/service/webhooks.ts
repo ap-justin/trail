@@ -122,6 +122,7 @@ export type Webhook = {
   /** project slugs, A to Z */
   projects: string[];
   includeOwnEvents: boolean;
+  skipInbox: boolean;
   pausedAt: Date | null;
   consecutiveFailures: number;
   lastSuccessAt: Date | null;
@@ -185,6 +186,7 @@ export function webhooksOf(db: Db | Tx, rows: SubscriptionRow[]): Webhook[] {
       .filter((g) => g.subscriptionId === r.id)
       .map((g) => g.slug),
     includeOwnEvents: r.includeOwnEvents,
+    skipInbox: r.skipInbox,
     pausedAt: r.pausedAt,
     consecutiveFailures: r.consecutiveFailures,
     lastSuccessAt: r.lastSuccessAt,
@@ -205,6 +207,7 @@ export function insertSubscription(
     url: string;
     secret: string;
     includeOwnEvents: boolean;
+    skipInbox: boolean;
     productIds: string[];
     projectIds: string[];
   },
@@ -219,6 +222,7 @@ export function insertSubscription(
       apiKeyId: input.apiKeyId,
       url: input.url,
       includeOwnEvents: input.includeOwnEvents,
+      skipInbox: input.skipInbox,
       secretCipher: sealSecret(settings.key, id, input.secret),
     })
     .returning()
@@ -637,17 +641,27 @@ export function resume(tx: Tx, subscriptionId: string, now: number) {
  * product, any of the project's products now) and every subscription
  * following a project the event belongs to now: the outbox row exists exactly
  * when the event does. Subscriptions owned by the event's author are skipped
- * unless they opted in with includeOwnEvents. A subscription matching both
+ * unless they opted in with includeOwnEvents. With skipInbox, only an item
+ * notice queued for this same event and bot takes its place. A subscription matching both
  * ways is queued once. A paused subscription is queued too; its deliveries wait.
  */
 export function enqueueDeliveries(
   tx: Tx,
   event: typeof activityEvent.$inferSelect,
   now: number,
+  inboxRecipients: string[],
 ) {
-  const wantsEvent = or(
-    eq(webhookSubscription.includeOwnEvents, true),
-    ne(webhookSubscription.actorId, event.actorId),
+  const wantsEvent = and(
+    or(
+      eq(webhookSubscription.includeOwnEvents, true),
+      ne(webhookSubscription.actorId, event.actorId),
+    ),
+    inboxRecipients.length === 0
+      ? undefined
+      : or(
+          eq(webhookSubscription.skipInbox, false),
+          notInArray(webhookSubscription.actorId, inboxRecipients),
+        ),
   );
   const followed =
     event.productId !== null

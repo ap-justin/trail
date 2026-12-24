@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Wakes each bot on this computer the moment a trail message arrives for it.
+ * Wakes each bot on this computer when its trail inbox changes.
  * One file with no dependencies, for Node 24 or later; docs/wake.md is the
  * guide.
  */
@@ -22,19 +22,19 @@ import { parseArgs } from "node:util";
 
 const HELP = `Usage:
   trail-wake.ts listen --url=<trail's address> [--openbot-dir=<folder>]
-      Listen on trail with each registered bot's own key, and wake the bot when
-      a message arrives for it. Runs until stopped, and picks up bots added or
-      removed meanwhile.
-  trail-wake.ts add --name=<name> --key-file=<file> --agent=<OpenBot agent id> --routine=<OpenBot routine id>
-      Register a bot that wakes by starting its OpenBot routine, replacing
-      what was registered under that name.
+      Listen for new inbox entries with each registered bot's own key.
+      Runs until stopped and picks up bots added or removed meanwhile.
+  trail-wake.ts add --name=<name> --key-file=<file> --agent=<OpenBot agent id> --routine=<OpenBot routine id> [--items-only]
+      Start the OpenBot routine for messages and item updates. Replaces
+      the previous registration under that name.
   trail-wake.ts add --name=<name> --key-file=<file> -- <command> [argument...]
-      Register a bot that wakes by running a command, given by its full path.
+      Run a command for messages only. Give its full path.
       The ids of the messages are in its TRAIL_MESSAGE_IDS, with spaces between.
   trail-wake.ts remove --name=<name>
       Forget a bot.
 
 --key-file     holds the bot's own trail key
+--items-only   wake only for item updates if a webhook already handles messages
 --openbot-dir  OpenBot's automation folder, with the files url and headers
                (default ~/.config/OpenBot/automation)`;
 
@@ -43,17 +43,15 @@ const LONGEST_WAIT_MS = 60_000;
 /** trail sends a heartbeat every 15 seconds: a stream silent for three of them is dead. */
 const SILENCE_MS = 45_000;
 const START_TIMEOUT_MS = 10_000;
-/** Most message ids one start names: OpenBot refuses a payload over 4,000 characters. */
+/** OpenBot refuses a payload over 4,000 characters. */
 const IDS_NAMED = 20;
 
 /** An error whose message is safe to log: it never quotes a key, a token or a header. */
 class Failure extends Error {}
 class UsageError extends Error {}
 
-type Registration = { keyFile: string } & (
-  | { agent: string; routine: string }
-  | { command: string[] }
-);
+type Routine = { agent: string; routine: string; itemsOnly?: boolean };
+type Registration = { keyFile: string } & (Routine | { command: string[] });
 
 const folder = (variable: string, fallback: string) => {
   const set = process.env[variable];
@@ -144,9 +142,8 @@ async function* eventsOf(
   }
 }
 
-/** Starts the bot's OpenBot routine, naming the messages. */
 async function startRoutine(
-  { agent, routine }: { agent: string; routine: string },
+  { agent, routine, itemsOnly }: Routine,
   ids: string[],
   openbotDir: string,
 ) {
@@ -161,7 +158,7 @@ async function startRoutine(
       method: "POST",
       headers,
       body: JSON.stringify({
-        payload: `Unread in your trail inbox: ${named}${more > 0 ? ` and ${more} more` : ""}`,
+        payload: `Call trail list_inbox with includeItems true.${itemsOnly ? " Handle only item entries." : ""} Unread ids: ${named}${more > 0 ? ` and ${more} more` : ""}`,
       }),
       redirect: "error",
       signal: AbortSignal.timeout(START_TIMEOUT_MS),
@@ -184,24 +181,29 @@ async function runCommand([file = "", ...args]: string[], ids: string[]) {
 
 type ListenOptions = { url: string; openbotDir: string };
 
-/** Wakes one bot for its messages, until `removed` aborts. */
+/** Wakes one bot until `removed` aborts. */
 async function listenFor(
   name: string,
   bot: Registration,
   { url, openbotDir }: ListenOptions,
   removed: AbortSignal,
 ) {
+  const includeItems = "routine" in bot;
+  const includeMessages = !includeItems || !bot.itemsOnly;
+  const query = includeItems
+    ? `?includeItems=${bot.itemsOnly ? "only" : "true"}`
+    : "";
+  const endpoint = `${url}/api/v1/messages/stream${query}`;
   const wokenFile = join(stateDir, `${name}.json`);
-  /** Ids of the messages the bot was woken for, so a reconnect or a restart doesn't repeat it. */
+  /** Persist ids so a reconnect or restart doesn't repeat a wake. */
   let woken = new Set<string>(JSON.parse(readIfThere(wokenFile) ?? "[]"));
-  /** The messages a wake is running or waiting to be tried again for. */
   const pending = new Set<string>();
   let waking = false;
 
   const wait = (ms: number) =>
     sleep(ms, undefined, { signal: removed }).catch(() => {});
 
-  /** Wakes the bot once for all of its pending messages, until none is left. Never throws. */
+  /** One start covers all pending ids, including retries. */
   async function wake() {
     if (waking) return;
     waking = true;
@@ -237,7 +239,7 @@ async function listenFor(
       SILENCE_MS,
     );
     try {
-      const res = await fetch(`${url}/api/v1/messages/stream`, {
+      const res = await fetch(endpoint, {
         headers: headersOf(
           `authorization: Bearer ${readSetting(bot.keyFile)}`,
           bot.keyFile,
@@ -255,16 +257,31 @@ async function listenFor(
       });
       for await (const { event, data } of events) {
         if (event === "unread") {
-          const { messages }: { messages: { id: string }[] } = JSON.parse(data);
-          // a message no longer listed is read: nothing brings it back
-          const unread = new Set(messages.map((m) => m.id));
+          const {
+            messages,
+            items = [],
+          }: {
+            messages: { id: string }[];
+            items?: { id: string }[];
+          } = JSON.parse(data);
+          const unread = new Set<string>();
+          if (includeMessages) {
+            for (const message of messages) unread.add(message.id);
+          }
+          if (includeItems) {
+            for (const item of items) unread.add(item.id);
+          }
           woken = new Set([...woken].filter((id) => unread.has(id)));
           for (const id of pending) if (!unread.has(id)) pending.delete(id);
           for (const id of unread) if (!woken.has(id)) pending.add(id);
           writeJson(wokenFile, [...woken]);
           log(`${name}: listening, ${unread.size} unread`);
-        } else if (event === "message") {
-          pending.add(JSON.parse(data).id);
+        } else if (
+          (includeMessages && event === "message") ||
+          (includeItems && event === "item")
+        ) {
+          const { id } = JSON.parse(data);
+          if (!woken.has(id)) pending.add(id);
         }
         void wake();
       }
@@ -331,6 +348,7 @@ const options = {
   name: { type: "string" },
   agent: { type: "string" },
   routine: { type: "string" },
+  "items-only": { type: "boolean" },
   help: { type: "boolean", short: "h" },
 } as const;
 
@@ -371,6 +389,11 @@ async function main() {
     return value.replace(/\/+$/, "");
   };
   const [command, ...rest] = positionals;
+  const itemsOnly = values["items-only"];
+  if (itemsOnly && (command !== "add" || rest.length > 0))
+    throw new UsageError(
+      "--items-only requires add with --agent and --routine",
+    );
   if (rest.length > 0 && command !== "add")
     throw new UsageError(`unexpected ${rest.join(" ")}`);
   switch (command) {
@@ -392,7 +415,7 @@ async function main() {
         throw new UsageError(`${program} is not a full path`);
       const wakes = program
         ? { command: rest }
-        : { agent: id("agent"), routine: id("routine") };
+        : { agent: id("agent"), routine: id("routine"), itemsOnly };
       readSetting(keyFile);
       writeJson(file, { keyFile, ...wakes });
       console.log(`registered in ${file}`);

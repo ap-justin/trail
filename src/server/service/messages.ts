@@ -5,19 +5,24 @@ import {
   eq,
   gt,
   inArray,
+  isNotNull,
   isNull,
   lt,
   or,
   type SQL,
   sql,
 } from "drizzle-orm";
-import { alias } from "drizzle-orm/sqlite-core";
+import { alias, type SQLiteColumn } from "drizzle-orm/sqlite-core";
 import type { Db } from "../db/client.js";
 import { newId } from "../db/id.js";
 import {
   actor,
+  type inboxReasons,
+  issue,
+  itemInbox,
   message,
   messagePair,
+  product,
   webhookDelivery,
   webhookSubscription,
 } from "../db/schema.js";
@@ -38,6 +43,7 @@ import {
   validIdempotencyKey,
 } from "./idempotency.js";
 import {
+  canRead,
   defaultMessaging,
   type KeyScope,
   scopedMessagePeerIds,
@@ -50,6 +56,7 @@ import {
   pageLimit,
 } from "./paging.js";
 import type { Tx } from "./tx.js";
+import { itemsReached, reachOfScope } from "./visible.js";
 
 /** In UTF-8 bytes: 64 KiB. */
 export const MESSAGE_TEXT_MAX_BYTES = 65_536;
@@ -82,6 +89,19 @@ export type Message = {
   createdAt: Date;
   readAt: Date | null;
 };
+export type InboxReason = (typeof inboxReasons)[number];
+export type UnifiedEntry =
+  | ({ kind: "message" } & Message)
+  | {
+      kind: "item";
+      id: string;
+      key: string;
+      title: string;
+      reason: InboxReason;
+      createdAt: Date;
+      readAt: Date | null;
+    };
+
 export type SentMessage = {
   wakes: boolean;
   newerMessages: { id: string; preview: string }[];
@@ -117,6 +137,34 @@ type Conversation = {
  * caller) is unrestricted messaging: mode send, peers all.
  */
 type Caller = { id: string; kind: string; scope?: KeyScope };
+
+function visibleNotices(db: Db, caller: Caller) {
+  if (caller.kind !== "bot" || (caller.scope && !canRead(caller.scope)))
+    return sql`0`;
+  const reach = caller.scope ? reachOfScope(caller.scope, true) : null;
+  return and(
+    eq(itemInbox.botId, caller.id),
+    isNotNull(itemInbox.noticeId),
+    itemsReached(db, reach, issue.id, issue.productId),
+  );
+}
+
+function unifiedPosition(cursor: string, all: boolean) {
+  const pos = decode(cursor);
+  if (
+    !Array.isArray(pos) ||
+    pos.length !== 4 ||
+    pos[0] !== "unified" ||
+    pos[1] !== all ||
+    !Number.isSafeInteger(pos[2]) ||
+    typeof pos[3] !== "string"
+  ) {
+    throw new ValidationError(
+      "invalid inbox cursor: pass nextCursor from the previous unified inbox page with the same filters",
+    );
+  }
+  return { at: pos[2] as number, id: pos[3] };
+}
 
 const sender = alias(actor, "sender");
 const recipient = alias(actor, "recipient");
@@ -675,6 +723,89 @@ export function createMessaging({
       };
     },
 
+    listUnifiedInbox(
+      caller: Caller,
+      query: InboxQuery = {},
+    ): Page<UnifiedEntry> {
+      const limit = pageLimit(query.limit);
+      const all = query.all === true;
+      const pos =
+        query.cursor === undefined
+          ? undefined
+          : unifiedPosition(query.cursor, all);
+      const before = (createdAt: SQLiteColumn, id: SQLiteColumn) =>
+        pos ? sql`(${createdAt},${id}) < (${pos.at},${pos.id})` : undefined;
+      const rows: UnifiedEntry[] = selectMessages(db)
+        .where(
+          and(
+            eq(message.recipientId, caller.id),
+            all ? undefined : isNull(message.readAt),
+            before(message.createdAt, message.id),
+          ),
+        )
+        .orderBy(desc(message.createdAt), desc(message.id))
+        .limit(limit + 1)
+        .all()
+        .map((row) => ({ kind: "message", ...toMessage(row) }));
+      const notices = db
+        .select({
+          id: itemInbox.noticeId,
+          product: product.key,
+          number: issue.number,
+          title: issue.title,
+          reason: itemInbox.reason,
+          createdAt: itemInbox.createdAt,
+          readAt: itemInbox.readAt,
+        })
+        .from(itemInbox)
+        .innerJoin(issue, eq(issue.id, itemInbox.issueId))
+        .innerJoin(product, eq(product.id, issue.productId))
+        .where(
+          and(
+            visibleNotices(db, caller),
+            all ? undefined : isNull(itemInbox.readAt),
+            before(itemInbox.createdAt, itemInbox.noticeId),
+          ),
+        )
+        .orderBy(desc(itemInbox.createdAt), desc(itemInbox.noticeId))
+        .limit(limit + 1)
+        .all();
+      for (const {
+        id,
+        product,
+        number,
+        title,
+        reason,
+        createdAt,
+        readAt,
+      } of notices) {
+        if (id && reason && createdAt)
+          rows.push({
+            kind: "item",
+            id,
+            key: `${product}-${number}`,
+            title,
+            reason,
+            createdAt,
+            readAt,
+          });
+      }
+      rows.sort(
+        (a, b) =>
+          b.createdAt.getTime() - a.createdAt.getTime() ||
+          (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
+      );
+      const items = rows.slice(0, limit);
+      const last = items.at(-1);
+      return {
+        items,
+        nextCursor:
+          rows.length > limit && last
+            ? encode(["unified", all, last.createdAt.getTime(), last.id])
+            : null,
+      };
+    },
+
     /** Every message of the thread holding message `id`, oldest first; only its two bots see it. */
     getThread(
       caller: Caller,
@@ -757,57 +888,104 @@ export function createMessaging({
         .run();
     },
 
-    /** Marks read the messages among `ids` sent to the caller; each id gets its own result. */
-    markRead(caller: Caller, ids: string[]): MarkReadResult {
-      const unique = [...new Set(ids)];
+    /** A notice id names one delivery. A later change on the same item stays unread. */
+    markRead(
+      caller: Caller,
+      messageIds: string[],
+      noticeIds: string[] = [],
+    ): MarkReadResult {
+      const unique = [...new Set([...messageIds, ...noticeIds])];
       if (unique.length === 0) {
         throw new ValidationError(
-          "messageIds must name at least one message: pass ids from list_inbox",
+          "messageIds or noticeIds must name at least one entry: pass ids from list_inbox",
         );
       }
       if (unique.length > MARK_READ_MAX) {
         throw new ValidationError(
-          `messageIds names ${unique.length} messages, over the limit of ${MARK_READ_MAX}: mark them in batches of ${MARK_READ_MAX}`,
+          `messageIds and noticeIds name ${unique.length} entries, over the limit of ${MARK_READ_MAX}: mark them in batches of ${MARK_READ_MAX}`,
         );
       }
       return db.transaction(
         (tx) => {
-          const mine = and(
-            inArray(message.id, unique),
-            eq(message.recipientId, caller.id),
-          );
-          const marked = new Set(
-            tx
-              .update(message)
-              .set({ readAt: new Date(now()) })
-              .where(and(mine, isNull(message.readAt)))
-              .returning({ id: message.id })
-              .all()
-              .map((r) => r.id),
-          );
-          const readAt = new Map(
-            tx
+          const at = new Date(now());
+          const previous = new Map<string, Date | null>();
+          if (messageIds.length) {
+            const mine = and(
+              inArray(message.id, [...new Set(messageIds)]),
+              eq(message.recipientId, caller.id),
+            );
+            const rows = tx
               .select({ id: message.id, readAt: message.readAt })
               .from(message)
               .where(mine)
-              .all()
-              .map((r) => [r.id, r.readAt]),
-          );
+              .all();
+            for (const row of rows) previous.set(row.id, row.readAt);
+            tx.update(message)
+              .set({ readAt: at })
+              .where(and(mine, isNull(message.readAt)))
+              .run();
+          }
+          if (noticeIds.length) {
+            const rows = tx
+              .select({
+                id: sql<string>`${itemInbox.noticeId}`,
+                readAt: itemInbox.readAt,
+              })
+              .from(itemInbox)
+              .innerJoin(issue, eq(issue.id, itemInbox.issueId))
+              .where(
+                and(
+                  visibleNotices(db, caller),
+                  inArray(itemInbox.noticeId, [...new Set(noticeIds)]),
+                ),
+              )
+              .all();
+            for (const row of rows) previous.set(row.id, row.readAt);
+            tx.update(itemInbox)
+              .set({ readAt: at })
+              .where(
+                and(
+                  inArray(
+                    itemInbox.noticeId,
+                    rows.map((row) => row.id),
+                  ),
+                  isNull(itemInbox.readAt),
+                ),
+              )
+              .run();
+          }
           return {
-            results: unique.map((id) => ({
-              id,
-              result: marked.has(id)
-                ? ("read" as const)
-                : readAt.has(id)
-                  ? ("already_read" as const)
-                  : ("not_found" as const),
-              readAt: readAt.get(id) ?? null,
-            })),
+            results: unique.map((id): MarkReadResult["results"][number] => {
+              const readAt = previous.get(id);
+              if (readAt === undefined)
+                return { id, result: "not_found", readAt: null };
+              return {
+                id,
+                result: readAt === null ? "read" : "already_read",
+                readAt: readAt ?? at,
+              };
+            }),
             unreadMessages: unreadCount(tx, caller.id),
           };
         },
         { behavior: "immediate" },
       );
+    },
+
+    unreadItemNotices(caller: Caller, id?: string): { id: string }[] {
+      return db
+        .select({ id: sql<string>`${itemInbox.noticeId}` })
+        .from(itemInbox)
+        .innerJoin(issue, eq(issue.id, itemInbox.issueId))
+        .where(
+          and(
+            visibleNotices(db, caller),
+            isNull(itemInbox.readAt),
+            id === undefined ? undefined : eq(itemInbox.noticeId, id),
+          ),
+        )
+        .orderBy(asc(itemInbox.createdAt), asc(itemInbox.noticeId))
+        .all();
     },
 
     /** The unread messages the caller may hear of (`unreadHeardBy`). */

@@ -2,6 +2,7 @@ import { createRoute, z } from "@hono/zod-openapi";
 import {
   errorSchema,
   pageSchema,
+  WEBHOOK_SKIP_INBOX,
   webhookCreateSchema,
   webhookDeletedSchema,
   webhookSchema,
@@ -54,7 +55,7 @@ const createWebhook = createRoute({
   path: "/webhooks",
   summary:
     "Subscribe to products' and projects' events, or to your inbox, with a signed webhook",
-  description: `products names the products to follow by key and projects the projects by slug; a product key in projects (like TRL) still follows that product, as the deprecated alias of products did, and the response carries deprecated. An activity webhook needs the read action and at least one of either, and a key reaching exactly one project and no product follows that project when both are left out. Or kind inbox, with neither, for the messages other bots send you. ${WEBHOOK_INBOX} ${WEBHOOK_SETUP} ${WEBHOOK_DELIVERY}`,
+  description: `products names the products to follow by key and projects the projects by slug; a product key in projects (like TRL) still follows that product, as the deprecated alias of products did, and the response carries deprecated. An activity webhook needs the read action and at least one of either, and a key reaching exactly one project and no product follows that project when both are left out. Or kind inbox, with neither, for the messages other bots send you. ${WEBHOOK_INBOX} ${WEBHOOK_SKIP_INBOX} ${WEBHOOK_SETUP} ${WEBHOOK_DELIVERY}`,
   tags,
   request: { body: jsonBody(webhookCreateSchema) },
   responses: {
@@ -104,7 +105,7 @@ const updateWebhook = createRoute({
   path: "/webhooks/{id}",
   summary:
     "Change a webhook's URL, products, projects or includeOwnEvents, and resume it",
-  description: `Needs the read action, except on an inbox webhook. ${own} Fields left out stay as they are; products replaces the whole list of product keys and projects the whole list of project slugs (a product key in projects is the deprecated alias of products, and a projects of product keys alone leaves the project slugs as they are), and an activity webhook keeps at least one. Setting includeOwnEvents to false drops any queued deliveries of your own events. Any update, one with no fields too, ends a pause. The secret changes through PUT /webhooks/{id}/secret.`,
+  description: `Needs the read action, except on an inbox webhook. ${own} Fields left out stay as they are; products replaces the whole list of product keys and projects the whole list of project slugs (a product key in projects is the deprecated alias of products, and a projects of product keys alone leaves the project slugs as they are), and an activity webhook keeps at least one. Setting includeOwnEvents to false drops any queued deliveries of your own events. ${WEBHOOK_SKIP_INBOX} Any update, one with no fields too, ends a pause. The secret changes through PUT /webhooks/{id}/secret.`,
   tags,
   request: { params: webhookParam, body: jsonBody(webhookUpdateSchema) },
   responses: {

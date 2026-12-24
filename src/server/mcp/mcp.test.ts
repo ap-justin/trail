@@ -132,6 +132,7 @@ test("tools/list offers one tool per operation, none naming who writes", async (
       "list_inbox",
       "get_thread",
       "mark_read",
+      "unfollow_item",
       "request_scope_change",
     ].sort(),
   );
@@ -751,6 +752,7 @@ test("every tool that overwrites or removes is annotated destructive; creates an
   const destructive = (name: string) =>
     tools.find((t) => t.name === name)?.annotations?.destructiveHint;
   for (const name of [
+    "unfollow_item",
     "update_item",
     "update_issue",
     "update_project",

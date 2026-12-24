@@ -73,6 +73,35 @@ const create = (json: Body = {}, key?: string) =>
     key,
   });
 
+test("activity webhooks can opt out of overlapping inbox events and opt back in", async () => {
+  const made = await create({ skipInbox: true });
+  expect(made.status).toBe(201);
+  expect(made.body.skipInbox).toBe(true);
+  const url = `/webhooks/${made.body.id}`;
+  expect((await call("GET", url)).body.skipInbox).toBe(true);
+  const updated = await call("PATCH", url, { json: { skipInbox: false } });
+  expect(updated.status).toBe(200);
+  expect(updated.body).not.toHaveProperty("skipInbox");
+  expect((await call("GET", url)).body).not.toHaveProperty("skipInbox");
+});
+
+test("a message webhook rejects skipInbox on create and update", async () => {
+  const json = { kind: "inbox", url: HOOK, secret: SECRET };
+  expect(
+    (await call("POST", "/webhooks", { json: { ...json, skipInbox: true } }))
+      .status,
+  ).toBe(422);
+  const made = await call("POST", "/webhooks", { json });
+  expect(made.status).toBe(201);
+  expect(
+    (
+      await call("PATCH", `/webhooks/${made.body.id}`, {
+        json: { skipInbox: false },
+      })
+    ).status,
+  ).toBe(422);
+});
+
 test("a bot creates, lists, reads, updates, rotates and deletes a webhook", async () => {
   const created = await create();
   expect(created.status).toBe(201);

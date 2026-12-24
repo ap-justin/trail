@@ -62,6 +62,25 @@ const NEXT_SECRET = "whsec_mcp_fedcba9876543210";
 const a = addProject("A");
 const b = addProject("B");
 
+test("an activity webhook lists skipInbox only while enabled", async () => {
+  const client = await connect(bot.key);
+  const made = await call(client, "create_webhook", {
+    url: "https://bot.example.com/skip",
+    secret: SECRET,
+    products: [a.key],
+    skipInbox: true,
+  });
+  expect(made.skipInbox).toBe(true);
+  expect((await call(client, "list_webhooks")).items).toMatchObject([
+    { id: made.id, skipInbox: true },
+  ]);
+  const updated = await call(client, "update_webhook", {
+    webhookId: made.id,
+    skipInbox: false,
+  });
+  expect(updated).not.toHaveProperty("skipInbox");
+});
+
 test("a bot manages its webhooks over MCP and the secret never comes back", async () => {
   const client = await connect(bot.key);
   const made = await call(client, "create_webhook", {

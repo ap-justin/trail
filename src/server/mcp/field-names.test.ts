@@ -204,6 +204,7 @@ const pairs: {
   },
   { tool: "list_inbox", rest: "get /messages" },
   { tool: "mark_read", rest: "post /messages/read" },
+  { tool: "unfollow_item", rest: "post /inbox/unfollow" },
   { tool: "list_bots", rest: "get /bots" },
   { tool: "request_scope_change", rest: "post /bot-access/requests" },
   { tool: "list_activity", rest: "get /activity" },
