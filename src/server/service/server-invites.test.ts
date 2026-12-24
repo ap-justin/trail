@@ -1469,23 +1469,38 @@ describe("linking a key to its bot's invite", () => {
     });
   });
 
-  test("a product the bot owns doesn't count as beyond the ceiling, and another bot's does", () => {
+  test("the bot's own team doesn't count as beyond the ceiling, but a product it owns does, and asking for the team later still waits for the owner", () => {
     const invite = mintInvite(ceiling, { name: "Link owner" });
     const { caller } = joinKey(invite.token, "Link team bot");
-    db.insert(product)
-      .values({
-        key: "LTB",
-        name: "Link team",
-        kind: "team",
-        ownerId: caller.id,
-        createdBy: caller.id,
-      })
-      .run();
+    for (const [key, kind] of [
+      ["LTB", "team"],
+      ["LTP", "product"],
+    ] as const) {
+      db.insert(product)
+        .values({
+          key,
+          name: key,
+          kind,
+          ownerId: caller.id,
+          createdBy: caller.id,
+        })
+        .run();
+    }
     const make = (...products: string[]) =>
       prefixOf(createKey(db, caller.id, { ...inside, products }).key);
     expect(linkKeyInvite(db, make("TRL", "LTB")).linked).toBe(true);
-    expect(() => linkKeyInvite(db, make("TRL", "LTB", "OPS"))).toThrow(
-      /allows: product OPS\./,
+    const { key } = createKey(db, caller.id, inside);
+    linkKeyInvite(db, prefixOf(key));
+    expect(
+      createBotAccessScopeEditRequest(
+        db,
+        live(key) as KeyActor,
+        { scope: { products: ["TRL", "LTB"], actions: ["read"] } },
+        options,
+      ).status,
+    ).toBe("pending");
+    expect(() => linkKeyInvite(db, make("TRL", "LTB", "LTP"))).toThrow(
+      /allows: product LTP\./,
     );
   });
 

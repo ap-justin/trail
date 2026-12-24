@@ -1800,9 +1800,9 @@ export function pollBotAccessRequest(
 /**
  * Gives the live key with this prefix the server invite its bot joined
  * through: that of the bot's newest older key holding one, revoked or not. The
- * key's scope must sit inside the invite's ceiling, products the bot owns
- * aside: a joined key gets those too when they are created. `linked` is false
- * when the key already had the invite.
+ * key's scope must sit inside the invite's ceiling, the bot's own team aside: a
+ * joined key limited to products gets that team too, even outside the ceiling.
+ * `linked` is false when the key already had the invite.
  */
 export function linkKeyInvite(
   db: Db,
@@ -1886,12 +1886,14 @@ export function linkKeyInvite(
       const scope = keyScopeSpec(live);
       const ceiling = currentSpec(tx, invite.ceiling);
       if (ceiling.products) {
-        const owned = tx
+        const teams = tx
           .select({ key: product.key })
           .from(product)
-          .where(eq(product.ownerId, key.actorId))
+          .where(
+            and(eq(product.ownerId, key.actorId), eq(product.kind, "team")),
+          )
           .all();
-        ceiling.products = [...ceiling.products, ...owned.map((p) => p.key)];
+        ceiling.products = [...ceiling.products, ...teams.map((t) => t.key)];
       }
       if (!sameScope(scope, clipScope(scope, ceiling))) {
         throw new ConflictError(
