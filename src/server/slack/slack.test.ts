@@ -161,6 +161,8 @@ function makeFixture({
 
   return {
     app,
+    rename: (from: string, to: string) =>
+      service.updateProduct(bot.actor, from, { key: to }),
     slack,
     calls,
     appKey: appItem.key,
@@ -341,6 +343,28 @@ test("auto-links allowed existing keys in place, respects SLACK_PRODUCTS, and ca
       parse: "none",
       reply_broadcast: true,
     },
+  });
+});
+
+test("links the keys an item had before a rename, whichever of them SLACK_PRODUCTS names", async () => {
+  const { postEvent, slack, calls, rename } = makeFixture({
+    products: ["APP"],
+  });
+  rename("APP", "NEW");
+  await postEvent({
+    type: "event_callback",
+    event_id: "EvRenamed",
+    event: {
+      type: "message",
+      channel: "C123",
+      ts: "1760000000.000100",
+      user: "U_OWNER",
+      text: "Was APP-1, now NEW-1",
+    },
+  });
+  await slack.flush();
+  expect(calls.at(-1)?.body).toMatchObject({
+    text: `Was <${PUBLIC_URL}/issues/APP-1|APP-1>, now <${PUBLIC_URL}/issues/NEW-1|NEW-1>`,
   });
 });
 

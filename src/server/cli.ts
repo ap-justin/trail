@@ -40,6 +40,7 @@ import {
   setProductOwner,
   setProductRepo,
 } from "./service/product-admin.js";
+import { productIdsByKey } from "./service/product-keys.js";
 import {
   listServerInvites,
   revokeServerInvite,
@@ -425,8 +426,8 @@ function scopeFlags(flags: Flags): KeyScopeInput {
 /**
  * Refuses product keys passed as project slugs, naming the flag that takes
  * them; --projects was once an alias of --products. Slugs are lowercase, so
- * an entry is a product key when, upper-cased, a product has it and no project
- * has it as its slug.
+ * an entry is a product key when a product has or had it, in any case, and no
+ * project has it as its slug.
  */
 function refuseProductKeys(
   db: Db,
@@ -435,7 +436,7 @@ function refuseProductKeys(
   slugs: readonly string[] | undefined,
 ): void {
   if (!slugs?.length) return;
-  const productKeys = new Set(listProductOwners(db).map((p) => p.key));
+  const productKeys = productIdsByKey(db, slugs);
   const projectSlugs = new Set(
     db
       .select({ slug: project.slug })

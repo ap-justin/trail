@@ -84,7 +84,7 @@ export function productRoutes(db: Db) {
     )
     .openapi(getProduct, (c) => {
       const member = c.var.member;
-      const target = visibleProduct(member, c.req.valid("param").key);
+      const target = visibleProduct(db, member, c.req.valid("param").key);
       const summary = productSummaries(db, [target.id])[0] as WebProductView;
       const ownerId =
         db
@@ -117,7 +117,7 @@ export function productRoutes(db: Db) {
       );
     })
     .openapi(listItems, (c) => {
-      const target = visibleProduct(c.var.member, c.req.valid("param").key);
+      const target = visibleProduct(db, c.var.member, c.req.valid("param").key);
       const { type, status, waitingOn, ...query } = c.req.valid("query");
       const rows = page(
         issue,
@@ -150,7 +150,7 @@ export function productRoutes(db: Db) {
       );
     })
     .openapi(listStatusUpdates, (c) => {
-      const target = visibleProduct(c.var.member, c.req.valid("param").key);
+      const target = visibleProduct(db, c.var.member, c.req.valid("param").key);
       const rows = page(
         productStatusUpdate,
         "desc",

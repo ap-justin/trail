@@ -257,7 +257,7 @@ test("a slug equal to a product's key is a 409, and a name that derives one gets
   });
   expect(explicit.status).toBe(409);
   expect((await json(explicit)).error.message).toBe(
-    "slug leg is the key of product LEG, and a project's slug never matches a product's key: pick another slug, or leave slug out to derive a free one from the name",
+    "slug leg is a product's key, now or from before a rename, and a project's slug never matches one: pick another slug, or leave slug out to derive a free one from the name",
   );
   const derived = await request("POST", "/api/v1/projects", {
     json: { name: "Leg", products: ["LEG"] },

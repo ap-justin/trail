@@ -133,7 +133,7 @@ test("get_project and update_project take a slug first, else a product key by th
       products: ["LGU"],
     }),
   ).toBe(
-    "conflict: slug lgu is the key of product LGU, and a project's slug never matches a product's key: pick another slug, or leave slug out to derive a free one from the name",
+    "conflict: slug lgu is a product's key, now or from before a rename, and a project's slug never matches one: pick another slug, or leave slug out to derive a free one from the name",
   );
   // a slug equal to a product key, as data from before the rule may hold
   const older = db

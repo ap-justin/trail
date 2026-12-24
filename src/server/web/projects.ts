@@ -34,6 +34,7 @@ import {
 } from "../db/schema.js";
 import { NotFoundError, ValidationError } from "../service/errors.js";
 import { page, pageLimit } from "../service/paging.js";
+import { productIdsByKey } from "../service/product-keys.js";
 import {
   progressItems,
   projectHistory,
@@ -285,10 +286,11 @@ export function projectRoutes(db: Db) {
         )
         .orderBy(asc(product.key))
         .all();
+      const named = [...productIdsByKey(db, [productKey ?? ""]).values()];
       const groupsOf =
         productKey === undefined
           ? inProject
-          : inProject.filter((p) => p.key === productKey.toUpperCase());
+          : inProject.filter((p) => named.includes(p.id));
       if (groupsOf.length === 0 && productKey !== undefined) {
         throw new NotFoundError(
           `no product ${productKey} in project ${found.slug}`,
@@ -307,7 +309,7 @@ export function projectRoutes(db: Db) {
       );
       const filters = itemFilters({ type, status, waitingOn });
       const sentFilters: ItemsFilters = {
-        product: productKey?.toUpperCase() ?? null,
+        product: productKey === undefined ? null : (groupsOf[0]?.key ?? null),
         type: type ?? null,
         status: status ?? null,
         waitingOn: waitingOn?.replace(/[A-Z]/g, (c) => c.toLowerCase()) ?? null,

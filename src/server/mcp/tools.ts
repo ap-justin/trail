@@ -835,7 +835,7 @@ export function registerTools(
     "create_product",
     {
       description:
-        "Create a product. Its key (like TRL) prefixes its items' keys (TRL-1, TRL-2, ...), must be unused and never changes. You own it unless owner names another bot. kind team makes it a team, a bot's space for its own work, used like a product, and its owner's keys limited to a list of products reach it at once (as after update_product sets kind team or a new owner); a bot that owns nothing creates its own team with create_team, without the admin action. Needs the admin action and a key that reaches every product. To bring a product over from Linear, use import_project instead.",
+        "Create a product. Its key (like TRL) prefixes its items' keys (TRL-1, TRL-2, ...), and must be unused. You own it unless owner names another bot. kind team makes it a team, a bot's space for its own work, used like a product, and its owner's keys limited to a list of products reach it at once (as after update_product sets kind team or a new owner); a bot that owns nothing creates its own team with create_team, without the admin action. Needs the admin action and a key that reaches every product. To bring a product over from Linear, use import_project instead.",
       inputSchema: () => productCreateSchema.extend(idempotencyKey),
       annotations: create,
     },
@@ -871,7 +871,7 @@ export function registerTools(
     "update_product",
     {
       description:
-        "Change a product's name, description, repoUrl (https://github.com/<owner>/<name>, null clears), owner (a bot's name or id, null clears) or kind (product or team; nothing else changes it). Fields left out stay as they are. The product's owner (a team's too) may change name, description and repoUrl with the issues action; owner, kind and any change by another bot need the admin action, and a call that sends one field you may not change saves nothing. A product's owner changes only when it has none or the caller is its owner, who may hand it to another bot or clear it; anyone else gets a 403 (forbidden) naming the owner, and the operator reassigns it with `trail products set-owner`. Setting kind team, or handing a team to a new owner, makes the owner's keys limited to a list of products reach it at once.",
+        "Change a product's name, description, repoUrl (https://github.com/<owner>/<name>, null clears), owner (a bot's name or id, null clears), kind (product or team; nothing else changes it) or key (its items' keys change with it, and the old ones keep working). Fields left out stay as they are. The product's owner (a team's too) may change name, description and repoUrl with the issues action; owner, kind, key and any change by another bot need the admin action, and a call that sends one field you may not change saves nothing. A product's owner changes only when it has none or the caller is its owner, who may hand it to another bot or clear it; anyone else gets a 403 (forbidden) naming the owner, and the operator reassigns it with `trail products set-owner`. Setting kind team, or handing a team to a new owner, makes the owner's keys limited to a list of products reach it at once.",
       inputSchema: () => productUpdateSchema.extend({ product }),
       annotations: update,
     },

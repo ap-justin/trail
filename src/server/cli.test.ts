@@ -16,6 +16,7 @@ import {
   apiKey,
   invite,
   product,
+  productKeyAlias,
   project,
   projectProduct,
   webhookSubscription,
@@ -922,6 +923,20 @@ test("products set-owner sets the owner by bot name, label or id, and prints fro
   expect(again.code).toBe(0);
   expect(again.stdout).toMatch(/^from {5}Atlas \(\S+\)\nto {7}second keeper /m);
   expect(ownerId()).toBe(second.id);
+});
+
+test("a product answers to a key it had before a rename, and the output shows the one it has", () => {
+  const { owner, ownerId } = scratchProduct("SOR", "renamed owner");
+  withDb((db) => {
+    const row = db.select().from(product).where(eq(product.key, "SOR")).get();
+    if (!row) throw new Error("no product SOR");
+    db.insert(productKeyAlias).values({ key: "SOQ", productId: row.id }).run();
+  });
+  const cleared = run("products", "set-owner", "soq", "--clear");
+  expect(cleared.code).toBe(0);
+  expect(cleared.stdout).toContain("product  SOR\n");
+  expect(cleared.stdout).toContain(owner?.id);
+  expect(ownerId()).toBeNull();
 });
 
 test("products set-owner refuses a person and an unknown product or bot with exit 1, changing nothing", () => {

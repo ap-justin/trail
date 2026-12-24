@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute, Navigate, redirect } from "@tanstack/react-router";
 import { AppPage, useChrome } from "@/app/chrome";
 import { NotFoundPage } from "@/app/not-found-page";
 import { RowsMissing } from "@/app/rows-missing";
@@ -14,7 +14,12 @@ import { api, isNotFound } from "@/lib/api";
 import type { WebItemListView, WebItemRowView } from "@/lib/api-types";
 import { itemSearchOf, validateItemSearch } from "@/lib/item-search";
 import { loadableOf } from "@/lib/loadable";
-import { keys, productItemsQuery, productNoteCountsQuery } from "@/lib/queries";
+import {
+  keys,
+  productItemsQuery,
+  productNoteCountsQuery,
+  productQuery,
+} from "@/lib/queries";
 
 // module-scoped so the query reruns the select only when the list changes, not every render
 const notesOfList = (list: WebItemListView): NotesRead => ({
@@ -50,14 +55,12 @@ export const Route = createFileRoute("/_app/products/$key/")({
 
 function ProductPage() {
   const { key } = Route.useParams();
-  const { status = null, type = null, waitingOn = null } = Route.useSearch();
+  const search = Route.useSearch();
+  const { status = null, type = null, waitingOn = null } = search;
   const filters = { status, type };
   const navigate = Route.useNavigate();
   const { session, openNewIssue } = useChrome();
-  const product = useQuery({
-    queryKey: keys.product(key),
-    queryFn: () => api.product(key),
-  });
+  const product = useQuery(productQuery(key));
   const items = useQuery(productItemsQuery(key, { ...filters, waitingOn }));
   // the last filter's list stands in only while it has rows under this one: with none, the
   // view would say no matches, and its Show all would clear the filter just picked. The view
@@ -92,6 +95,16 @@ function ProductPage() {
   });
 
   if (isNotFound(product.error)) return <NotFoundPage />;
+  if (product.data && product.data.key !== key) {
+    return (
+      <Navigate
+        to="/products/$key"
+        params={{ key: product.data.key }}
+        search={search}
+        replace
+      />
+    );
+  }
   // named from the session's list until the product itself has loaded
   const ref = product.data ??
     session.products.find((p) => p.key === key) ?? { key, name: "" };

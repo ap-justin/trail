@@ -164,6 +164,47 @@ describe("GET /products/:key", () => {
   });
 });
 
+test("a renamed product and its items, feed and project list answer to its old key for who sees it, and to nobody else", async () => {
+  const p = addProject("Renamed");
+  const other = addProject("Not renamed");
+  const key = await item(p.key, "issue");
+  const slug = await project("Renames", [p.key, other.key], [key]);
+  const now = `${p.key}N`;
+  await request("PATCH", `/api/v1/products/${p.key}`, { json: { key: now } });
+  const insider = await addMember("rename-insider", [p.id, other.id]);
+  const outsider = await addMember("rename-outsider", [other.id]);
+
+  const old = p.key.toLowerCase();
+  expect((await get(`/products/${old}`, insider)).body.key).toBe(now);
+  expect((await get(`/items/${old}-1`, insider)).body.key).toBe(`${now}-1`);
+  expect(
+    (await get(`/products/${old}/items`, insider)).body.items.map(
+      (i: Body) => i.key,
+    ),
+  ).toEqual([`${now}-1`]);
+  expect(
+    (await get(`/projects/${slug}/items?product=${old}`, insider)).body.groups,
+  ).toMatchObject([{ product: { key: now }, count: 1 }]);
+  expect(
+    (await get(`/feed?product=${old}`, insider)).body.items.length,
+  ).toBeGreaterThan(0);
+
+  for (const path of [
+    "/products/KEY",
+    "/items/KEY-1",
+    "/products/KEY/items",
+    `/projects/${slug}/items?product=KEY`,
+    "/feed?product=KEY",
+  ]) {
+    const hidden = await get(path.replace("KEY", p.key), outsider);
+    const missing = await get(path.replace("KEY", "NOPE"), outsider);
+    expect(hidden.status, path).toBe(404);
+    expect(hidden.body.error.message, path).toBe(
+      missing.body.error.message.replaceAll("NOPE", p.key),
+    );
+  }
+});
+
 test("GET /products/:key/status-updates pages newest first", async () => {
   const p = addProject("Updates");
   await atFakeTimeAsync(

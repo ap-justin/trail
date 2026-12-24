@@ -47,6 +47,7 @@ import {
   waitsOnAny,
 } from "../service/index.js";
 import { photoUrlOf } from "../service/photos.js";
+import { productKeyed } from "../service/product-keys.js";
 import { ITEM_NOTES_MAX } from "../service/validate.js";
 import { amongProducts } from "../service/visible.js";
 import {
@@ -133,7 +134,7 @@ export function visibleItem(db: Db, member: Member, ref: string) {
       .innerJoin(product, visible)
       .where(
         and(
-          eq(product.key, (match[1] as string).toUpperCase()),
+          productKeyed(db, match[1] as string),
           eq(issue.number, Number(match[2])),
         ),
       )
@@ -468,7 +469,7 @@ export function itemRoutes(db: Db, service: Service) {
     .openapi(createIssue, (c) => {
       const member = c.var.member;
       const { product: key, title, description } = c.req.valid("json");
-      const target = visibleProduct(member, key);
+      const target = visibleProduct(db, member, key);
       const created = service.fileIssue(actingAs(member), {
         product: target.id,
         title,

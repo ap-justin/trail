@@ -41,6 +41,7 @@ import {
   validateKeyScope,
 } from "./keys.js";
 import { photoUrl, photoUrlOf } from "./photos.js";
+import { currentKeys } from "./product-keys.js";
 import type { Tx } from "./tx.js";
 import { validBotTitle } from "./validate.js";
 
@@ -303,6 +304,13 @@ function scopeSpecToKeyInput(spec: BotAccessScopeSpec): KeyScopeInput {
   };
 }
 
+/** A stored scope with its products under the keys they have now: one may have been renamed since. */
+const currentSpec = (
+  db: Db | Tx,
+  spec: BotAccessScopeSpec,
+): BotAccessScopeSpec =>
+  spec.products ? { ...spec, products: currentKeys(db, spec.products) } : spec;
+
 export function scopeSpecToView(
   db: Db | Tx,
   spec: BotAccessScopeSpec,
@@ -333,7 +341,7 @@ export function scopeSpecToView(
       messaging,
     };
   }
-  const products = spec.products === undefined ? null : spec.products;
+  const { products = null } = currentSpec(db, spec);
   const projects = products === null ? null : (spec.projects ?? []);
   return {
     products,
@@ -665,11 +673,7 @@ function canonicalScopeSpec(
 
   const products =
     productsCount > 0
-      ? [
-          ...new Set(
-            (input.products as string[]).map((p) => p.trim().toUpperCase()),
-          ),
-        ].sort()
+      ? currentKeys(tx, input.products as string[])
       : hasProjectsList && projectsCount > 0
         ? []
         : projectsCount > 0
@@ -1047,7 +1051,10 @@ export function createBotAccessSignupRequest(
             requestedTitle,
             requestedScope,
             approvedName: requestedName,
-            approvedScope: clipScope(requestedScope, invite.ceiling),
+            approvedScope: clipScope(
+              requestedScope,
+              currentSpec(tx, invite.ceiling),
+            ),
             decidedByActorId: null,
             decidedAt: createdAt,
             inviteId: invite.id,
@@ -1153,7 +1160,10 @@ export function createBotAccessScopeEditRequest(
       if (
         invite &&
         !inviteRefusal(invite, createdAt) &&
-        sameScope(requestedScope, clipScope(requestedScope, invite.ceiling))
+        sameScope(
+          requestedScope,
+          clipScope(requestedScope, currentSpec(tx, invite.ceiling)),
+        )
       ) {
         replaceKeyScopeTx(
           tx,

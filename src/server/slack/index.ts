@@ -3,7 +3,8 @@ import { Hono } from "hono";
 import { errorResponse } from "../api/errors.js";
 import { limitBody, MAX_BODY_BYTES } from "../api/routes.js";
 import type { Db } from "../db/client.js";
-import { issue, product } from "../db/schema.js";
+import { issue } from "../db/schema.js";
+import { productIdsByKey } from "../service/product-keys.js";
 import { createSlackClient, type SlackClient } from "./client.js";
 import {
   extractCandidateKeys,
@@ -46,28 +47,49 @@ type SlackEnvelope = {
   event?: SlackMessageEvent;
 };
 
-/** Looks up which candidate `(productKey, number)` pairs exist in SQLite in one query. */
+/** The candidates, as written, that name an item of `products`, or of any product when null. */
 function findExistingKeys(
   db: Db,
   candidates: readonly ItemKeyRef[],
+  products: readonly string[] | null,
 ): Set<string> {
-  if (candidates.length === 0) return new Set();
-  const bounded = candidates.slice(0, MAX_CANDIDATES_PER_MESSAGE);
-  const predicates = bounded.map((ref) =>
-    and(eq(product.key, ref.productKey), eq(issue.number, ref.number)),
+  const ids = productIdsByKey(
+    db,
+    candidates.map((ref) => ref.productKey),
   );
-  const rows = db
-    .select({ productKey: product.key, number: issue.number })
-    .from(issue)
-    .innerJoin(product, eq(product.id, issue.productId))
-    .where(predicates.length === 1 ? predicates[0] : or(...predicates))
-    .all();
-
-  const existing = new Set<string>();
-  for (const row of rows) {
-    existing.add(`${row.productKey}-${row.number}`);
-  }
-  return existing;
+  const allowed =
+    products === null ? null : new Set(productIdsByKey(db, products).values());
+  const refs = candidates
+    .flatMap((ref) => {
+      const productId = ids.get(ref.productKey);
+      return productId === undefined || allowed?.has(productId) === false
+        ? []
+        : [{ ...ref, productId }];
+    })
+    .slice(0, MAX_CANDIDATES_PER_MESSAGE);
+  if (refs.length === 0) return new Set();
+  const existing = new Set(
+    db
+      .select({ productId: issue.productId, number: issue.number })
+      .from(issue)
+      .where(
+        or(
+          ...refs.map((ref) =>
+            and(
+              eq(issue.productId, ref.productId),
+              eq(issue.number, ref.number),
+            ),
+          ),
+        ),
+      )
+      .all()
+      .map((row) => `${row.productId}-${row.number}`),
+  );
+  return new Set(
+    refs
+      .filter((ref) => existing.has(`${ref.productId}-${ref.number}`))
+      .map((ref) => `${ref.productKey}-${ref.number}`),
+  );
 }
 
 /**
@@ -76,8 +98,6 @@ function findExistingKeys(
  */
 export function createSlackAutoLink(options: SlackAutoLinkOptions) {
   const { db, signingSecret, userToken, publicUrl, now = Date.now } = options;
-  const allowedProducts =
-    options.products === null ? null : new Set(options.products);
   const shutdown = new AbortController();
   const combinedSignal = options.signal
     ? AbortSignal.any([options.signal, shutdown.signal])
@@ -196,15 +216,13 @@ export function createSlackAutoLink(options: SlackAutoLinkOptions) {
       return c.json({ ok: true });
     }
 
-    const candidates = extractCandidateKeys(event.text).filter(
-      (ref) => allowedProducts === null || allowedProducts.has(ref.productKey),
-    );
+    const candidates = extractCandidateKeys(event.text);
     if (candidates.length === 0) {
       return c.json({ ok: true });
     }
 
     // synchronous SQLite lookup before returning 200 so shutdown never races db.close()
-    const existingKeys = findExistingKeys(db, candidates);
+    const existingKeys = findExistingKeys(db, candidates, options.products);
     if (existingKeys.size === 0) {
       return c.json({ ok: true });
     }

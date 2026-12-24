@@ -3,7 +3,7 @@ import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
 import { searchQuerySchema, searchSchema } from "../../shared/schemas.js";
 import { jsonContent } from "../api/routes.js";
 import type { Db } from "../db/client.js";
-import { issue, product, project } from "../db/schema.js";
+import { issue, product, productKeyAlias, project } from "../db/schema.js";
 import { waitingOnIs } from "../service/index.js";
 import {
   contains,
@@ -66,7 +66,17 @@ export function searchRoutes(db: Db) {
       .where(
         and(
           amongProducts(product.id, ids),
-          or(contains(product.key, q), contains(product.name, q)),
+          or(
+            contains(product.key, q),
+            contains(product.name, q),
+            inArray(
+              product.id,
+              db
+                .select({ id: productKeyAlias.productId })
+                .from(productKeyAlias)
+                .where(contains(productKeyAlias.key, q)),
+            ),
+          ),
         ),
       )
       .orderBy(asc(product.key))

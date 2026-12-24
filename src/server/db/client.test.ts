@@ -59,6 +59,7 @@ test("migrate builds every table STRICT on an empty file", () => {
     { name: "message", strict: 1 },
     { name: "note_about", strict: 1 },
     { name: "product", strict: 1 },
+    { name: "product_key_alias", strict: 1 },
     { name: "product_member", strict: 1 },
     { name: "product_status_update", strict: 1 },
     { name: "project", strict: 1 },

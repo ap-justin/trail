@@ -64,6 +64,19 @@ export const keys = {
   serverInvites: ["server-invites"] as const,
 };
 
+/** A product by its key or one it had: `key` on the answer is the one it has now. */
+export const productQuery = (key: string) =>
+  queryOptions({
+    queryKey: keys.product(key),
+    queryFn: async ({ client }) => {
+      const product = await api.product(key);
+      // the page moves to the product's own address, which then has it at once
+      if (product.key !== key)
+        client.setQueryData(keys.product(product.key), product);
+      return product;
+    },
+  });
+
 /**
  * Reads pages in order until one has no `nextCursor` or `max` pages are in; never empty.
  * `onFirstPage` sees the first page as soon as it arrives. Each read gets `signal`, so a

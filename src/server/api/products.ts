@@ -110,19 +110,20 @@ const getProduct = createRoute({
 const updateProduct = createRoute({
   method: "patch",
   path: "/products/{key}",
-  summary: "Change a product's name, description, repoUrl, owner or kind",
+  summary: "Change a product's name, description, repoUrl, owner, kind or key",
   description:
-    "Fields left out stay as they are; null clears repoUrl or owner. The product's owner (a team's too) may change name, description and repoUrl with the issues action; owner, kind and any change by another bot need the admin action, and a call that sends one field the key may not change saves nothing. A product's owner changes only when it has none or the caller is its owner, who may hand it to another bot or clear it; anyone else gets a 403 (forbidden) naming the owner, and the operator reassigns it with `trail products set-owner`. Setting kind team, or handing a team to a new owner, makes the owner's keys limited to a list of products reach it at once.",
+    "Fields left out stay as they are; null clears repoUrl or owner. The product's owner (a team's too) may change name, description and repoUrl with the issues action; owner, kind, key and any change by another bot need the admin action, and a call that sends one field the calling key may not change saves nothing. A product's owner changes only when it has none or the caller is its owner, who may hand it to another bot or clear it; anyone else gets a 403 (forbidden) naming the owner, and the operator reassigns it with `trail products set-owner`. Setting kind team, or handing a team to a new owner, makes the owner's keys limited to a list of products reach it at once.",
   tags,
   request: { params: productParam, body: jsonBody(productUpdateSchema) },
   responses: {
     200: jsonContent(productSchema, "The updated product"),
     403: jsonContent(
       errorSchema,
-      "The key lacks the admin action, and one of these holds: the caller isn't the product's owner, the key lacks the issues action too, or the call sends owner or kind (code forbidden_action). Or owner changes the owner of a product another bot owns (code forbidden)",
+      "The key lacks the admin action, and one of these holds: the caller isn't the product's owner, the key lacks the issues action too, or the call sends owner, kind or key (code forbidden_action). Or owner changes the owner of a product another bot owns (code forbidden)",
     ),
     ...writeErrors,
     ...notFoundError,
+    ...conflictError,
   },
 });
 

@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { createFileRoute, Navigate, useRouter } from "@tanstack/react-router";
 import { AppPage, useChrome } from "@/app/chrome";
 import { FeedView, LiveIndicator } from "@/components/feed";
 import type { FeedFilter } from "@/lib/api";
 import { type FeedSearch, validateFeedSearch } from "@/lib/item-search";
-import { workingNowQuery } from "@/lib/queries";
+import { productQuery, workingNowQuery } from "@/lib/queries";
 import { useAnswerAsk } from "@/lib/use-answer-ask";
 import { useLiveFeed } from "@/lib/use-live-feed";
 import { useSinceLastVisit } from "@/lib/use-since-last-visit";
@@ -41,6 +41,14 @@ function FeedPage() {
       }));
     },
   });
+  // a filter the feed answers without offering it is a key its product had before a rename
+  const renamed = useQuery({
+    ...productQuery(filter.product ?? ""),
+    enabled:
+      filter.product !== null &&
+      feed.status === "ready" &&
+      !feed.filters.products.some((p) => p.key === filter.product),
+  }).data;
   // no strip until the first read answers, nor if it fails; a later failed re-read keeps the
   // last good one, except after an access event, which drops it (`useLiveFeed`)
   const workingNow = useQuery(workingNowQuery).data;
@@ -48,6 +56,11 @@ function FeedPage() {
   const sinceLastVisit = useSinceLastVisit();
   const answers = useAnswerAsk();
   const noProducts = !session.viewer.isOwner && session.products.length === 0;
+  if (renamed && renamed.key !== filter.product) {
+    return (
+      <Navigate to="/" search={{ ...search, product: renamed.key }} replace />
+    );
+  }
   return (
     <AppPage
       section="feed"

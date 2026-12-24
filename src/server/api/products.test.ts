@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { createBot, createKey } from "../service/keys.js";
 import { atFakeTimeAsync, projectKey, setupTestApp } from "../test-app.js";
 
@@ -247,7 +247,7 @@ const patchOf = (key: string, json: unknown, apiKey: string) =>
 const stored = async (key: string) =>
   (await request("GET", `/api/v1/products/${key}`)).json();
 
-test("PATCH /products/:key by the owner without admin saves name, description and repoUrl, and with owner or kind saves nothing", async () => {
+test("PATCH /products/:key by the owner without admin saves name, description and repoUrl, and with owner, kind or key saves nothing", async () => {
   const product = await createProduct("own to edit");
   const worker = createKey(db, bot.actor.id, { actions: ["read", "issues"] });
   const allowed = {
@@ -263,6 +263,7 @@ test("PATCH /products/:key by the owner without admin saves name, description an
   for (const json of [
     { kind: "team" },
     { owner: null },
+    { key: projectKey() },
     { name: "half saved", kind: "team" },
     { repoUrl: null, owner: null },
   ]) {
@@ -328,5 +329,210 @@ test("PATCH /products/:key by the owner still needs the issues action and a key 
   );
   expect(await stored(product.key)).toMatchObject({
     name: "owner on a narrow key",
+  });
+});
+
+describe("PATCH /products/:key with a new key", () => {
+  // biome-ignore lint/suspicious/noExplicitAny: loose response bodies for field reads
+  type Body = any;
+  /** A request that must succeed, and its body. */
+  async function ok(
+    method: "GET" | "POST" | "PATCH",
+    path: string,
+    json?: unknown,
+  ): Promise<Body> {
+    const res = await request(method, `/api/v1${path}`, { json });
+    const body = await res.json();
+    expect(res.status, JSON.stringify(body)).toBeLessThan(300);
+    return body;
+  }
+  const refusal = async (path: string, json: unknown, key = bot.key) => {
+    const res = await request("POST", `/api/v1${path}`, { json, key });
+    return { status: res.status, body: (await res.json()) as Body };
+  };
+  const rename = (from: string, to: string) =>
+    ok("PATCH", `/products/${from}`, { key: to });
+  const file = (product: string, title: string) =>
+    ok("POST", "/items", { type: "issue", product, title });
+
+  test("the product and its items answer to both keys, and always show the new one", async () => {
+    const { id, key: old } = await createProduct("renamed");
+    const item = await file(old, "filed before");
+    const next = projectKey();
+    expect(await rename(old, next.toLowerCase())).toMatchObject({
+      id,
+      key: next,
+    });
+
+    for (const key of [old, old.toLowerCase(), next]) {
+      expect(await ok("GET", `/products/${key}`)).toMatchObject({
+        id,
+        key: next,
+      });
+      expect(await ok("GET", `/items/${key}-1`)).toMatchObject({
+        id: item.id,
+        key: `${next}-1`,
+      });
+      const listed = await ok("GET", `/items?product=${key}`);
+      expect(listed.items.map((i: Body) => i.key)).toEqual([`${next}-1`]);
+      const found = await ok("GET", `/items?q=${key}-1`);
+      expect(found.items.map((i: Body) => i.id)).toEqual([item.id]);
+    }
+
+    // writes that name the old keys land on the same product and item
+    expect((await file(old, "filed after")).key).toBe(`${next}-2`);
+    await ok("POST", `/items/${old}-1/comments`, { body: "still here" });
+    await ok("POST", "/items", {
+      type: "note",
+      product: next,
+      title: "about the first",
+      about: [`${old}-1`],
+    });
+    const read = await ok("GET", `/items/${next}-1`);
+    expect(read.notes.map((n: Body) => n.title)).toEqual(["about the first"]);
+  });
+
+  test("is recorded with the key before and after; the key it has already records nothing", async () => {
+    const { key: old } = await createProduct("recorded");
+    const next = projectKey();
+    await rename(old, next);
+    await rename(next, next.toLowerCase());
+    const { items } = await ok("GET", `/activity?product=${old}`);
+    expect(
+      items
+        .filter((e: Body) => e.action === "product.updated")
+        .map((e: Body) => e.payload),
+    ).toEqual([{ key: { from: old, to: next } }]);
+  });
+
+  test("every key it had keeps working, and it can take one back", async () => {
+    const { id, key: first } = await createProduct("renamed twice");
+    const [second, third] = [projectKey(), projectKey()];
+    await rename(first, second);
+    await rename(second, third);
+    await rename(third, first);
+    for (const key of [first, second, third]) {
+      expect(await ok("GET", `/products/${key}`)).toMatchObject({
+        id,
+        key: first,
+      });
+    }
+  });
+
+  test("a key a product had is taken for a product, a team, an import, another rename and a project's slug", async () => {
+    const { key: old } = await createProduct("holds two keys");
+    const other = await createProduct("wants one");
+    await rename(old, projectKey());
+
+    const taken = await patchOf(other.key, { key: old }, bot.key);
+    expect(taken.status).toBe(409);
+    expect(await taken.json()).toMatchObject({ error: { code: "conflict" } });
+    const newcomer = createBot(db, "team seeker", {
+      scope: { actions: ["read", "issues"] },
+    });
+    for (const [path, json, key] of [
+      ["/products", { key: old, name: "again" }, bot.key],
+      ["/teams", { key: old, name: "again" }, newcomer.key],
+      [
+        "/import",
+        { externalRef: "taken-1", key: old, name: "again", issues: [] },
+        bot.key,
+      ],
+      [
+        "/projects",
+        { name: "x", slug: old.toLowerCase(), products: [other.key] },
+        bot.key,
+      ],
+    ] as const) {
+      const { status, body } = await refusal(path, json, key);
+      expect([path, status, body.error.code]).toEqual([path, 409, "conflict"]);
+    }
+    // a slug made from a name steps around it, as it does around a key in use
+    const derived = await ok("POST", "/projects", {
+      name: old,
+      products: [other.key],
+    });
+    expect(derived.slug).not.toBe(old.toLowerCase());
+  });
+
+  test("can't be a key in use or a project's slug, and a refused one saves nothing", async () => {
+    const product = await createProduct("stays put");
+    const other = await createProduct("in the way");
+    const slug = projectKey().toLowerCase();
+    await ok("POST", "/projects", { name: "x", slug, products: [other.key] });
+    for (const key of [other.key, slug]) {
+      const res = await patchOf(product.key, { key, name: "moved" }, bot.key);
+      expect(res.status, key).toBe(409);
+    }
+    expect(
+      (await patchOf(product.key, { key: "TOO-LONG-KEY" }, bot.key)).status,
+    ).toBe(422);
+    expect(await stored(product.key)).toMatchObject({ name: "stays put" });
+  });
+
+  test("a limited key learns nothing of what holds the key it asks for", async () => {
+    const seen = await createProduct("seen");
+    const { key: old } = await createProduct("hidden");
+    const now = projectKey();
+    await rename(old, now);
+    const slug = projectKey().toLowerCase();
+    await ok("POST", "/projects", { name: "x", slug, products: [now] });
+    const limited = createBot(db, "limited renamer", {
+      scope: { products: [seen.key], actions: ["read", "admin"] },
+    });
+    for (const key of [now, old, slug]) {
+      const res = await patchOf(seen.key, { key }, limited.key);
+      expect([res.status, ((await res.json()) as Body).error.message]).toEqual([
+        409,
+        "that key is not available: choose another key",
+      ]);
+    }
+    const next = projectKey();
+    for (const key of [next, seen.key]) {
+      const res = await patchOf(seen.key, { key }, limited.key);
+      expect(res.status, key).toBe(200);
+    }
+  });
+
+  test("a hidden product's old key answers as a key that never was", async () => {
+    const seen = await createProduct("seen");
+    const { key: old } = await createProduct("hidden");
+    await file(old, "secret");
+    await rename(old, projectKey());
+    const outsider = createBot(db, "outside the rename", {
+      scope: { products: [seen.key] },
+    });
+    const never = projectKey();
+    const answers = (key: string) =>
+      Promise.all(
+        [
+          ["GET", `/products/${key}`],
+          ["GET", `/items/${key}-1`],
+          ["GET", `/items?product=${key}`],
+          ["GET", `/items?q=${key}`],
+          ["GET", `/activity?product=${key}`],
+          ["PATCH", `/products/${key}`, { key: projectKey() }],
+          [
+            "POST",
+            "/items",
+            {
+              type: "issue",
+              product: seen.key,
+              title: "t",
+              dependsOn: [`${key}-1`],
+            },
+          ],
+        ].map(async ([method, path, json]) => {
+          const res = await request(
+            method as "GET" | "POST" | "PATCH",
+            `/api/v1${path}`,
+            { json, key: outsider.key },
+          );
+          return [path, res.status, await res.text()]
+            .join(" ")
+            .replaceAll(key, "KEY");
+        }),
+      );
+    expect(await answers(old)).toEqual(await answers(never));
   });
 });
