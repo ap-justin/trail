@@ -79,6 +79,53 @@ test("without a token, one fetch a minute and no Authorization header", async ()
   expect(await prOf(key)).not.toContain(null);
 });
 
+test("without a token, more pull requests than can be fetched in 10 minutes are each fetched in turn, a new one first", async () => {
+  const urls = Array.from({ length: 15 }, () => pullUrl());
+  const key = await itemWith(urls);
+  const start = sent.length;
+  const fetched = () =>
+    sent.slice(start).map((r) => Number(r.url.split("/").at(-1)));
+  const minutes = async (count: number) => {
+    for (let i = 0; i < count; i++) {
+      clock += MINUTE;
+      await prOf(key);
+      await pullRequests.tick();
+    }
+  };
+  await minutes(15);
+  expect(new Set(fetched()).size).toBe(15);
+  await minutes(5);
+  const added = pullUrl();
+  await prOf(await itemWith([added]));
+  await minutes(1);
+  expect(fetched().at(-1)).toBe(pulls);
+  await minutes(10);
+  // the second round went through the same fifteen in the same order
+  const rounds = fetched().filter((n) => n !== pulls);
+  expect(rounds.slice(15)).toEqual(rounds.slice(0, 15));
+});
+
+test("a pull request GitHub refuses goes behind one tried longer ago", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const tick = async (key: string) => {
+    await prOf(key);
+    await pullRequests.tick();
+    return sent.at(-1)?.url;
+  };
+  const open = await itemWith([pullUrl()]);
+  const openFetch = await tick(open);
+  clock += MINUTE;
+  const refused = await itemWith([pullUrl("private-org")]);
+  expect(await tick(refused)).toContain("/private-org/");
+  // both are due again: the open one is stale, the refused one past its backoff
+  clock += 11 * MINUTE;
+  await prOf(refused);
+  expect(await tick(open)).toBe(openFetch);
+  clock += MINUTE;
+  expect(await tick(open)).toContain("/private-org/");
+  vi.restoreAllMocks();
+});
+
 test("a private repo without a token stays pr null", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {

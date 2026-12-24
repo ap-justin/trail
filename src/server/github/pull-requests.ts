@@ -1,12 +1,12 @@
 import {
   and,
+  asc,
   desc,
   eq,
   gt,
   inArray,
   isNull,
   lt,
-  ne,
   or,
   sql,
 } from "drizzle-orm";
@@ -19,8 +19,10 @@ import {
 
 const MINUTE = 60_000;
 
-/** A pull request's cached state is refreshed once it is older than this. */
+/** An open or draft pull request's cached state is refreshed once it is older than this. */
 const FRESH_MS = 10 * MINUTE;
+/** A closed one rarely reopens, so it leaves the fetches to the others for longer. */
+const CLOSED_FRESH_MS = 60 * MINUTE;
 /** Only pull requests on an item read within this long are refreshed. */
 const READ_WINDOW_MS = 24 * 60 * MINUTE;
 /** A read restamps lastReadAt only once the stamp is this old. */
@@ -159,7 +161,10 @@ export function createPullRequests(options: PullRequestOptions) {
     return states;
   }
 
-  /** Up to `limit` unmerged urls read in the last day, stale, and past their backoff; the most recently read first. */
+  /**
+   * Up to `limit` unmerged urls read in the last day, stale, and past their backoff. The one tried
+   * longest ago goes first, so that with more due than the limit allows each still gets its turn.
+   */
   function due(at: number, limit: number): string[] {
     const backoffMinutes = sql`case when ${githubPullRequest.failures} >= 6 then ${BACKOFF_CAP_MINUTES} else 1 << ${githubPullRequest.failures} end`;
     return db
@@ -171,11 +176,14 @@ export function createPullRequests(options: PullRequestOptions) {
           // a merged pull request never changes; a closed one can reopen, so it is fetched again
           or(
             isNull(githubPullRequest.state),
-            ne(githubPullRequest.state, "merged"),
-          ),
-          or(
-            isNull(githubPullRequest.checkedAt),
-            lt(githubPullRequest.checkedAt, new Date(at - FRESH_MS)),
+            and(
+              inArray(githubPullRequest.state, ["open", "draft"]),
+              lt(githubPullRequest.checkedAt, new Date(at - FRESH_MS)),
+            ),
+            and(
+              eq(githubPullRequest.state, "closed"),
+              lt(githubPullRequest.checkedAt, new Date(at - CLOSED_FRESH_MS)),
+            ),
           ),
           or(
             sql`${githubPullRequest.failures} = 0`,
@@ -183,7 +191,11 @@ export function createPullRequests(options: PullRequestOptions) {
           ),
         ),
       )
-      .orderBy(desc(githubPullRequest.lastReadAt))
+      .orderBy(
+        // null, never tried, sorts first
+        asc(githubPullRequest.attemptedAt),
+        desc(githubPullRequest.lastReadAt),
+      )
       .limit(limit)
       .all()
       .map((row) => row.url);
