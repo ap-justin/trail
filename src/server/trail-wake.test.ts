@@ -177,13 +177,17 @@ function register(
   expect([status, stderr]).toEqual([0, ""]);
 }
 
-async function send(from: Bot, to: Bot) {
+async function sendMessage(from: Bot, to: Bot) {
   const res = await request("POST", "/api/v1/messages", {
     key: from.key,
     json: { to: to.actor.id, text: "a secret" },
   });
   expect(res.status).toBe(201);
-  return ((await res.json()) as { message: { id: string } }).message.id;
+  return (await res.json()) as { message: { id: string }; wakes: boolean };
+}
+
+async function send(from: Bot, to: Bot) {
+  return (await sendMessage(from, to)).message.id;
 }
 
 async function assign(bot: Bot) {
@@ -235,7 +239,7 @@ test("a comment wakes the assignee after the assignment is read, even after a re
   await started([[assignment], [first], [await notice(bot, item)]]);
 }, 30_000);
 
-test("--items-only skips messages both before and after connecting when a webhook already handles them", async () => {
+test("--items-only skips messages before and after connecting and reports no message wake to senders", async () => {
   const asker = addBot(`tw-asker${n}`);
   const bot = addBot(`tw-bot${n}`);
   register(bot, ["--agent=a", "--routine=r", "--items-only"]);
@@ -244,7 +248,7 @@ test("--items-only skips messages both before and after connecting when a webhoo
   const assignment = await notice(bot, item);
   await listen([bot]);
   await started([[assignment]]);
-  await send(asker, bot);
+  expect((await sendMessage(asker, bot)).wakes).toBe(false);
   await comment(item, "Check this");
   await started([[assignment], [await notice(bot, item)]]);
 }, 30_000);

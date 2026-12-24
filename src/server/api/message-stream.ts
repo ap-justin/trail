@@ -28,14 +28,14 @@ const streamMessages = createRoute({
     query: z.object({
       includeItems: z.enum(["true", "false", "only"]).optional().meta({
         description:
-          "true adds items to the message stream. only sends item notices alone when a webhook already handles messages. Omit for messages only.",
+          "Omit includeItems or set it to false for messages only. Set it to true for messages and item notices, or to 'only' for item notices alone.",
       }),
     }),
   },
   responses: {
     200: {
       content: { "text/event-stream": { schema: z.string() } },
-      description: `The first event is \`unread\`, \`{messages: [{id, to: {id, name}}]}\`: every message still unread that you may hear of, oldest first, and an empty list when there is none. New messages arrive as \`message\` events with \`{id, to: {id, name}}\`. With includeItems=true or only, the initial event also lists \`items: [{id}]\` and each new item notice arrives as an \`item\` event with \`{id}\`. Only your own items within this key’s current read access appear. Use GET /messages?includeItems=true to read them. With only, messages is empty and no message events follow. After a dropped connection, connect again: the new \`unread\` lists what you missed, along with any message you heard of that its recipient has not marked read, so keep the ids you acted on. Who named you is read as each event is sent, so a bot that removes you as its doorbell is heard of no more. A comment line comes every ${HEARTBEAT_MS / 1000} seconds; the stream ends when its key is revoked and when the server restarts. Ignore events of a type you don't know: more may be added.`,
+      description: `The first event is \`unread\`, \`{messages: [{id, to: {id, name}}]}\`: every message still unread that you may hear of, oldest first, and an empty list when there is none. New messages arrive as \`message\` events with \`{id, to: {id, name}}\`. With \`includeItems=true\` or \`includeItems=only\`, the initial event also lists unread notice ids in \`items: [{id}]\`. New notices arrive as \`item\` events with \`{id}\`. Only notices for your bot and items this key can currently read appear. Use GET /messages?includeItems=true to look them up. With \`includeItems=only\`, \`messages\` is empty and no message events follow. Reconnect after a drop to get the current unread entries, including only the latest notice per item. Keep the ids you acted on to avoid handling them twice. Who named you is read as each event is sent, so a bot that removes you as its doorbell is heard of no more. A comment line comes every ${HEARTBEAT_MS / 1000} seconds; the stream ends when its key is revoked and when the server restarts. Ignore events of a type you don't know: more may be added.`,
     },
     ...readErrors,
     429: jsonContent(

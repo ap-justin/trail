@@ -1,6 +1,4 @@
-import { eq } from "drizzle-orm";
 import { expect, test } from "vitest";
-import { itemInbox } from "../db/schema.js";
 import { projectKey, setupTestApp } from "../test-app.js";
 import { createService } from "./index.js";
 import { createHuman } from "./keys.js";
@@ -16,16 +14,10 @@ function team() {
   return { owner, worker, product };
 }
 
-function inbox(bot: { id: string }) {
-  return db
-    .select({
-      id: itemInbox.noticeId,
-      reason: itemInbox.reason,
-      issueId: itemInbox.issueId,
-    })
-    .from(itemInbox)
-    .where(eq(itemInbox.botId, bot.id))
-    .all();
+function inbox(bot: ReturnType<typeof addBot>["actor"]) {
+  return service
+    .listUnifiedInbox(bot)
+    .items.filter((row) => row.kind === "item");
 }
 
 test("assignment wakes only the new assignee, once per handoff and never for metadata or ordinary status edits", () => {
@@ -70,7 +62,9 @@ test("a human comment reaches the assignee, filer and earlier bot commenters aft
   expect(inbox(peer)).toEqual([]);
   const previous = inbox(worker)[0]?.id;
   const wakes: string[] = [];
-  const stop = bus.subscribeItems(({ id }) => {
+  const recipients: string[] = [];
+  const stop = bus.subscribeItems(({ id, recipientId }) => {
+    recipients.push(recipientId);
     if (!db.$client.inTransaction) wakes.push(id);
   });
   try {
@@ -90,11 +84,12 @@ test("a human comment reaches the assignee, filer and earlier bot commenters aft
     ]);
     expect(received[1]?.id).not.toBe(previous);
     expect(wakes.sort()).toEqual(received.map((row) => row.id).sort());
+    recipients.length = 0;
+    service.addComment(worker, { issueId, body: "Final" });
+    expect(recipients.sort()).toEqual([owner.id, peer.id].sort());
   } finally {
     stop();
   }
-  service.addComment(worker, { issueId, body: "Final" });
-  expect(inbox(human)).toEqual([]);
 });
 
 test("only whole-name mentions override mute, take precedence over comments and re-follow the item", () => {
@@ -106,16 +101,13 @@ test("only whole-name mentions override mute, take precedence over comments and 
     title: "Review",
     assignee: worker.id,
   }).id;
-  db.update(itemInbox)
-    .set({ following: false })
-    .where(eq(itemInbox.botId, worker.id))
-    .run();
+  service.unfollowItem(worker, issueId);
   const say = (body: string) => service.addComment(owner, { issueId, body });
-  const previous = inbox(worker);
+  expect(inbox(worker)).toEqual([]);
   say(
     `user@${worker.displayName}.com @KITTY @Kit-mate @${worker.displayName}more`,
   );
-  expect(inbox(worker)).toEqual(previous);
+  expect(inbox(worker)).toEqual([]);
   say(
     `(@kIT TRAN), @${worker.displayName}, @${worker.displayName}. @${owner.displayName}`,
   );
@@ -176,11 +168,11 @@ test("only the final blocker ending or wait clearing wakes an active assignee", 
   const ready = () =>
     inbox(worker)
       .filter((row) => row.reason === "ready")
-      .map((row) => row.issueId)
+      .map((row) => row.key)
       .sort();
-  expect(ready()).toEqual([open.id, active.id].sort());
+  expect(ready()).toEqual([open.key, active.key].sort());
   service.updateItem(owner, blocked.id, { waitingOn: null });
-  expect(ready()).toEqual([open.id, active.id, blocked.id].sort());
+  expect(ready()).toEqual([open.key, active.key, blocked.key].sort());
   service.updateItem(owner, active.id, wait);
   const beforeClose = inbox(worker);
   service.updateItem(owner, active.id, { status: "done" });
@@ -200,4 +192,20 @@ test("an issue accepted as a todo still wakes its filer, while a planned todo do
   });
   service.updateItem(worker, planned.id, { status: "done" });
   expect(inbox(owner)).toEqual([]);
+});
+
+test("mentions ignore ASCII case but distinguish bot names like Éva and éva", () => {
+  const { owner, product } = team();
+  const upper = addBot("Éva").actor;
+  const lower = addBot("éva").actor;
+  const first = service.addTodo(owner, { product, title: "Draft" });
+  const second = service.addTodo(owner, { product, title: "Review" });
+  service.addComment(owner, { issueId: first.id, body: "@éVA" });
+  service.addComment(owner, { issueId: second.id, body: "@Éva" });
+  expect(service.listUnifiedInbox(lower).items).toMatchObject([
+    { key: first.key, reason: "mention" },
+  ]);
+  expect(service.listUnifiedInbox(upper).items).toMatchObject([
+    { key: second.key, reason: "mention" },
+  ]);
 });

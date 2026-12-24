@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Wakes each bot on this computer when its trail inbox changes.
+ * Wakes registered bots for new trail messages or item notices.
  * One file with no dependencies, for Node 24 or later; docs/wake.md is the
  * guide.
  */
@@ -25,10 +25,10 @@ const HELP = `Usage:
       Listen for new inbox entries with each registered bot's own key.
       Runs until stopped and picks up bots added or removed meanwhile.
   trail-wake.ts add --name=<name> --key-file=<file> --agent=<OpenBot agent id> --routine=<OpenBot routine id> [--items-only]
-      Start the OpenBot routine for messages and item updates. Replaces
+      Register an OpenBot routine for messages and item updates. Replaces
       the previous registration under that name.
   trail-wake.ts add --name=<name> --key-file=<file> -- <command> [argument...]
-      Run a command for messages only. Give its full path.
+      Register a command for messages only. Give its full path.
       The ids of the messages are in its TRAIL_MESSAGE_IDS, with spaces between.
   trail-wake.ts remove --name=<name>
       Forget a bot.
@@ -142,6 +142,7 @@ async function* eventsOf(
   }
 }
 
+/** Starts the routine with a sample of ids. The routine reads the full inbox. */
 async function startRoutine(
   { agent, routine, itemsOnly }: Routine,
   ids: string[],
@@ -197,13 +198,14 @@ async function listenFor(
   const wokenFile = join(stateDir, `${name}.json`);
   /** Persist ids so a reconnect or restart doesn't repeat a wake. */
   let woken = new Set<string>(JSON.parse(readIfThere(wokenFile) ?? "[]"));
+  /** Includes ids in the current start until it succeeds. */
   const pending = new Set<string>();
   let waking = false;
 
   const wait = (ms: number) =>
     sleep(ms, undefined, { signal: removed }).catch(() => {});
 
-  /** One start covers all pending ids, including retries. */
+  /** Each attempt covers all pending ids. Callers can leave retries running in the background. */
   async function wake() {
     if (waking) return;
     waking = true;

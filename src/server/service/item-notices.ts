@@ -11,7 +11,7 @@ import {
 } from "../db/schema.js";
 import type { ActivityEvent, ItemNotice } from "../events/bus.js";
 import type { Tx } from "./tx.js";
-import { isClosed } from "./validate.js";
+import { foldAscii, isClosed } from "./validate.js";
 import { blockedAmong } from "./workflow.js";
 
 type Reason = (typeof inboxReasons)[number];
@@ -24,9 +24,9 @@ function mentionedBots(tx: Tx, body: string) {
     .from(actor)
     .where(eq(actor.kind, "bot"))
     .all()
-    .map(({ id, name }) => ({ id, name: name.toLowerCase() }))
+    .map(({ id, name }) => ({ id, name: foldAscii(name) }))
     .sort((a, b) => b.name.length - a.name.length);
-  const text = body.toLowerCase();
+  const text = foldAscii(body);
   // A display name can contain spaces or punctuation, or start with another bot's name.
   for (const match of text.matchAll(/(?<![\p{L}\p{M}\p{N}_.+@-])@/gu)) {
     const start = match.index + 1;
@@ -111,7 +111,8 @@ function filedAsIssue(tx: Tx, item: Item): boolean {
 
 function targets(
   tx: Tx,
-  { action, subjectId, payload }: ActivityEvent,
+  { action, payload }: ActivityEvent,
+  issueId: string,
 ): Target[] {
   if (
     action !== "comment.created" &&
@@ -120,8 +121,6 @@ function targets(
   ) {
     return [];
   }
-  const issueId = action === "comment.created" ? payload.issueId : subjectId;
-  if (typeof issueId !== "string") return [];
   const { status, waitingOn, assigneeId, body } = payload;
   if (action !== "comment.created" && !assigneeId && !status && !waitingOn)
     return [];
@@ -158,11 +157,19 @@ function targets(
   return result;
 }
 
-export function enqueueItemNotices(tx: Tx, event: ActivityEvent): ItemNotice[] {
-  const pending = targets(tx, event).filter(
+export function enqueueItemNotices(tx: Tx, event: ActivityEvent) {
+  const notices: ItemNotice[] = [];
+  const sameItemRecipients: string[] = [];
+  const queued = { notices, sameItemRecipients };
+  const eventItemId =
+    event.action === "comment.created"
+      ? event.payload.issueId
+      : event.subjectId;
+  if (typeof eventItemId !== "string") return queued;
+  const pending = targets(tx, event, eventItemId).filter(
     ({ botId }) => botId !== event.actorId,
   );
-  if (!pending.length) return [];
+  if (!pending.length) return queued;
   const ids = pending.map((row) => row.botId);
   const bots = new Set(
     tx
@@ -172,7 +179,6 @@ export function enqueueItemNotices(tx: Tx, event: ActivityEvent): ItemNotice[] {
       .all()
       .map((row) => row.id),
   );
-  const notices: ItemNotice[] = [];
   for (const { botId, issueId, reason } of pending) {
     if (!bots.has(botId)) continue;
     const noticeId = newId();
@@ -195,7 +201,9 @@ export function enqueueItemNotices(tx: Tx, event: ActivityEvent): ItemNotice[] {
           : or(isNull(itemInbox.following), eq(itemInbox.following, true)),
       })
       .run();
-    if (changes) notices.push({ id: noticeId, recipientId: botId });
+    if (!changes) continue;
+    notices.push({ id: noticeId, recipientId: botId });
+    if (issueId === eventItemId) sameItemRecipients.push(botId);
   }
-  return notices;
+  return queued;
 }

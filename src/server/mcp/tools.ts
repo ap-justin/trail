@@ -1167,7 +1167,7 @@ export function registerTools(
   register(
     "list_inbox",
     {
-      description: `List incoming messages, newest first. Set includeItems true to include work your key can read. Each entry then has kind message or item. For a message, preview contains the first ${MESSAGE_PREVIEW_CHARS} characters. Use get_thread for the full conversation and message_bot with replyTo if expectsReply is true. For an item, open its key with get_item and list_comments. Each item appears once, with the latest reason: assigned, comment, mention, ready or ended. Call mark_read after handling each entry. Use unfollow_item to mute one item. Pass nextCursor as cursor with the same all and includeItems for the next page.`,
+      description: `List incoming messages, newest first and unread only unless all is true. Set includeItems to true to add notices for items your key can read. Each entry then has kind message or item. A message preview contains the first ${MESSAGE_PREVIEW_CHARS} characters. Pass the message id as messageId to get_thread for the full conversation. To answer a request with expectsReply true, call message_bot with replyTo set to that id. Each item appears once with its latest reason (assigned, comment, mention, ready or ended). Pass its key as item to get_item and list_comments. Use unfollow_item to mute it. Call mark_read after handling each entry. For the next page pass nextCursor as cursor and keep all and includeItems unchanged.`,
       inputSchema: () =>
         z.strictObject({
           all: z

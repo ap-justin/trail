@@ -273,17 +273,19 @@ describe.each(pairs)("$tool against $rest", (pair) => {
     );
   });
 
-  test("every exemption is a field that still exists", async () => {
-    const { toolFields, routeFields } = await load();
-    expect(
-      toolOnly.filter((f) => !toolFields(tool).includes(f)),
-      "toolOnly names a field the tool no longer has",
-    ).toEqual([]);
-    expect(
-      restOnly.filter((f) => !routeFields(rest).includes(f)),
-      "restOnly names a field the route no longer has",
-    ).toEqual([]);
-  });
+  if (toolOnly.length || restOnly.length) {
+    test("every exemption is a field that still exists", async () => {
+      const { toolFields, routeFields } = await load();
+      expect(
+        toolOnly.filter((f) => !toolFields(tool).includes(f)),
+        "toolOnly names a field the tool no longer has",
+      ).toEqual([]);
+      expect(
+        restOnly.filter((f) => !routeFields(rest).includes(f)),
+        "restOnly names a field the route no longer has",
+      ).toEqual([]);
+    });
+  }
 
   test("a route taking an Idempotency-Key header has a tool taking idempotency_key", async () => {
     const { toolFields, takesIdempotencyHeader } = await load();

@@ -436,6 +436,31 @@ test("an event and its deliveries are written in one transaction: a failed queue
   ).toBe(0);
 });
 
+test("a failed notice insert rolls back the item and its activity without waking the assignee", async () => {
+  const product = await newProject();
+  const assignee = addBot(`rollback-${product}`).actor;
+  const activity = () => api("GET", `/activity?product=${product}`);
+  const before = await activity();
+  db.$client.exec(
+    "create trigger refuse_notice before insert on item_inbox begin select raise(abort, 'notice failed'); end",
+  );
+  const woke: string[] = [];
+  const stop = bus.subscribeItems(({ recipientId }) => woke.push(recipientId));
+  try {
+    const res = await request("POST", "/api/v1/items", {
+      json: { product, type: "todo", title: "Draft", assignee: assignee.id },
+    });
+    expect(res.status).toBe(500);
+  } finally {
+    stop();
+    db.$client.exec("drop trigger refuse_notice");
+  }
+  expect((await api("GET", `/items?product=${product}`)).items).toEqual([]);
+  expect(await activity()).toEqual(before);
+  expect(service.listUnifiedInbox(assignee).items).toEqual([]);
+  expect(woke).toEqual([]);
+});
+
 test("replacing a key with inboxOnly keeps its inbox webhook delivering and stops its activity webhook", async () => {
   answer = 200;
   const prod = await newProject();
@@ -550,6 +575,18 @@ test("skipInbox skips only an opted-in subscriber's overlapping event and leaves
       "trail.item.created",
       "trail.comment.created",
     ]);
+    service.unfollowItem(owner, item.key);
+    woke.length = 0;
+    const queued = deliveries(hook.id);
+    service.addComment(writer, { issueId: item.id, body: "While muted." });
+    expect(woke).toEqual([]);
+    expect(deliveries(hook.id)).toEqual([...queued, "trail.comment.created"]);
+    service.addComment(writer, {
+      issueId: item.id,
+      body: `@${owner.displayName} please check.`,
+    });
+    expect(woke).toEqual([owner.id]);
+    expect(deliveries(hook.id)).toEqual([...queued, "trail.comment.created"]);
   } finally {
     stop();
   }
@@ -593,4 +630,36 @@ test("skipInbox preserves project membership when the same write also assigns th
       .where(eq(webhookDelivery.subscriptionId, hook.id))
       .all(),
   ).toEqual([{ type: "trail.project.item_added" }]);
+});
+
+test("skipInbox keeps the prerequisite update when a different item becomes ready", async () => {
+  const writer = bot.actor;
+  const assignee = addBot("dependent-assignee").actor;
+  const product = projectKey();
+  service.createProduct(writer, { key: product, name: product });
+  const prerequisite = service.addTodo(writer, { product, title: "Draft" });
+  const dependent = service.addTodo(writer, {
+    product,
+    title: "Review",
+    assignee: assignee.id,
+    dependsOn: [prerequisite.key],
+  });
+  const hook = await service.createWebhook(assignee, {
+    ...endpoint,
+    products: [product],
+    skipInbox: true,
+  });
+
+  service.updateItem(writer, prerequisite.id, { status: "done" });
+  expect(service.listUnifiedInbox(assignee).items).toMatchObject([
+    { key: dependent.key, reason: "ready" },
+  ]);
+  expect(
+    db
+      .select({ type: webhookDelivery.type })
+      .from(webhookDelivery)
+      .where(eq(webhookDelivery.subscriptionId, hook.id))
+      .orderBy(webhookDelivery.seq)
+      .all(),
+  ).toEqual([{ type: "trail.issue.updated" }, { type: "trail.item.updated" }]);
 });

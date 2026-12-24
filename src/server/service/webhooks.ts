@@ -641,26 +641,27 @@ export function resume(tx: Tx, subscriptionId: string, now: number) {
  * product, any of the project's products now) and every subscription
  * following a project the event belongs to now: the outbox row exists exactly
  * when the event does. Subscriptions owned by the event's author are skipped
- * unless they opted in with includeOwnEvents. With skipInbox, only an item
- * notice queued for this same event and bot takes its place. A subscription matching both
- * ways is queued once. A paused subscription is queued too; its deliveries wait.
+ * unless they opted in with includeOwnEvents. With skipInbox, a notice for
+ * the same bot and item takes this event's place. A dependent becoming ready
+ * still leaves the prerequisite's update to deliver. A subscription matching
+ * both ways is queued once. A paused subscription is queued too; its deliveries wait.
  */
 export function enqueueDeliveries(
   tx: Tx,
   event: typeof activityEvent.$inferSelect,
   now: number,
-  inboxRecipients: string[],
+  sameItemRecipients: string[],
 ) {
   const wantsEvent = and(
     or(
       eq(webhookSubscription.includeOwnEvents, true),
       ne(webhookSubscription.actorId, event.actorId),
     ),
-    inboxRecipients.length === 0
+    sameItemRecipients.length === 0
       ? undefined
       : or(
           eq(webhookSubscription.skipInbox, false),
-          notInArray(webhookSubscription.actorId, inboxRecipients),
+          notInArray(webhookSubscription.actorId, sameItemRecipients),
         ),
   );
   const followed =

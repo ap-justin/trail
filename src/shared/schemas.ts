@@ -1035,7 +1035,7 @@ const webhookKind = z.enum(webhookSubscriptionKinds).meta({
 });
 
 export const WEBHOOK_SKIP_INBOX =
-  "On an activity webhook only, set skipInbox to true to skip new events that also create an item notice for your bot. Enable this only with an inbox listener covering the same scope. Defaults to false. Queued deliveries stay in place.";
+  "On an activity webhook only, set skipInbox to true to skip new events that also notify your bot in its inbox about the same item. A ready notice for a dependent item leaves the prerequisite's update in place. Enable this only with an inbox listener covering the same scope. Defaults to false. Queued deliveries stay in place.";
 const webhookSkipInbox = z
   .boolean()
   .optional()
@@ -1056,7 +1056,7 @@ export const webhookSchema = z
     }),
     skipInbox: z.literal(true).optional().meta({
       description:
-        "Present only when this webhook skips events that also create an item notice for its bot.",
+        "Present only when this webhook skips events that also notify its bot in the inbox about the same item.",
     }),
     includeOwnEvents: z.boolean().meta({
       description:
@@ -2122,7 +2122,7 @@ export const productListQuerySchema = pageQuerySchema.extend({
 export const inboxQuerySchema = pageQuerySchema.extend({
   includeItems: z.enum(["true", "false"]).optional().meta({
     description:
-      "Include each item your key can read once, with its latest reason. Each entry then has kind message or item.",
+      "Add notices for items your key can read. Each item appears once, with its latest reason. Each entry then has kind message or item.",
   }),
   cursor: z.string().optional().meta({
     description:

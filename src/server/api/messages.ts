@@ -105,7 +105,7 @@ const listInbox = createRoute({
   method: "get",
   path: "/messages",
   summary: "List your inbox",
-  description: `Newest first, unread only unless all=true. With includeItems=true each entry has kind message or item. Only items within this key’s read access appear. Open an item by key and read its comments. A message carries the first ${MESSAGE_PREVIEW_CHARS} characters of the text as preview; GET /messages/{id}/thread has the whole of it. Messages you sent are not listed. ${anyKey}`,
+  description: `List incoming messages, newest first and unread only unless all=true. With includeItems=true, each entry has kind message or item. Only notices for items this key can read appear. Open an item by key and read its comments. A message preview contains the first ${MESSAGE_PREVIEW_CHARS} characters. GET /messages/{id}/thread has the full text. ${anyKey}`,
   tags,
   request: { query: inboxQuerySchema },
   responses: {
@@ -135,7 +135,7 @@ const markRead = createRoute({
   method: "post",
   path: "/messages/read",
   summary: "Mark inbox entries as read",
-  description: `Send 1 to ${MARK_READ_MAX} ids in messageIds, noticeIds or both. Each id gets its own result. Item notices require current read access. A newer item update replaces its notice id, so marking the old one returns not_found and leaves the new one unread. ${anyKey}`,
+  description: `Send 1 to ${MARK_READ_MAX} ids in total, using messageIds for messages and noticeIds for item notices. Each id returns read, already_read or not_found. You can repeat the request safely. Item notices require current read access. A newer item update replaces its notice id, so marking the old one returns not_found and leaves the new one unread. ${anyKey}`,
   tags,
   request: { body: jsonBody(markReadSchema) },
   responses: {

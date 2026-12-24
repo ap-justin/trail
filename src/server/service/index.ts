@@ -1185,13 +1185,8 @@ export function createService({
         const committed = events.map((e) => {
           const row = tx.insert(activityEvent).values(e).returning().get();
           const queued = enqueueItemNotices(tx, row);
-          enqueueDeliveries(
-            tx,
-            row,
-            webhooks.now(),
-            queued.map((notice) => notice.recipientId),
-          );
-          for (const notice of queued) notices.push(notice);
+          enqueueDeliveries(tx, row, webhooks.now(), queued.sameItemRecipients);
+          for (const notice of queued.notices) notices.push(notice);
           enqueueIssueEndMail(tx, row, webhooks.now());
           return row;
         });
