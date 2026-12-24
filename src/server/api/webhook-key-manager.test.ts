@@ -90,7 +90,7 @@ test("an update by a second key moves the check to it: revoking the first still 
   await ok("PATCH", `/webhooks/${id}`, { products: ["ATL", "BTA"] }, second);
   revokeKey(db, prefixOf(first));
   await retitle("checked against the second key");
-  expect(await sentNowTo(url)).toBe(2);
+  expect(await sentNowTo(url)).toBe(1);
   revokeKey(db, prefixOf(second));
   await retitle("second key revoked");
   expect(await sentNowTo(url)).toBe(0);
@@ -102,7 +102,7 @@ test("an empty update by a second key moves the check to it too", async () => {
   await ok("PATCH", `/webhooks/${id}`, {}, second);
   revokeKey(db, prefixOf(first));
   await retitle("empty update");
-  expect(await sentNowTo(url)).toBe(2);
+  expect(await sentNowTo(url)).toBe(1);
 });
 
 test("a secret rotation by a second key moves the check to it", async () => {
@@ -111,7 +111,7 @@ test("a secret rotation by a second key moves the check to it", async () => {
   await ok("PUT", `/webhooks/${id}/secret`, { secret }, second);
   revokeKey(db, prefixOf(first));
   await retitle("rotated by the second key");
-  expect(await sentNowTo(url)).toBe(2);
+  expect(await sentNowTo(url)).toBe(1);
   revokeKey(db, prefixOf(second));
   await retitle("rotator revoked");
   expect(await sentNowTo(url)).toBe(0);

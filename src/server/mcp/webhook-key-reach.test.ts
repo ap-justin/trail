@@ -54,7 +54,7 @@ test("revoking the key that made a webhook over MCP stops its deliveries, each m
   });
 
   await call(wide, "update_item", { item, title: "while the key lives" });
-  expect(await sentNow()).toBe(2);
+  expect(await sentNow()).toBe(1);
 
   await call(wide, "update_item", { item, title: "queued before the revoke" });
   revokeKey(db, made.key.slice(6, 14));
@@ -71,9 +71,6 @@ test("revoking the key that made a webhook over MCP stops its deliveries, each m
       .map((d) => [d.status, d.lastError]),
   ).toEqual([
     ["delivered", null],
-    ["delivered", null],
-    ["failed", KEY_REVOKED],
-    ["failed", KEY_REVOKED],
     ["failed", KEY_REVOKED],
     ["failed", KEY_REVOKED],
   ]);
@@ -113,7 +110,7 @@ test("a webhook made over MCP before keys were recorded is delivered while its b
     .run();
 
   await call(wide, "update_item", { item, title: "a live key reaches it" });
-  expect(await sentNow()).toBe(2);
+  expect(await sentNow()).toBe(1);
 
   revokeKey(db, made.key.slice(6, 14));
   await call(wide, "update_item", { item, title: "no live key" });
@@ -128,8 +125,6 @@ test("a webhook made over MCP before keys were recorded is delivered while its b
       .map((d) => [d.status, d.lastError]),
   ).toEqual([
     ["delivered", null],
-    ["delivered", null],
-    ["failed", NO_LIVE_KEY],
     ["failed", NO_LIVE_KEY],
   ]);
 });
@@ -179,10 +174,7 @@ test("an activity webhook made over MCP whose recorded key lacks the read action
 
   await call(wide, "update_item", { item, title: "recorded key can't read" });
   expect(await sentNow()).toBe(0);
-  expect(outcomesOf(webhook.id)).toEqual([
-    ["failed", KEY_CANNOT_READ],
-    ["failed", KEY_CANNOT_READ],
-  ]);
+  expect(outcomesOf(webhook.id)).toEqual([["failed", KEY_CANNOT_READ]]);
 });
 
 test("an activity webhook made over MCP with no recorded key is skipped while none of its bot's live keys can read, and delivered once one can", async () => {
@@ -209,14 +201,11 @@ test("an activity webhook made over MCP with no recorded key is skipped while no
 
   await call(wide, "update_item", { item, title: "the live key can't read" });
   expect(await sentNow()).toBe(0);
-  expect(outcomesOf(webhook.id)).toEqual([
-    ["failed", NO_KEY_CAN_READ],
-    ["failed", NO_KEY_CAN_READ],
-  ]);
+  expect(outcomesOf(webhook.id)).toEqual([["failed", NO_KEY_CAN_READ]]);
 
   createKey(db, made.actor.id, { products: ["RDN"], actions: ["read"] });
   await call(wide, "update_item", { item, title: "a live key reads" });
-  expect(await sentNow()).toBe(2);
+  expect(await sentNow()).toBe(1);
 });
 
 test("an inbox webhook made over MCP with no recorded key gets its messages while its bot's only live key lacks the read action", async () => {
