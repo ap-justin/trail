@@ -17,6 +17,7 @@ const results = {
       waitingOn: null,
       ask: null,
       waitingSince: null,
+      choices: null,
     },
   ],
 };
@@ -75,6 +76,7 @@ describe("SearchResults", () => {
               waitingOn: null,
               ask: null,
               waitingSince: null,
+              choices: null,
             },
           ],
         }}
@@ -96,6 +98,7 @@ describe("SearchResults", () => {
       waitingOn: null,
       ask: null,
       waitingSince: null,
+      choices: null,
     };
     render(
       <SearchResults
@@ -273,6 +276,7 @@ describe("an item waiting on someone", () => {
         waitingOn: "Justin",
         ask,
         waitingSince: "2026-11-10T12:00:00.000Z",
+        choices: null,
       },
     ]);
     const link = itemLink();
@@ -299,6 +303,7 @@ describe("an item waiting on someone", () => {
         waitingOn: "Justin",
         ask,
         waitingSince: "2026-11-10T12:00:00.000Z",
+        choices: null,
       },
     ]);
     const link = itemLink();

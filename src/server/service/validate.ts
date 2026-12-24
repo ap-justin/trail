@@ -114,6 +114,10 @@ export function nonBlank(value: string, field: string): string {
 /** In characters, as the issue_waiting_on_check and issue_ask_check CHECKs count them (SQLite's length()). */
 export const WAITING_ON_MAX = 60;
 export const ASK_MAX = 280;
+/** In characters too; the count is held by the issue_choices_check CHECK, the length here alone. */
+export const CHOICE_MAX = 40;
+export const CHOICES_MIN = 2;
+export const CHOICES_MAX = 4;
 
 const characters = (text: string) => [...text].length;
 
@@ -149,6 +153,35 @@ export function validAsk(raw: string): string {
     );
   }
   return ask;
+}
+
+/** An ask's choices as stored: `CHOICES_MIN` to `CHOICES_MAX` trimmed labels, no two the same in any case. */
+export function validChoices(raw: string[]): string[] {
+  if (raw.length < CHOICES_MIN || raw.length > CHOICES_MAX) {
+    throw new ValidationError(
+      `an ask offers ${CHOICES_MIN} to ${CHOICES_MAX} choices, and this one has ${raw.length}: send that many, or leave choices out for a written answer`,
+    );
+  }
+  const choices = raw.map((c) => c.trim());
+  for (const choice of choices) {
+    if (choice === "") {
+      throw new ValidationError(
+        "one of the choices is blank: send the words the person picks, like Frankfurt",
+      );
+    }
+    const length = characters(choice);
+    if (length > CHOICE_MAX) {
+      throw new ValidationError(
+        `a choice is ${length} characters, and one holds at most ${CHOICE_MAX}: send a shorter one, and put the detail in ask or a comment (add_comment)`,
+      );
+    }
+  }
+  if (new Set(choices.map(foldAscii)).size < choices.length) {
+    throw new ValidationError(
+      "choices holds the same choice twice: send choices that differ by more than their casing",
+    );
+  }
+  return choices;
 }
 
 /** In UTF-16 code units, as zod's `.max` counts, so the API schema and the service agree. */

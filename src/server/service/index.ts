@@ -90,7 +90,7 @@ import {
   normalImport,
   zeroCounts,
 } from "./import.js";
-import { enqueueItemNotices, takenFrom } from "./item-notices.js";
+import { enqueueItemNotices, type Told, takenFrom } from "./item-notices.js";
 import { exactRank, itemMatches } from "./item-search.js";
 import {
   type Actor,
@@ -120,6 +120,7 @@ import {
 import type { Tx } from "./tx.js";
 import {
   completedAtOf,
+  foldAscii,
   ITEM_NOTES_MAX,
   isClosed,
   type Link,
@@ -133,6 +134,7 @@ import {
   slugOfName,
   validAsk,
   validBotTitle,
+  validChoices,
   validEstimate,
   validHealth,
   validLabelNames,
@@ -429,6 +431,8 @@ export type ItemInput = {
   waitingOn?: string;
   /** what that person has to do */
   ask?: string;
+  /** the choices the ask offers; only sent with `ask` */
+  choices?: string[];
 };
 /** Todos to create together. `product` takes the product's key or id, `project` a slug. */
 export type PlanInput = {
@@ -518,11 +522,22 @@ export type IssuePatch = {
   ask?: string;
   /** posted on the item in the same write, before its fields change */
   comment?: string;
+  /** the choices the ask offers; only sent with `ask`, and an ask sent without them offers none */
+  choices?: string[];
 };
 export type CommentInput = {
   issueId: string;
   body: string;
   externalRef?: string | null;
+};
+export type AnswerInput = {
+  issueId: string;
+  /** the names the item may wait on this person by */
+  names: string[];
+  /** the ask answered, by its waitingSince as the person saw it */
+  waitingSince: Date;
+  /** one of the ask's choices, or an answer in the person's own words */
+  answer: { choice: string } | { body: string };
 };
 /** Exactly one of `product` (key or id) and `project` (slug). */
 export type StatusTarget = { product?: string; project?: string };
@@ -744,30 +759,39 @@ function changesOf<T extends object>(
   return changes;
 }
 
-/** Who an item waits on, with the ask, since when and set by whom: all four, or all null. */
+/** Who an item waits on, with the ask, since when and set by whom: all four, or all null; and the ask's choices, if any. */
 type Wait = Pick<
   IssueRow,
-  "waitingOn" | "ask" | "waitingSince" | "waitingSetBy"
+  "waitingOn" | "ask" | "waitingSince" | "waitingSetBy" | "choices"
 >;
-type WaitSent = Pick<IssuePatch, "waitingOn" | "ask">;
+type WaitSent = Pick<IssuePatch, "waitingOn" | "ask" | "choices">;
 
 const NOT_WAITING: Wait = {
   waitingOn: null,
   ask: null,
   waitingSince: null,
   waitingSetBy: null,
+  choices: null,
 };
 
-/** waiting_on and ask as sent, checked before any item is read: a name needs an ask, and a null goes alone. */
+/** waiting_on, ask and choices as sent, checked before any item is read: a name needs an ask, choices do too, and a null goes alone. */
 function waitRequested(patch: WaitSent): WaitSent {
-  if (patch.waitingOn === null && patch.ask !== undefined) {
+  if (
+    patch.waitingOn === null &&
+    (patch.ask !== undefined || patch.choices !== undefined)
+  ) {
     throw new ValidationError(
-      "waiting_on null stops the wait and clears the ask with it, so send it alone: leave ask out to clear, or send waiting_on with a name to ask someone new",
+      "waiting_on null stops the wait and clears the ask and its choices, so send it alone: leave ask and choices out to clear, or send waiting_on with a name to ask someone new",
     );
   }
   if (typeof patch.waitingOn === "string" && patch.ask === undefined) {
     throw new ValidationError(
       "waiting_on needs an ask: send ask with it, one sentence on what the person has to do, like Choose the bucket's region",
+    );
+  }
+  if (patch.choices !== undefined && patch.ask === undefined) {
+    throw new ValidationError(
+      "choices belong to an ask, so send ask with them: on an item already waiting, that replaces its ask and choices; on any other, send waiting_on too",
     );
   }
   return {
@@ -776,6 +800,8 @@ function waitRequested(patch: WaitSent): WaitSent {
         ? validWaitingOn(patch.waitingOn)
         : patch.waitingOn,
     ask: patch.ask === undefined ? undefined : validAsk(patch.ask),
+    choices:
+      patch.choices === undefined ? undefined : validChoices(patch.choices),
   };
 }
 
@@ -784,23 +810,34 @@ const ownerAddsTodos = (owner: string, key: string) =>
 
 /** The wait a new item starts with, set by `setBy`; undefined when none was sent. */
 function waitAtStart(
-  input: Pick<ItemInput, "waitingOn" | "ask">,
+  input: Pick<ItemInput, "waitingOn" | "ask" | "choices">,
   asked: IssueType | undefined,
   setBy: string,
 ): Wait | undefined {
-  if (input.waitingOn === undefined && input.ask === undefined) return;
+  if (
+    input.waitingOn === undefined &&
+    input.ask === undefined &&
+    input.choices === undefined
+  )
+    return;
   if (asked === "note") {
     throw new ValidationError(
-      "a note never waits on anyone, since nobody has to act on it: leave waiting_on and ask out, and set them on the issue or todo the person's answer moves along",
+      "a note never waits on anyone, since nobody has to act on it: leave waiting_on, ask and choices out, and set them on the issue or todo the person's answer moves along",
     );
   }
-  const { waitingOn, ask } = waitRequested(input);
+  const { waitingOn, ask, choices = null } = waitRequested(input);
   if (waitingOn == null || ask === undefined) {
     throw new ValidationError(
       "ask needs waiting_on: send waiting_on with it, the name of the person the item waits on, like Justin",
     );
   }
-  return { waitingOn, ask, waitingSince: new Date(), waitingSetBy: setBy };
+  return {
+    waitingOn,
+    ask,
+    choices,
+    waitingSince: new Date(),
+    waitingSetBy: setBy,
+  };
 }
 
 /** What a new item's own fields hold as stored, checked before anything is resolved. */
@@ -832,8 +869,9 @@ function newItemFields(
 
 /**
  * The wait an update leaves on `row`, undefined when it stays as it is. A name
- * or an ask sets it, stamped `now` by `setBy`; null, becoming a note, and
- * moving to done or canceled clear it.
+ * or an ask sets it, stamped `now` by `setBy`, with the choices sent beside it
+ * and none of the last ask's; null, becoming a note, and moving to done or
+ * canceled clear it.
  */
 function waitAfter(
   row: IssueRow,
@@ -865,13 +903,21 @@ function waitAfter(
         `${next.key} waits on nobody, so an ask alone has no one to ask: send waiting_on, the person's name, with it`,
       );
     }
+    const choices = sent.choices ?? null;
     // case-sensitive: a name resent in new casing is kept in that casing
-    if (waitingOn === row.waitingOn && sent.ask === row.ask) return undefined;
+    if (
+      waitingOn === row.waitingOn &&
+      sent.ask === row.ask &&
+      sameJson(choices, row.choices)
+    ) {
+      return undefined;
+    }
     return {
       waitingOn,
       ask: sent.ask,
       waitingSince: next.now,
       waitingSetBy: next.setBy,
+      choices,
     };
   }
   const ends =
@@ -883,7 +929,12 @@ function waitAfter(
 export const waitingOnIs = (name: string) =>
   sql`${issue.waitingOn} = ${name} collate nocase`;
 
-/** A wait's change entries: name, ask and since, all three, so an event reads whom it asked or stopped asking and what. */
+/** Whether an item waiting on `waitingOn` waits on someone of these names, ignoring the case of A-Z. */
+export const waitsOnAny = (waitingOn: string | null, names: string[]) =>
+  waitingOn !== null &&
+  names.some((name) => foldAscii(name) === foldAscii(waitingOn));
+
+/** A wait's change entries: name, ask and since, all three, so an event reads whom it asked or stopped asking and what; and choices when either ask offers any. */
 const waitChanges = (row: Wait, wait: Wait): Record<string, Change> => ({
   waitingOn: { from: row.waitingOn, to: wait.waitingOn },
   ask: { from: row.ask, to: wait.ask },
@@ -891,6 +942,9 @@ const waitChanges = (row: Wait, wait: Wait): Record<string, Change> => ({
     from: row.waitingSince?.toISOString() ?? null,
     to: wait.waitingSince?.toISOString() ?? null,
   },
+  ...((row.choices ?? wait.choices) !== null && {
+    choices: { from: row.choices, to: wait.choices },
+  }),
 });
 
 /** The fields of `next` whose value differs from `current`, Dates compared by instant. */
@@ -1271,11 +1325,12 @@ export function createService({
         const events = event === null ? [] : [event].flat();
         // the inbox holds one entry per bot and item, under its latest notice's id
         const notices = new Map<string, ItemNotice>();
+        const told: Told[] = [];
         const previousAssigneeId = takenFrom(events);
         // one insert per event: each reads max(seq) for its own
         const committed = events.map((e) => {
           const row = tx.insert(activityEvent).values(e).returning().get();
-          const queued = enqueueItemNotices(tx, row, previousAssigneeId);
+          const queued = enqueueItemNotices(tx, row, told, previousAssigneeId);
           enqueueDeliveries(tx, row, webhooks.now(), queued.sameItemRecipients);
           for (const { id, recipientId, issueId } of queued.notices) {
             notices.set(`${recipientId} ${issueId}`, { id, recipientId });
@@ -3325,6 +3380,7 @@ export function createService({
         ...(created.waitingOn !== null && {
           waitingOn: created.waitingOn,
           ask: created.ask,
+          ...(created.choices && { choices: created.choices }),
         }),
       },
     };
@@ -3392,7 +3448,7 @@ export function createService({
         productId: target.productId,
         action: "comment.created",
         payload: {
-          issueId: target.id,
+          issueId: created.issueId,
           body: created.body,
           externalRef: created.externalRef,
         },
@@ -3455,7 +3511,7 @@ export function createService({
    * note's about, are those the caller reaches, since a replay may come from
    * another key of the bot or after a scope edit; a stored replay from before
    * items carried their product key and projects, or before migration 0023 gave
-   * them filedFor, is brought to today's shape.
+   * them filedFor or 0032 choices, is brought to today's shape.
    */
   function currentShape(
     item: WrittenItem | LegacyStoredItem,
@@ -3475,6 +3531,7 @@ export function createService({
         ...item,
         projects,
         filedFor: item.filedFor ?? null,
+        choices: item.choices ?? null,
         workflowState: deriveWorkflowState({
           type: item.type,
           status: item.status,
@@ -3620,6 +3677,7 @@ export function createService({
             filed_for: input.filed_for,
             waitingOn: wait?.waitingOn,
             ask: wait?.ask,
+            choices: wait?.choices ?? undefined,
           },
           // as issue.create hashed it before migration 0015, when every create named its product and none a project
           legacyRequest: named &&
@@ -5193,6 +5251,62 @@ export function createService({
             }
             return insertComment(tx, actor, target, fields);
           },
+        };
+      });
+    },
+
+    /**
+     * Answers the ask an item waits on this person with: their comment and the
+     * wait's end in one write, so neither lands alone and a second answer finds
+     * the wait gone.
+     */
+    answerAsk(
+      actor: ActingActor,
+      { issueId, names, waitingSince, answer }: AnswerInput,
+    ): Comment {
+      return commit((tx) => {
+        const row = resolveIssueRow(tx, issueId, actor);
+        if (row.waitingSince?.getTime() !== waitingSince.getTime()) {
+          throw new ConflictError(
+            row.waitingSince === null
+              ? "This ask was already answered or withdrawn."
+              : "This ask has changed. Read the new one, then answer.",
+            "ask_changed",
+          );
+        }
+        if (!waitsOnAny(row.waitingOn, names)) {
+          throw new ForbiddenError(
+            `This item is waiting on ${row.waitingOn}, so only they can answer.`,
+          );
+        }
+        if ("choice" in answer && !row.choices?.includes(answer.choice)) {
+          throw new ValidationError("That isn't one of this ask's choices.");
+        }
+        const body = "choice" in answer ? answer.choice : answer.body;
+        if (body.trim() === "") {
+          throw new ValidationError("body must not be empty");
+        }
+        const posted = insertComment(tx, actor, row, {
+          body,
+          externalRef: null,
+        });
+        tx.update(issue)
+          .set({ ...NOT_WAITING, updatedAt: new Date() })
+          .where(eq(issue.id, row.id))
+          .run();
+        return {
+          result: posted.result,
+          event: [
+            posted.event,
+            {
+              actorId: actor.id,
+              subjectType: "issue",
+              subjectId: row.id,
+              productId: row.productId,
+              action: "issue.updated",
+              payload: waitChanges(row, NOT_WAITING),
+            },
+          ],
         };
       });
     },

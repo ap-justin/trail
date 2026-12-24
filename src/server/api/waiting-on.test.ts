@@ -1,4 +1,7 @@
+import { eq } from "drizzle-orm";
 import { expect, test } from "vitest";
+import { idempotencyKey, issue } from "../db/schema.js";
+import { storeResult } from "../service/idempotency.js";
 import { createBot } from "../service/keys.js";
 import { atFakeTimeAsync, projectKey, setupTestApp } from "../test-app.js";
 
@@ -27,7 +30,11 @@ test("PATCH /items/{key} sets a wait that GET /items/{key} and GET /items?waitin
   );
   const set = await json(
     await request("PATCH", `/api/v1/items/${todo.key}`, {
-      json: { waiting_on: "Justin", ask: "Pick a region" },
+      json: {
+        waiting_on: "Justin",
+        ask: "Pick a region",
+        choices: ["Frankfurt", "Virginia"],
+      },
     }),
     200,
   );
@@ -36,6 +43,7 @@ test("PATCH /items/{key} sets a wait that GET /items/{key} and GET /items?waitin
     ask: "Pick a region",
     waitingSince: set.waitingSince,
     waitingSetBy: bot.actor.id,
+    choices: ["Frankfurt", "Virginia"],
   };
   expect(set).toMatchObject(wait);
   expect(
@@ -71,6 +79,7 @@ test("PATCH /items/{key} sets a wait that GET /items/{key} and GET /items?waitin
     ask: null,
     waitingSince: null,
     waitingSetBy: null,
+    choices: null,
   });
   expect(
     (await json(await request("GET", "/api/v1/items?waiting_on=justin"), 200))
@@ -97,11 +106,13 @@ test("the spec lists the wait on the item, the update body and the list query", 
       "ask",
       "waitingSince",
       "waitingSetBy",
+      "choices",
     ]),
   );
   expect(schemas.ItemUpdate?.properties).toMatchObject({
     waiting_on: { type: ["string", "null"], maxLength: 60 },
     ask: { type: "string", maxLength: 280 },
+    choices: { type: "array", minItems: 2, maxItems: 4 },
   });
   const payload = schemas.ActivityEvent?.properties.payload as {
     properties: Record<string, unknown>;
@@ -134,12 +145,17 @@ test("an import re-run that moves a waiting item to done ends the wait too", asy
     await request("POST", "/api/v1/import", { json: imported("Todo") }),
     200,
   );
-  await json(
+  const set = await json(
     await request("PATCH", "/api/v1/items/IWT-1", {
-      json: { waiting_on: "Justin", ask: "Pick a region" },
+      json: {
+        waiting_on: "Justin",
+        ask: "Pick a region",
+        choices: ["Frankfurt", "Virginia"],
+      },
     }),
     200,
   );
+  expect(set.choices).toEqual(["Frankfurt", "Virginia"]);
   await json(
     await request("POST", "/api/v1/import", { json: imported("Done") }),
     200,
@@ -152,6 +168,7 @@ test("an import re-run that moves a waiting item to done ends the wait too", asy
     ask: null,
     waitingSince: null,
     waitingSetBy: null,
+    choices: null,
   });
 });
 
@@ -283,6 +300,66 @@ test("GET /items?waiting_on ignores the case of A-Z only: zed finds Zed, émile 
   expect(await keysFor("zED")).toEqual([keys[0]]);
   expect(await keysFor("Émile")).toEqual([keys[1]]);
   expect(await keysFor("émile")).toEqual([]);
+});
+
+test("a waiting create stored before asks had choices replays its item when retried, with choices null", async () => {
+  const product = await json(
+    await request("POST", "/api/v1/products", {
+      json: { key: projectKey(), name: "rest replays" },
+    }),
+    201,
+  );
+  const create = (key: string) =>
+    request("POST", "/api/v1/items", {
+      headers: { "Idempotency-Key": key },
+      json: {
+        type: "todo",
+        product: product.key,
+        title: "pick a region",
+        waiting_on: "Justin",
+        ask: "Pick a region",
+      },
+    });
+  const first = await json(await create("with choices"), 201);
+  const stored = db
+    .select()
+    .from(idempotencyKey)
+    .where(eq(idempotencyKey.key, "with choices"))
+    .get();
+  if (!stored) throw new Error("the create stored no result");
+  const { choices, ...item } = stored.response as Body;
+  expect(choices).toBeNull();
+  // the request issue.create hashed, and the item it stored, before migration 0032
+  db.transaction((tx) =>
+    storeResult(
+      tx,
+      bot.actor.id,
+      {
+        key: "before choices",
+        scope: "issue.create",
+        request: {
+          type: "todo",
+          productId: product.id,
+          title: "pick a region",
+          description: "",
+          estimate: null,
+          priority: 0,
+          externalRef: null,
+          labels: [],
+          links: [],
+          waitingOn: "Justin",
+          ask: "Pick a region",
+        },
+      },
+      item,
+    ),
+  );
+  const count = () => db.select({ id: issue.id }).from(issue).all().length;
+  const before = count();
+
+  const again = await json(await create("before choices"), 201);
+  expect(again).toEqual({ ...first, choices: null });
+  expect(count()).toBe(before);
 });
 
 test("POST /items refuses a note with a wait and creates nothing", async () => {

@@ -43,12 +43,14 @@ type Subject = {
   itemType?: string;
   /**
    * On an item or a comment on one, as the item stands when the delivery is
-   * built: whom it waits on, the ask and since when (ISO), each null when it
-   * waits on nobody. Outside `payload`, so the cut never drops them.
+   * built: whom it waits on, the ask, since when (ISO) and the ask's choices,
+   * each null when it waits on nobody. Outside `payload`, so the cut never
+   * drops them.
    */
   waitingOn?: string | null;
   ask?: string | null;
   waitingSince?: string | null;
+  choices?: string[] | null;
 };
 
 function issueSubject(db: Db, issueId: string) {
@@ -61,6 +63,7 @@ function issueSubject(db: Db, issueId: string) {
       waitingOn: issue.waitingOn,
       ask: issue.ask,
       waitingSince: issue.waitingSince,
+      choices: issue.choices,
     })
     .from(issue)
     .innerJoin(product, eq(product.id, issue.productId))
@@ -98,6 +101,7 @@ function subjectOf(
         waitingOn: row.waitingOn,
         ask: row.ask,
         waitingSince: row.waitingSince?.toISOString() ?? null,
+        choices: row.choices,
       },
       path: `/issues/${key}`,
     };

@@ -168,6 +168,7 @@ test("a member comments on a todo too", async () => {
     waitingOn: null,
     ask: null,
     waitingSince: null,
+    choices: null,
   });
 });
 

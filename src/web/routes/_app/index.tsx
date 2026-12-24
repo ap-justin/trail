@@ -5,6 +5,7 @@ import { FeedView, LiveIndicator } from "@/components/feed";
 import type { FeedFilter } from "@/lib/api";
 import { type FeedSearch, validateFeedSearch } from "@/lib/item-search";
 import { workingNowQuery } from "@/lib/queries";
+import { useAnswerAsk } from "@/lib/use-answer-ask";
 import { useLiveFeed } from "@/lib/use-live-feed";
 import { useWaitingOnYou } from "@/lib/use-waiting-on-you";
 
@@ -43,6 +44,7 @@ function FeedPage() {
   // last good one, except after an access event, which drops it (`useLiveFeed`)
   const workingNow = useQuery(workingNowQuery).data;
   const waitingOnYou = useWaitingOnYou();
+  const answers = useAnswerAsk();
   const noProducts = !session.viewer.isOwner && session.products.length === 0;
   return (
     <AppPage
@@ -89,6 +91,7 @@ function FeedPage() {
         noProducts={noProducts}
         workingNow={workingNow}
         waitingOnYou={waitingOnYou}
+        answers={answers}
       />
     </AppPage>
   );

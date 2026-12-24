@@ -101,23 +101,32 @@ test("ask alone on a waiting item replaces the ask, stamps it again and records 
   ]);
 });
 
-test("the same name and ask sent again change nothing and record nothing", async () => {
-  const alpha = await productBot("Sol");
-  const ask = { waiting_on: "Justin", ask: "Pick a region" };
-  const first = await call(alpha.client, "update_item", {
-    item: alpha.todo.key,
-    ...ask,
-    full: true,
-  });
-  const again = await call(alpha.client, "update_item", {
-    item: alpha.todo.key,
-    ...ask,
-    full: true,
-  });
-  expect(waitOf(again)).toEqual(waitOf(first));
-  expect(again.updatedAt).toBe(first.updatedAt);
-  expect(await updatesOf(alpha.client, alpha.todo.id)).toHaveLength(1);
-});
+test.each([
+  ["name and ask", undefined],
+  ["name, ask and choices", ["Frankfurt", "Virginia"]],
+])(
+  "the same %s sent again change nothing and record nothing",
+  async (sent, choices) => {
+    const alpha = await productBot(`Sol${sent}`);
+    const send = () =>
+      call(alpha.client, "update_item", {
+        item: alpha.todo.key,
+        waiting_on: "Justin",
+        ask: "Pick a region",
+        choices,
+        full: true,
+      });
+    // a minute apart on the fake clock: a new stamp could not read as the first
+    const [first = {}, again = {}] = await atFakeTimeAsync(
+      [send, send],
+      60_000,
+    );
+    expect(waitOf(again)).toEqual(waitOf(first));
+    expect(again.choices).toEqual(choices ?? null);
+    expect(again.updatedAt).toBe(first.updatedAt);
+    expect(await updatesOf(alpha.client, alpha.todo.id)).toHaveLength(1);
+  },
+);
 
 test("waiting_on null stops the wait and clears all four fields", async () => {
   const alpha = await productBot("Tove");
@@ -160,7 +169,7 @@ test.each([
   [
     "waiting_on null beside an ask",
     { waiting_on: null, ask: "Pick a region" },
-    "validation_failed: waiting_on null stops the wait and clears the ask with it, so send it alone: leave ask out to clear, or send waiting_on with a name to ask someone new",
+    "validation_failed: waiting_on null stops the wait and clears the ask and its choices, so send it alone: leave ask and choices out to clear, or send waiting_on with a name to ask someone new",
   ],
   [
     "a name over 60 characters",
@@ -256,7 +265,7 @@ test.each(["done", "canceled"])(
 );
 
 test.each(["add_todo", "file_issue"])(
-  "%s with waiting_on and ask creates the item waiting, with no second write",
+  "%s with waiting_on, ask and choices creates the item waiting, with no second write",
   async (tool) => {
     const alpha = await productBot(`Starts ${tool}`);
     const before = published.length;
@@ -265,6 +274,7 @@ test.each(["add_todo", "file_issue"])(
       title: "move the bucket",
       waiting_on: " Justin ",
       ask: "Pick a region",
+      choices: [" Frankfurt ", "Virginia"],
     });
     const wait = {
       waitingOn: "Justin",
@@ -273,6 +283,10 @@ test.each(["add_todo", "file_issue"])(
       waitingSetBy: alpha.actor.id,
     };
     expect(waitOf(made)).toEqual(wait);
+    expect(await choicesOf(alpha.client, made.key)).toEqual([
+      "Frankfurt",
+      "Virginia",
+    ]);
     expect(
       waitOf(await call(alpha.client, "get_item", { item: made.key })),
     ).toEqual(wait);
@@ -280,7 +294,11 @@ test.each(["add_todo", "file_issue"])(
       {
         action: "issue.created",
         subjectId: made.id,
-        payload: { waitingOn: "Justin", ask: "Pick a region" },
+        payload: {
+          waitingOn: "Justin",
+          ask: "Pick a region",
+          choices: ["Frankfurt", "Virginia"],
+        },
       },
     ]);
   },
@@ -292,14 +310,20 @@ test("add_todo retried with its idempotency_key asks once, and the key is refuse
     title: "move the bucket",
     waiting_on: "Justin",
     ask: "Pick a region",
+    choices: ["Frankfurt", "Virginia"],
     idempotency_key: "retry-wait",
   };
   const first = await call(alpha.client, "add_todo", todo);
   const events = published.length;
   expect(await call(alpha.client, "add_todo", todo)).toEqual(first);
-  expect(
-    await callError(alpha.client, "add_todo", { ...todo, ask: "Pick a disk" }),
-  ).toMatch(/idempotency key "retry-wait" was already used/);
+  for (const change of [
+    { ask: "Pick a disk" },
+    { choices: ["Paris", "Virginia"] },
+  ]) {
+    expect(
+      await callError(alpha.client, "add_todo", { ...todo, ...change }),
+    ).toMatch(/idempotency key "retry-wait" was already used/);
+  }
   expect(published.length).toBe(events);
 });
 
@@ -311,6 +335,9 @@ test("a new item is refused a wait under update_item's rules, and none is create
     /waiting_on needs an ask/,
   );
   expect(await add({ ask: "Pick a region" })).toMatch(/ask needs waiting_on/);
+  expect(await add({ choices: ["Frankfurt", "Virginia"] })).toMatch(
+    /choices belong to an ask/,
+  );
   expect(await add({ waiting_on: "J".repeat(61), ask: "Pick" })).toMatch(
     /a name holds at most 60/,
   );
@@ -600,4 +627,139 @@ test("a client that knows only tools/list sets a wait, finds it by name and clea
     waiting_on: null,
   });
   expect([cleared.waitingOn, cleared.ask]).toEqual([null, null]);
+});
+
+const choicesOf = async (
+  client: Awaited<ReturnType<typeof connect>>,
+  key: string,
+) => (await call(client, "get_item", { item: key })).choices;
+
+test("an ask offers its choices wherever the item is read, until the next ask replaces them", async () => {
+  const alpha = await productBot("Xan");
+  const item = alpha.todo.key;
+  const asked = await call(alpha.client, "update_item", {
+    item,
+    waiting_on: "Justin",
+    ask: "Pick a region",
+    choices: [" Frankfurt ", "Virginia"],
+  });
+  expect(asked.choices).toEqual(["Frankfurt", "Virginia"]);
+  expect(await choicesOf(alpha.client, item)).toEqual([
+    "Frankfurt",
+    "Virginia",
+  ]);
+  for (const full of [undefined, true]) {
+    const listed = await call(alpha.client, "list_items", {
+      product: alpha.product.key,
+      waiting_on: "Justin",
+      full,
+    });
+    expect(listed.items.map((i: Body) => i.choices)).toEqual([
+      ["Frankfurt", "Virginia"],
+    ]);
+  }
+
+  await call(alpha.client, "update_item", {
+    item,
+    ask: "Pick a region",
+    choices: ["Paris", "Virginia"],
+  });
+  expect(await choicesOf(alpha.client, item)).toEqual(["Paris", "Virginia"]);
+
+  await call(alpha.client, "update_item", { item, ask: "Which region?" });
+  expect(await choicesOf(alpha.client, item)).toBeNull();
+  const updates = await updatesOf(alpha.client, alpha.todo.id);
+  expect(updates.map((e: Body) => e.payload.choices)).toEqual([
+    { from: null, to: ["Frankfurt", "Virginia"] },
+    { from: ["Frankfurt", "Virginia"], to: ["Paris", "Virginia"] },
+    { from: ["Paris", "Virginia"], to: null },
+  ]);
+});
+
+test.each([
+  ["an ask alone", { ask: "Merge today?" }, "Merge today?"],
+  ["waiting_on null", { waiting_on: null }, null],
+])(
+  "the short confirmation of %s shows the choices it dropped as null",
+  async (name, change, ask) => {
+    const alpha = await productBot(`Short ${name}`);
+    const item = alpha.todo.key;
+    await call(alpha.client, "update_item", {
+      item,
+      waiting_on: "Justin",
+      ask: "Merge it?",
+      choices: ["Merge", "Hold"],
+    });
+    expect(
+      await call(alpha.client, "update_item", { item, ...change }),
+    ).toMatchObject({ ask, choices: null });
+  },
+);
+
+test.each([
+  ["waiting_on null", { waiting_on: null }],
+  ["done", { status: "done" }],
+])("%s clears the choices with the ask", async (name, change) => {
+  const alpha = await productBot(`Yara ${name}`);
+  const item = alpha.todo.key;
+  await call(alpha.client, "update_item", {
+    item,
+    waiting_on: "Justin",
+    ask: "Merge it?",
+    choices: ["Merge", "Hold"],
+  });
+  await call(alpha.client, "update_item", { item, ...change });
+  expect(await call(alpha.client, "get_item", { item })).toMatchObject({
+    ...noWait,
+    choices: null,
+  });
+});
+
+test.each([
+  ["one choice", ["Yes"]],
+  ["five choices", ["1", "2", "3", "4", "5"]],
+  ["a choice over 40 characters", ["Yes", "x".repeat(41)]],
+  ["a blank choice", ["Yes", "  "]],
+  ["the same choice twice, in another case", ["Yes", " yes"]],
+])(
+  "an ask with %s is refused and the item doesn't wait",
+  async (name, choices) => {
+    const alpha = await productBot(`Zeno ${name.slice(0, 30)}`);
+    const item = alpha.todo.key;
+    expect(
+      await callError(alpha.client, "update_item", {
+        item,
+        waiting_on: "Justin",
+        ask: "Merge it?",
+        choices,
+      }),
+    ).toMatch(/choice/);
+    expect(await call(alpha.client, "get_item", { item })).toMatchObject({
+      ...noWait,
+      choices: null,
+    });
+  },
+);
+
+test("choices of exactly 40 characters are kept, and choices without an ask are refused", async () => {
+  const alpha = await productBot("Abel");
+  const item = alpha.todo.key;
+  // outside the basic plane: 40 characters, 80 UTF-16 units
+  const longest = ["\u{1F600}".repeat(40), "Hold"];
+  const asked = await call(alpha.client, "update_item", {
+    item,
+    waiting_on: "Justin",
+    ask: "Merge it?",
+    choices: longest,
+  });
+  expect(asked.choices).toEqual(longest);
+  expect(
+    await callError(alpha.client, "update_item", {
+      item,
+      choices: ["Merge", "Hold"],
+    }),
+  ).toBe(
+    "validation_failed: choices belong to an ask, so send ask with them: on an item already waiting, that replaces its ask and choices; on any other, send waiting_on too",
+  );
+  expect(await choicesOf(alpha.client, item)).toEqual(longest);
 });

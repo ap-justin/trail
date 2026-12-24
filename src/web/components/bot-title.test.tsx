@@ -15,6 +15,7 @@ import {
   issueList,
   issueRow,
   maya,
+  noAnswers,
   notesRead,
   product,
   statusUpdate,
@@ -71,6 +72,7 @@ function renderFeed(overrides: Partial<FeedViewProps> = {}) {
       onProjectFilterChange={vi.fn()}
       onTypeFilterChange={vi.fn()}
       onRetry={vi.fn()}
+      answers={noAnswers}
       now={now}
       {...overrides}
     />,
@@ -155,11 +157,13 @@ describe("issue", () => {
         waitingOn: null,
         ask: null,
         waitingSince: null,
+        choices: null,
       },
     };
     render(
       <IssueView
         issueKey="TRL-14"
+        answers={noAnswers}
         issue={{
           status: "ready",
           data: issue({

@@ -14,6 +14,7 @@ export type {
   SearchView,
   ServerInviteView,
   WebActorView,
+  WebAnswerCreate,
   WebBotContactView,
   WebBotLevel,
   WebBotListView,

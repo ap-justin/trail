@@ -184,6 +184,7 @@ export function toIssue(row: Issue): IssueView {
     ask: row.ask,
     waitingSince: row.waitingSince?.toISOString() ?? null,
     waitingSetBy: row.waitingSetBy,
+    choices: row.choices,
     workflowState: row.workflowState,
     dependsOn: row.dependsOn,
     blockedBy: row.blockedBy,

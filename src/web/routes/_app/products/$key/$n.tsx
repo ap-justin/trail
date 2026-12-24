@@ -9,6 +9,7 @@ import { loadableOf } from "@/lib/loadable";
 import { itemParams, paths } from "@/lib/paths";
 import { keys } from "@/lib/queries";
 import { useAction } from "@/lib/use-action";
+import { useAnswerAsk } from "@/lib/use-answer-ask";
 
 export const Route = createFileRoute("/_app/products/$key/$n")({
   // a fresh page per item: no draft, pending comment or error carries over to the next one
@@ -47,6 +48,8 @@ function ItemPage() {
     },
   );
 
+  const answers = useAnswerAsk();
+
   if (!numbered || isNotFound(issue.error)) return <NotFoundPage />;
   if (issue.data && issue.data.key !== key) {
     return (
@@ -78,6 +81,7 @@ function ItemPage() {
         onComment={(body) => comment.run({ key, body })}
         commentPending={comment.pending}
         commentError={comment.error?.message ?? null}
+        answers={answers}
       />
     </AppPage>
   );

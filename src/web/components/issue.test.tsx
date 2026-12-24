@@ -30,6 +30,7 @@ import {
   humanUi,
   issue,
   maya,
+  noAnswers,
   note,
   statusEntry,
   teamAccess,
@@ -47,6 +48,7 @@ function renderIssue(overrides: Partial<IssueViewProps> = {}) {
     onComment: vi.fn(),
     commentPending: false,
     commentError: null,
+    answers: noAnswers,
     ...overrides,
   };
   const view = render(<IssueView {...props} />);
@@ -749,6 +751,7 @@ describe("timeline", () => {
                 waitingOn: null,
                 ask: null,
                 waitingSince: null,
+                choices: null,
               },
               added: ["auth", "ui"],
               removed: ["bug"],
@@ -830,6 +833,7 @@ describe("timeline grouping", () => {
       waitingOn: null,
       ask: null,
       waitingSince: null,
+      choices: null,
     },
     from: 0,
     to: 2,
@@ -1326,6 +1330,7 @@ describe("item type", () => {
         waitingOn: null,
         ask: null,
         waitingSince: null,
+        choices: null,
       },
     };
     renderIssue({
@@ -1473,6 +1478,7 @@ describe("project and type events", () => {
         waitingOn: null,
         ask: null,
         waitingSince: null,
+        choices: null,
       },
     };
     renderIssue({
@@ -1586,6 +1592,7 @@ test("an assignment line shows the assignee's avatar before their name", () => {
               waitingOn: null,
               ask: null,
               waitingSince: null,
+              choices: null,
             },
             project: null,
             kind: "assignee_changed",
@@ -1828,6 +1835,7 @@ describe("about edits on a note's timeline", () => {
       waitingOn: null,
       ask: null,
       waitingSince: null,
+      choices: null,
     },
     kind: "about_changed" as const,
     id,
@@ -1914,6 +1922,7 @@ describe("waiting on a person", () => {
       waitingOn: "Justin",
       ask,
       waitingSince: since,
+      choices: null,
       waitingSetBy: alpha,
       ...overrides,
     });

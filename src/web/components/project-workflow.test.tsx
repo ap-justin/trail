@@ -51,6 +51,7 @@ const waiting = workflowStep({
   waitingOn: "Sam",
   ask: "Choose between the 4th and the 11th",
   waitingSince: "2026-11-27T09:00:00.000Z",
+  choices: null,
   blocks: ["DOC-9", "TRL-5"],
 });
 const ready = workflowStep({

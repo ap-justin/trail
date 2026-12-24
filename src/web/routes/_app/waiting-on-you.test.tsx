@@ -166,6 +166,7 @@ test("the home page shows what waits on the viewer above the feed", async () => 
             waitingOn: "Maya",
             ask: "Say go once the key is in.",
             waitingSince: new Date().toISOString(),
+            choices: null,
             waitingSetBy: alpha,
           },
         ],

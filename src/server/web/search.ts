@@ -45,6 +45,7 @@ export function searchRoutes(db: Db) {
         waitingOn: issue.waitingOn,
         ask: issue.ask,
         waitingSince: issue.waitingSince,
+        choices: issue.choices,
       })
       .from(issue)
       .innerJoin(product, eq(product.id, issue.productId))

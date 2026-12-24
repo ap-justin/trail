@@ -81,6 +81,8 @@ test("existing issues and notes are kept as they were, waiting on nobody", () =>
       ask: null,
       waiting_since: null,
       waiting_set_by: null,
+      // 0032 adds it; its own test holds its rules
+      choices: null,
     })),
   );
 });

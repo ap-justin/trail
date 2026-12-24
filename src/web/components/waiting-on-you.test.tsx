@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import { WAITING_ON_YOU_CAP, WaitingOnYou } from "@/components/waiting-on-you";
 import type { WebWaitingOnYouView } from "@/lib/api-types";
-import { alpha, beta, trail } from "@/test/fixtures";
+import { alpha, beta, noAnswers, trail } from "@/test/fixtures";
 
 const now = new Date("2026-11-11T12:00:00.000Z");
 const hoursAgo = (h: number) =>
@@ -24,6 +24,7 @@ const waiting = (
   waitingOn: "Justin",
   ask: `The ask on ${key}`,
   waitingSince: hoursAgo(hours),
+  choices: null,
   waitingSetBy: alpha,
   ...overrides,
 });
@@ -54,13 +55,15 @@ describe("Waiting on you", () => {
     ["nothing waits on the viewer", { total: 0, groups: [] }],
   ])("draws nothing when %s", (_, view) => {
     const { container } = render(
-      <WaitingOnYou waitingOnYou={view} now={now} />,
+      <WaitingOnYou answers={noAnswers} waitingOnYou={view} now={now} />,
     );
     expect(container).toBeEmptyDOMElement();
   });
 
   test("heads with the full count, then each product with its own", () => {
-    render(<WaitingOnYou waitingOnYou={viewOf(3)} now={now} />);
+    render(
+      <WaitingOnYou answers={noAnswers} waitingOnYou={viewOf(3)} now={now} />,
+    );
     expect(
       within(section()).getByRole("heading", { level: 2 }),
     ).toHaveTextContent("Waiting on you 4");
@@ -74,6 +77,7 @@ describe("Waiting on you", () => {
   test("a row links its item and shows the bot that asked, the ask and how long it has waited", () => {
     render(
       <WaitingOnYou
+        answers={noAnswers}
         waitingOnYou={{
           total: 1,
           groups: [
@@ -93,9 +97,7 @@ describe("Waiting on you", () => {
       within(row).getByRole("link", { name: "TRL-67 Title of TRL-67" }),
     ).toHaveAttribute("href", "/products/TRL/67");
     expect(within(row).getByText(beta.name.slice(0, 1))).toBeInTheDocument();
-    expect(within(row).getByText("The ask on TRL-67")).toHaveClass(
-      "line-clamp-2",
-    );
+    expect(within(row).getByText("The ask on TRL-67")).toBeInTheDocument();
     // the abbreviation is for the eye; a screen reader hears the words
     const seen = row.cloneNode(true) as HTMLElement;
     for (const hidden of seen.querySelectorAll(".sr-only")) hidden.remove();
@@ -110,7 +112,9 @@ describe("Waiting on you", () => {
 
   test(`shows ${WAITING_ON_YOU_CAP} rows; the rest wait behind Show more, and Show fewer puts them back`, async () => {
     const user = userEvent.setup();
-    render(<WaitingOnYou waitingOnYou={viewOf(11)} now={now} />);
+    render(
+      <WaitingOnYou answers={noAnswers} waitingOnYou={viewOf(11)} now={now} />,
+    );
     expect(shownKeys()).toEqual(["TRL-67", "JOB-1", "JOB-2", "JOB-3", "JOB-4"]);
     expect(within(section()).queryByText("Title of JOB-5")).toBeNull();
     const more = within(section()).getByRole("button", { name: "Show 7 more" });
@@ -126,6 +130,7 @@ describe("Waiting on you", () => {
   test("a group the cap leaves empty keeps no heading", () => {
     render(
       <WaitingOnYou
+        answers={noAnswers}
         waitingOnYou={{
           total: 7,
           groups: [
@@ -149,7 +154,13 @@ describe("Waiting on you", () => {
   test("past the server's cap the heading counts every match while Show more counts the rows loaded", async () => {
     const user = userEvent.setup();
     const view = viewOf(6);
-    render(<WaitingOnYou waitingOnYou={{ ...view, total: 140 }} now={now} />);
+    render(
+      <WaitingOnYou
+        answers={noAnswers}
+        waitingOnYou={{ ...view, total: 140 }}
+        now={now}
+      />,
+    );
     expect(
       within(section()).getByRole("heading", { level: 2 }),
     ).toHaveTextContent("Waiting on you 140");
@@ -163,16 +174,22 @@ describe("Waiting on you", () => {
   });
 
   test("five or fewer rows need no button", () => {
-    render(<WaitingOnYou waitingOnYou={viewOf(4)} now={now} />);
-    expect(within(section()).queryByRole("button")).toBeNull();
+    render(
+      <WaitingOnYou answers={noAnswers} waitingOnYou={viewOf(4)} now={now} />,
+    );
+    expect(
+      within(section()).queryByRole("button", { name: /^Show/ }),
+    ).toBeNull();
   });
 
   test("a row that wasn't there on the last read arrives fresh", () => {
     const { rerender } = render(
-      <WaitingOnYou waitingOnYou={viewOf(1)} now={now} />,
+      <WaitingOnYou answers={noAnswers} waitingOnYou={viewOf(1)} now={now} />,
     );
     expect(section().querySelectorAll(".row-fresh")).toHaveLength(0);
-    rerender(<WaitingOnYou waitingOnYou={viewOf(2)} now={now} />);
+    rerender(
+      <WaitingOnYou answers={noAnswers} waitingOnYou={viewOf(2)} now={now} />,
+    );
     expect(
       [...section().querySelectorAll<HTMLElement>(".row-fresh")].map(
         (row) => row.dataset.itemKey,

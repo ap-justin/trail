@@ -232,6 +232,7 @@ function SearchingShell({ onSearch }: { onSearch: (q: string) => void }) {
                     waitingOn: null,
                     ask: null,
                     waitingSince: null,
+                    choices: null,
                   },
                 ],
               }}

@@ -54,6 +54,7 @@ import {
   formatDayHeader,
   formatRelative,
 } from "@/lib/time";
+import type { Answers } from "@/lib/use-answer-ask";
 import { useMinuteClock } from "@/lib/use-minute-clock";
 import { cn } from "@/lib/utils";
 
@@ -89,8 +90,10 @@ export type FeedViewProps = {
   onRetry: () => void;
   /** `GET /api/web/working-now`, for the Working now strip; it hides while undefined or `total` is 0. */
   workingNow?: WebWorkingNowView;
-  /** `GET /api/web/waiting-on-you`, above Working now; it hides while undefined or `total` is 0. */
+  /** `GET /api/web/waiting-on-you`, above Working now; it hides while undefined, or while `total` is 0 and no answer has a notice up. */
   waitingOnYou?: WebWaitingOnYouView;
+  /** The viewer's answers to what waits on them. */
+  answers: Answers;
   /** The viewer is a member with no product, so an empty feed is about access, not quiet. */
   noProducts?: boolean;
   /** The clock relative times are read against; ticks each minute when omitted. */
@@ -161,6 +164,7 @@ export function FeedView(props: FeedViewProps) {
         <div ref={topRef} />
         <WaitingOnYou
           waitingOnYou={props.waitingOnYou}
+          answers={props.answers}
           now={now}
           className="pt-3 pb-3 lg:pt-0 lg:pb-5"
         />

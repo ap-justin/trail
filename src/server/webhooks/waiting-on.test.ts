@@ -26,7 +26,7 @@ async function envelopesOf(act: () => Promise<unknown>) {
     .map((event) => buildEnvelope(db, event, PUBLIC).data as Body);
 }
 
-test("an item's webhook carries whom it waits on, the ask and since when, on the set, on the clear, and beside a payload cut short", async () => {
+test("an item's webhook carries whom it waits on, the ask, its choices and since when, on the set, on the clear, and beside a payload cut short", async () => {
   const key = (
     await api("POST", "/products", { key: projectKey(), name: "hooks" })
   ).key;
@@ -40,6 +40,7 @@ test("an item's webhook carries whom it waits on, the ask and since when, on the
     api("PATCH", `/items/${todo.key}`, {
       waiting_on: "Justin",
       ask: "Pick a region",
+      choices: ["Frankfurt", "Virginia"],
       // a change this long cuts the payload to its first 2000 characters
       description: "d".repeat(3000),
     }),
@@ -51,6 +52,7 @@ test("an item's webhook carries whom it waits on, the ask and since when, on the
     waitingOn: "Justin",
     ask: "Pick a region",
     waitingSince: since,
+    choices: ["Frankfurt", "Virginia"],
   });
 
   const [comment] = await envelopesOf(() =>
@@ -69,10 +71,12 @@ test("an item's webhook carries whom it waits on, the ask and since when, on the
     waitingOn: null,
     ask: null,
     waitingSince: null,
+    choices: null,
   });
   expect(clear?.payload).toEqual({
     waitingOn: { from: "Justin", to: null },
     ask: { from: "Pick a region", to: null },
     waitingSince: { from: since, to: null },
+    choices: { from: ["Frankfurt", "Virginia"], to: null },
   });
 });

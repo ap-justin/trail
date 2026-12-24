@@ -41,6 +41,7 @@ describe("search", () => {
           waitingOn: null,
           ask: null,
           waitingSince: null,
+          choices: null,
         },
       ],
       products: [],

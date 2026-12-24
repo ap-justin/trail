@@ -8,6 +8,7 @@ import type {
   PersonView,
   SearchView,
   ServerInviteView,
+  WebAnswerCreate,
   WebBotListView,
   WebBotPageView,
   WebItemListView,
@@ -176,6 +177,11 @@ export const api = {
     request<EntryView>(
       web(`/items/${seg(issueKey)}/comments`),
       json("POST", { body }),
+    ),
+  answer: (issueKey: string, answer: WebAnswerCreate) =>
+    request<EntryView>(
+      web(`/items/${seg(issueKey)}/answer`),
+      json("POST", answer),
     ),
   botAccess: (id: string, signal: AbortSignal) =>
     request<BotAccessOwnerRequestView>(accessRequest(id), { signal }),

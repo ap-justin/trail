@@ -323,6 +323,7 @@ describe("a product taken away by an access event", () => {
         waitingOn: null,
         ask: null,
         waitingSince: null,
+        choices: null,
       },
     });
 
