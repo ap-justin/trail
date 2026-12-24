@@ -268,6 +268,7 @@ describe("a key stored before items had products and types", () => {
     // the columns later migrations added
     const {
       result,
+      filedForId,
       waitingOn,
       ask,
       waitingSince,
