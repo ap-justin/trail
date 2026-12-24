@@ -57,6 +57,7 @@ import {
   type BotAccessRequestCreated,
   createBotAccessScopeEditRequest,
 } from "./bot-access.js";
+import { wakingBots } from "./bot-reach.js";
 import {
   ConflictError,
   ForbiddenActionError,
@@ -218,7 +219,10 @@ const nameOf = (refs: Map<string, ActorRef>, id: string | null) => {
   return ref ? { name: ref.name } : null;
 };
 /** A bot as list_bots shows it: its handler by name alone. */
-export type Bot = ActorWithPhoto & { handler: { name: string } | null };
+export type Bot = ActorWithPhoto & {
+  handler: { name: string } | null;
+  wakes: boolean;
+};
 export type Product = typeof product.$inferSelect;
 export type ProjectRow = typeof project.$inferSelect;
 type IssueRow = typeof issue.$inferSelect;
@@ -858,16 +862,23 @@ export type WebhookTestResult = {
 export function createService({
   db,
   bus,
+  listening = () => false,
   webhooks,
   pullRequests,
 }: {
   db: Db;
   bus: EventBus;
+  listening?: (botId: string) => boolean;
   webhooks: WebhookSettings;
   pullRequests: PullRequests;
 }) {
   const pings = createPingLimiter(() => webhooks.now());
-  const messaging = createMessaging({ db, bus, now: () => webhooks.now() });
+  const messaging = createMessaging({
+    db,
+    bus,
+    listening,
+    now: () => webhooks.now(),
+  });
 
   /** Actors with their photo's hash; the bytes stay in actor_photo. */
   const selectWithPhotoHash = () =>
@@ -6020,11 +6031,13 @@ export function createService({
         db,
         found.items.map((b) => b.handlerId),
       );
+      const awake = wakingBots(db, found.items, listening);
       return {
         ...found,
         items: found.items.map((b) => ({
           ...withPhotoUrl(b),
           handler: nameOf(handlers, b.handlerId),
+          wakes: awake.has(b.id),
         })),
       };
     },

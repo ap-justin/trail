@@ -199,18 +199,50 @@ test("an Idempotency-Key replays the first send", async () => {
   expect((await beta.api("GET", "/messages")).body.items).toHaveLength(1);
 });
 
-test("a send cached before handler names still returns the full sender shape", async () => {
+test("a retry keeps the original reply and previews and checks wake status only if it wasn't saved", async () => {
   const { alpha, beta } = bots();
   const headers = { "idempotency-key": "legacy-send" };
-  const body = { to: beta.actor.id, text: "Handoff" };
-  const first = await alpha.api("POST", "/messages", body, headers);
+  const root = await beta.api("POST", "/messages", {
+    to: alpha.actor.id,
+    text: "Ready?",
+  });
+  const update = (text: string) =>
+    beta.api("POST", "/messages", { replyTo: root.body.message.id, text });
+  const parent = await update("Checking");
+  const newer = await update("Hold");
+  const body = { replyTo: parent.body.message.id, text: "Handoff" };
+  const send = () => alpha.api("POST", "/messages", body, headers);
+  const first = await send();
   expect(first.status).toBe(201);
+  expect(first.body).toMatchObject({
+    wakes: false,
+    wakeAdvice: expect.stringContaining("another way"),
+  });
+  expect(first.body.newerMessages).toEqual([
+    { id: newer.body.message.id, preview: "Hold" },
+  ]);
+  await update("Done");
+  await beta.api("POST", "/webhooks", {
+    kind: "inbox",
+    url: `https://beta.example.com/legacy${n}`,
+    secret: "whsec_legacy_0123456789abcdef",
+  });
+  expect((await send()).body).toEqual(first.body);
+
   const bySender = eq(idempotencyKey.actorId, alpha.actor.id);
   const stored = db.select().from(idempotencyKey).where(bySender).get();
   const response = stored?.response as Body;
   delete response.message.from.handler;
+  delete response.wakes;
+  delete response.newerMessages;
   db.update(idempotencyKey).set({ response }).where(bySender).run();
-  const replay = await alpha.api("POST", "/messages", body, headers);
+  const replay = await send();
+  expect(replay.body).toEqual({
+    message: first.body.message,
+    thread: first.body.thread,
+    newerMessages: first.body.newerMessages,
+    wakes: true,
+  });
   expect(replay.body.message.from).toEqual({
     id: alpha.actor.id,
     name: alpha.actor.displayName,

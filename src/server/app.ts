@@ -46,7 +46,13 @@ export function createApp({
   /** the built SPA (dist/web); without it only the API answers */
   webDir?: string;
 }) {
-  const service = createService({ db, bus, webhooks, pullRequests });
+  const service = createService({
+    db,
+    bus,
+    webhooks,
+    pullRequests,
+    listening: (id) => streams.has(id, "messages"),
+  });
   const app = new Hono({
     // a bot configured with `.../mcp/` reaches the endpoint, not a 404 behind
     // the key check; trimTrailingSlash only redirects GET and HEAD

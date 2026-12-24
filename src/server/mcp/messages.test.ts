@@ -1,5 +1,6 @@
+import { eq } from "drizzle-orm";
 import { expect, test } from "vitest";
-import { actor } from "../db/schema.js";
+import { actor, webhookSubscription } from "../db/schema.js";
 import { createKey } from "../service/keys.js";
 import { setupTestApp } from "../test-app.js";
 import { type Body, mcpClients } from "./test-client.js";
@@ -39,6 +40,10 @@ test("a message to a bot named in any case lands in its inbox, unread, with the 
     readAt: null,
   });
   expect(sent.thread).toEqual({ id: sent.message.id, messageCount: 1 });
+  expect(sent).toMatchObject({
+    wakes: false,
+    wakeAdvice: expect.stringContaining("another way"),
+  });
 
   const inbox = await call(beta.client, "list_inbox");
   expect(inbox.items).toEqual([
@@ -122,6 +127,44 @@ test("a reply joins the thread, which both bots read oldest first, and mark_read
   expect(
     (await call(alpha.client, "list_inbox")).items.map((m: Body) => m.id),
   ).toEqual([answered.message.id]);
+});
+
+test("a reply shows only the other bot's intervening messages in this thread, even on a retry", async () => {
+  const { alpha, beta } = await pair();
+  const ask = await call(alpha.client, "message_bot", {
+    to: beta.actor.id,
+    text: "Ready?",
+  });
+  const replyTo = ask.message.id;
+  const update = (text: string) =>
+    call(beta.client, "message_bot", { replyTo, text });
+  const first = await update("Wait");
+  await call(alpha.client, "message_bot", { replyTo, text: "My own note" });
+  await call(beta.client, "message_bot", {
+    to: alpha.actor.id,
+    text: "Another thread",
+  });
+  const preview = `${"a".repeat(199)}🌙`;
+  const second = await update(`${preview} more`);
+  const args = { replyTo, text: "Following up", idempotency_key: "follow-up" };
+  const sent = await call(alpha.client, "message_bot", args);
+  expect(sent.newerMessages).toEqual([
+    { id: first.message.id, preview: "Wait" },
+    { id: second.message.id, preview },
+  ]);
+  expect(ask.newerMessages).toEqual([]);
+  expect(first.newerMessages).toEqual([]);
+  await update("Later");
+  expect(await call(alpha.client, "message_bot", args)).toEqual(sent);
+  const thread = await call(beta.client, "get_thread", { messageId: replyTo });
+  expect(thread.items.map((m: Body) => m.text)).toEqual([
+    "Ready?",
+    "Wait",
+    "My own note",
+    `${preview} more`,
+    "Following up",
+    "Later",
+  ]);
 });
 
 test("a third bot can't see, answer or mark another pair's messages: each is not found", async () => {
@@ -488,17 +531,57 @@ test("an empty or over-long idempotency_key is refused and sends nothing", async
 });
 
 test("create_webhook with kind inbox subscribes the bot's inbox, whatever the key's actions", async () => {
-  const { beta } = await pair();
+  const { alpha, beta } = await pair();
   const commentsOnly = await connect(
     createKey(db, beta.actor.id, { actions: ["comments"] }).key,
   );
+  const secret = "whsec_inbox_mcp_0123456789";
   const hook = await call(commentsOnly, "create_webhook", {
     kind: "inbox",
     url: `https://beta.example.com/inbox-mcp${bots}`,
-    secret: "whsec_inbox_mcp_0123456789",
+    secret,
   });
   expect(hook).toMatchObject({ kind: "inbox", products: [] });
   expect(
     (await call(commentsOnly, "list_webhooks")).items.map((w: Body) => w.id),
   ).toEqual([hook.id]);
+  const lastError = "private delivery failure";
+  const feedback = async () => {
+    const sent = await call(alpha.client, "message_bot", {
+      to: beta.actor.id,
+      text: "Hello",
+    });
+    const page = await call(alpha.client, "list_bots", { limit: 200 });
+    const listed = page.items.find((bot: Body) => bot.id === beta.actor.id);
+    const sender = page.items.find((bot: Body) => bot.id === alpha.actor.id);
+    expect(sender).toMatchObject({
+      wakes: false,
+      wakeAdvice: expect.stringContaining("another way"),
+    });
+    const wire = JSON.stringify([sent, listed]);
+    for (const detail of [
+      hook.id,
+      hook.url,
+      secret,
+      lastError,
+      "webhook",
+      "pausedAt",
+    ])
+      expect(wire).not.toContain(detail);
+    return [sent, listed];
+  };
+  for (const result of await feedback()) {
+    expect(result).toMatchObject({ wakes: true });
+    expect(result).not.toHaveProperty("wakeAdvice");
+  }
+  db.update(webhookSubscription)
+    .set({ pausedAt: new Date(clock), lastError })
+    .where(eq(webhookSubscription.id, hook.id))
+    .run();
+  for (const result of await feedback()) {
+    expect(result).toMatchObject({
+      wakes: false,
+      wakeAdvice: expect.stringContaining("another way"),
+    });
+  }
 });

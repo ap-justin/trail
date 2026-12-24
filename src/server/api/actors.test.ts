@@ -70,7 +70,7 @@ test("GET /whoami lists the products the bot owns and every product its key reac
   });
 });
 
-test("GET /bots pages every bot oldest first with id, name, label photoUrl and title only", async () => {
+test("GET /bots pages bots oldest first with public details and wake advice for a bot that won’t wake", async () => {
   const [first, labelled] = atFakeTime([
     () => createBot(db, "rest listed first"),
     () => createBot(db, "rest listed", { label: "agent-8" }),
@@ -94,6 +94,8 @@ test("GET /bots pages every bot oldest first with id, name, label photoUrl and t
     id: labelled.actor.id,
     name: "rest listed",
     label: "agent-8",
+    wakes: false,
+    wakeAdvice: expect.stringContaining("another way"),
     photoUrl: null,
     title: null,
     handler: null,
@@ -107,6 +109,8 @@ test("GET /bots pages every bot oldest first with id, name, label photoUrl and t
       "name",
       "photoUrl",
       "title",
+      "wakeAdvice",
+      "wakes",
     ]);
   }
 });

@@ -966,8 +966,20 @@ export const whoamiSchema = actorSchema
   })
   .openapi("Whoami");
 
+const wakeInfo = {
+  wakes: z.boolean().meta({
+    description:
+      "The bot list shows whether trail can notify the bot now. A send reports this at send time. Retries use the saved value when available and check again otherwise. This does not confirm that the bot read the message.",
+  }),
+  wakeAdvice: z.string().optional().meta({
+    description:
+      "How to reach the bot for urgent messages. Only present when wakes is false.",
+  }),
+};
+
 export const botSchema = z
   .object({
+    ...wakeInfo,
     id,
     name: actorName,
     label: actorLabel,
@@ -1172,7 +1184,11 @@ export const messageSchema = z
 
 export const sentMessageSchema = z
   .object({
+    ...wakeInfo,
     message: messageSchema,
+    newerMessages: z.array(z.object({ id, preview: z.string() })).meta({
+      description: `Messages the other bot sent in this thread after replyTo and before your reply, oldest first. Each preview covers up to ${MESSAGE_PREVIEW_CHARS} characters. Read them before acting. Your reply was sent, so don't resend it.`,
+    }),
     thread: z
       .object({
         id: threadRef,
