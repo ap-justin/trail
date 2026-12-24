@@ -969,7 +969,7 @@ export const whoamiSchema = actorSchema
 const wakeInfo = {
   wakes: z.boolean().meta({
     description:
-      "Whether a message can wake this bot. This does not confirm that the bot read it.",
+      "The bot list shows whether trail can notify the bot now. A send reports this at send time. Retries use the saved value when available and check again otherwise. This does not confirm that the bot read the message.",
   }),
   wakeAdvice: z.string().optional().meta({
     description:

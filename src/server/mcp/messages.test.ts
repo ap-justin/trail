@@ -553,6 +553,11 @@ test("create_webhook with kind inbox subscribes the bot's inbox, whatever the ke
     });
     const page = await call(alpha.client, "list_bots", { limit: 200 });
     const listed = page.items.find((bot: Body) => bot.id === beta.actor.id);
+    const sender = page.items.find((bot: Body) => bot.id === alpha.actor.id);
+    expect(sender).toMatchObject({
+      wakes: false,
+      wakeAdvice: expect.stringContaining("another way"),
+    });
     const wire = JSON.stringify([sent, listed]);
     for (const detail of [
       hook.id,
