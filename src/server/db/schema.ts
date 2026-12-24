@@ -739,6 +739,8 @@ export const issue = sqliteTable(
     ask: text("ask"),
     waitingSince: integer("waiting_since", { mode: "timestamp_ms" }),
     waitingSetBy: text("waiting_set_by").references(() => actor.id),
+    // the choices the ask offers, 2 to 4, null when it offers none
+    choices: text("choices", { mode: "json" }).$type<string[]>(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
     completedAt: integer("completed_at", { mode: "timestamp_ms" }),
@@ -785,6 +787,10 @@ export const issue = sqliteTable(
     check(
       "issue_waiting_set_check",
       sql`(${c(t.waitingOn)} is null) = (${c(t.ask)} is null) and (${c(t.waitingOn)} is null) = (${c(t.waitingSince)} is null) and (${c(t.waitingOn)} is null) = (${c(t.waitingSetBy)} is null)`,
+    ),
+    check(
+      "issue_choices_check",
+      sql`${c(t.choices)} is null or (${c(t.waitingOn)} is not null and json_valid(${c(t.choices)}) and json_type(${c(t.choices)}) = 'array' and json_array_length(${c(t.choices)}) between 2 and 4)`,
     ),
     check(
       "issue_note_waiting_check",

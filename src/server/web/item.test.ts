@@ -88,6 +88,8 @@ test("an issue reads with its type, product and fields, its people as actors, an
     ask: null,
     waitingSince: null,
     waitingSetBy: null,
+    choices: null,
+    waitingOnYou: false,
     workflowState: "in_progress",
     dependsOn: [],
     blockedBy: [],
@@ -111,6 +113,7 @@ test("an issue reads with its type, product and fields, its people as actors, an
     waitingOn: null,
     ask: null,
     waitingSince: null,
+    choices: null,
   };
   const product = { key: p.key, name: "Detail" };
   const project = null;

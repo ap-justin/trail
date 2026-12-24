@@ -20,6 +20,7 @@ import {
   useState,
 } from "react";
 import { ActorAvatar, ActorName, BotTitle } from "@/components/actor";
+import { AnswerAsk, AnswerNotice, focusIsLost } from "@/components/answer-ask";
 import { AppLink, textLinkFocus, textLinkTap } from "@/components/app-link";
 import { ItemDependencies } from "@/components/item-dependencies";
 import { Markdown } from "@/components/markdown";
@@ -52,6 +53,7 @@ import {
   formatDay,
   formatWaitedLong,
 } from "@/lib/time";
+import { type Answers, noticesOf } from "@/lib/use-answer-ask";
 import { useMinuteClock } from "@/lib/use-minute-clock";
 import { cn } from "@/lib/utils";
 
@@ -68,6 +70,8 @@ export type IssueViewProps = {
   commentPending: boolean;
   /** Why the last comment didn't post, under the box; null when it did. */
   commentError: ReactNode;
+  /** The viewer's answers, when the item waits on them. */
+  answers: Answers;
 };
 
 /**
@@ -207,19 +211,75 @@ function Header({ issue }: { issue: WebItemView }) {
   );
 }
 
+/** The ask the item waits on, and what became of the viewer's answer to it. */
+function WaitingCallout({
+  issue,
+  answers,
+}: {
+  issue: WebItemView;
+  answers: Answers;
+}) {
+  // a posted answer takes the callout with it; its outcome stays where the callout was
+  const notices = noticesOf(answers, () =>
+    issue.waitingOnYou ? issue.waitingSince : null,
+  );
+  const said = notices.length > 0;
+  const noticeRef = useRef<HTMLDivElement>(null);
+  // whether focus is in the callout, which React leaves true when the ask goes: it fires no
+  // blur for what it removes
+  const heldFocus = useRef(false);
+  useEffect(() => {
+    if (!said || issue.waitingOnYou) return;
+    if (heldFocus.current && focusIsLost()) noticeRef.current?.focus();
+    heldFocus.current = false;
+  }, [said, issue.waitingOnYou]);
+  return (
+    <>
+      <WaitingAskCallout
+        issue={issue}
+        answers={answers}
+        heldFocus={heldFocus}
+      />
+      {(issue.waitingOnYou || said) && (
+        <AnswerNotice
+          ref={noticeRef}
+          notices={notices}
+          className="mx-3 mt-1.5 lg:-mx-1 lg:mt-4"
+        />
+      )}
+    </>
+  );
+}
+
 /**
  * Whom the item waits on, under the title: the full ask, then the bot that asked, when,
  * and how long ago. Nothing while it waits on nobody, as a note always does.
  */
-function WaitingCallout({ issue }: { issue: WebItemView }) {
+function WaitingAskCallout({
+  issue,
+  answers,
+  heldFocus,
+}: {
+  issue: WebItemView;
+  answers: Answers;
+  heldFocus: RefObject<boolean>;
+}) {
   const now = useMinuteClock(undefined);
   const nameId = useId();
+  const askId = useId();
   const name = waitingOnOf(issue);
-  const { ask, waitingSince, waitingSetBy } = issue;
+  const { key, ask, choices, waitingSince, waitingSetBy } = issue;
   if (name === null || !ask || !waitingSince || !waitingSetBy) return null;
   return (
     <section
       aria-labelledby={nameId}
+      onFocus={() => {
+        heldFocus.current = true;
+      }}
+      onBlur={({ target }) => {
+        // still the active element when it is the window that lost focus
+        if (document.activeElement !== target) heldFocus.current = false;
+      }}
       className="mx-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 rounded-xl bg-warning-muted px-3 py-2.5 lg:mx-0 lg:mt-4"
     >
       <span className="row-span-3 flex h-lh items-center self-start">
@@ -228,7 +288,9 @@ function WaitingCallout({ issue }: { issue: WebItemView }) {
       <p id={nameId} className="font-medium break-words">
         Waiting on {name}
       </p>
-      <p className="break-words">{ask}</p>
+      <p id={askId} className="break-words">
+        {ask}
+      </p>
       <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
         <ActorAvatar actor={waitingSetBy} size="xs" />
         <span className="min-w-0 wrap-anywhere">
@@ -237,6 +299,14 @@ function WaitingCallout({ issue }: { issue: WebItemView }) {
           waiting {formatWaitedLong(waitingSince, now)}
         </span>
       </p>
+      {issue.waitingOnYou && (
+        <AnswerAsk
+          item={{ key, waitingSince, choices }}
+          askId={askId}
+          answers={answers}
+          className="col-start-2 mt-1.5"
+        />
+      )}
     </section>
   );
 }
@@ -1214,7 +1284,7 @@ export function IssueView(props: IssueViewProps) {
   return (
     <div className="flex flex-col lg:grid lg:grid-cols-[minmax(0,--spacing(190))_--spacing(70)] lg:grid-rows-[auto_auto_auto_auto_auto_1fr] lg:gap-x-12 lg:px-8 lg:py-6">
       <Header issue={data} />
-      <WaitingCallout issue={data} />
+      <WaitingCallout issue={data} answers={props.answers} />
       {data.description.trim() !== "" && (
         <Markdown className="px-4 py-3.5 lg:mt-4 lg:p-0">
           {data.description}

@@ -168,6 +168,7 @@ describe("buildProjectWorkflow", () => {
     waitingOn: null,
     ask: null,
     waitingSince: null,
+    choices: null,
     position: Number(id),
     joinedAt: new Date(1000 * Number(id)),
     ...overrides,

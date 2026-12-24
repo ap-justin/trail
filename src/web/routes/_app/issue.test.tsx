@@ -220,6 +220,7 @@ describe("commenting", () => {
             waitingOn: null,
             ask: null,
             waitingSince: null,
+            choices: null,
           },
           comment: { id: "c9", body: "Ship it.", sourceAuthor: null },
         };
@@ -272,6 +273,7 @@ describe("commenting", () => {
             waitingOn: null,
             ask: null,
             waitingSince: null,
+            choices: null,
           },
           comment: { id: "c9", body: "Ship it.", sourceAuthor: null },
         };

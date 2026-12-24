@@ -35,6 +35,7 @@ export function toCompactItem(row: Issue) {
     assignee: row.assignee?.name ?? null,
     waitingOn: row.waitingOn,
     ask: row.ask,
+    ...(row.choices && { choices: row.choices }),
     blockedBy: row.blockedBy.map((b) => b.key),
     // without it, an item blocked only by items out of reach would read as blocked by nothing
     ...(row.hiddenBlockers > 0 && { hiddenBlockers: row.hiddenBlockers }),
@@ -68,8 +69,9 @@ const changedBy: Record<keyof ItemUpdate, (keyof IssueView)[]> = {
   dependsOn: ["dependsOn"],
   addDependsOn: ["dependsOn"],
   removeDependsOn: ["dependsOn"],
-  waiting_on: ["ask"],
-  ask: ["ask"],
+  waiting_on: ["ask", "choices"],
+  ask: ["ask", "choices"],
+  choices: ["choices"],
   comment: [],
 };
 

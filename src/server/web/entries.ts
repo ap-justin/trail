@@ -103,15 +103,22 @@ export const shownEvent: SQL = or(
 
 /** Whom the item waits on now, as rows and refs show it. */
 export const waitOf = (
-  row: Pick<typeof issue.$inferSelect, "waitingOn" | "ask" | "waitingSince">,
+  row: Pick<
+    typeof issue.$inferSelect,
+    "waitingOn" | "ask" | "waitingSince" | "choices"
+  >,
 ) => ({
   waitingOn: row.waitingOn,
   ask: row.ask,
   waitingSince: row.waitingSince?.toISOString() ?? null,
+  choices: row.choices,
 });
 
 type ItemRef = Pick<WebItemRefView, "key" | "title" | "type"> &
-  Pick<typeof issue.$inferSelect, "waitingOn" | "ask" | "waitingSince"> & {
+  Pick<
+    typeof issue.$inferSelect,
+    "waitingOn" | "ask" | "waitingSince" | "choices"
+  > & {
     id: string;
     sourceAuthor: string | null;
   };
@@ -242,6 +249,7 @@ export function entriesByEvent(db: Db, events: ActivityEvent[]): EntryView[][] {
             waitingOn: issue.waitingOn,
             ask: issue.ask,
             waitingSince: issue.waitingSince,
+            choices: issue.choices,
           })
           .from(issue)
           .innerJoin(product, eq(product.id, issue.productId))

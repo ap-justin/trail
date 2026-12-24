@@ -24,7 +24,7 @@ const waitingOnYou = createRoute({
 });
 
 /** The names an item may wait on the member by: display name, GitHub login, and the display name's first word. */
-function namesOf(member: Member): string[] {
+export function namesOf(member: Member): string[] {
   const display = member.actor.displayName.trim();
   const names = [display, member.login, display.split(/\s+/)[0]];
   return [...new Set(names.filter((n): n is string => !!n))];
@@ -52,6 +52,7 @@ export const waitingOnYouQuery = (db: Db, member: Member) =>
       ask: issue.ask,
       waitingSince: issue.waitingSince,
       waitingSetBy: issue.waitingSetBy,
+      choices: issue.choices,
       // over the whole match, before the limit
       total: sql<number>`count(*) over ()`,
     })
@@ -92,6 +93,7 @@ function waitingOnYouView(db: Db, member: Member): WebWaitingOnYouView {
       ask: row.ask as string,
       waitingSince: (row.waitingSince as Date).toISOString(),
       waitingSetBy: actorOf(row.waitingSetBy as string),
+      choices: row.choices,
     });
   }
   return { total: rows[0]?.total ?? 0, groups };

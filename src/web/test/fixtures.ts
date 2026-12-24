@@ -19,6 +19,7 @@ import type {
   WebStatusCountsView,
   WebStatusUpdateView,
 } from "@/lib/api-types";
+import type { Answers } from "@/lib/use-answer-ask";
 
 /** A photo URL in the server's real shape: `/api/photos/<actorId>/<64 lowercase hex>`. */
 export const photoUrlFor = (actorId: string, hexByte: string) =>
@@ -65,6 +66,7 @@ export function commentEntry(
       waitingOn: null,
       ask: null,
       waitingSince: null,
+      choices: null,
     },
     comment: {
       id: `c-${id}`,
@@ -97,6 +99,7 @@ export function statusEntry(
       waitingOn: null,
       ask: null,
       waitingSince: null,
+      choices: null,
     },
     ...change,
   };
@@ -124,6 +127,7 @@ export function waitEntry(
       waitingOn: "Justin",
       ask: "Pick the product that owns search results.",
       waitingSince: createdAt,
+      choices: null,
     },
     waitingOn: "Justin",
     ask: "Pick the product that owns search results.",
@@ -205,6 +209,7 @@ export function issueRow(
     waitingOn: null,
     ask: null,
     waitingSince: null,
+    choices: null,
     ...overrides,
   };
 }
@@ -246,6 +251,7 @@ export function issue(overrides: Partial<WebItemView> = {}): WebItemView {
       waitingOn: null,
       ask: null,
       waitingSince: null,
+      choices: null,
     },
   };
   return {
@@ -276,7 +282,9 @@ export function issue(overrides: Partial<WebItemView> = {}): WebItemView {
     waitingOn: null,
     ask: null,
     waitingSince: null,
+    choices: null,
     waitingSetBy: null,
+    waitingOnYou: false,
     workflowState: "in_progress",
     dependsOn: [],
     blockedBy: [],
@@ -384,6 +392,7 @@ export function todo(overrides: Partial<WebItemView> = {}): WebItemView {
       waitingOn: null,
       ask: null,
       waitingSince: null,
+      choices: null,
     },
   };
   return issue({
@@ -431,6 +440,7 @@ export function note(overrides: Partial<WebItemView> = {}): WebItemView {
       waitingOn: null,
       ask: null,
       waitingSince: null,
+      choices: null,
     },
   };
   return issue({
@@ -483,6 +493,7 @@ const teamAccessIssue: Item = {
   waitingOn: null,
   ask: null,
   waitingSince: null,
+  choices: null,
 };
 
 export function itemCreatedEntry(
@@ -739,6 +750,7 @@ export function workflowStep(
     waitingOn: null,
     ask: null,
     waitingSince: null,
+    choices: null,
     dependsOn: [],
     blockedBy: [],
     hiddenBlockers: 0,
@@ -779,6 +791,7 @@ export function launchSteps(): WorkflowStepView[] {
           waitingOn: "Sam",
           ask: "Choose the launch day",
           waitingSince: "2026-11-10T09:00:00.000Z",
+          choices: null,
         }),
         ...(workflowState === "blocked" && {
           dependsOn: [blocker.key],
@@ -1018,3 +1031,12 @@ export function botContact(
     ...overrides,
   };
 }
+
+/** No answer sent yet, and nowhere to send one. */
+export const noAnswers: Answers = {
+  send: () => {},
+  outcomes: [],
+  settled: null,
+  drafts: new Map(),
+  onDraft: () => {},
+};

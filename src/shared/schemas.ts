@@ -30,6 +30,9 @@ import {
   ASK_MAX,
   BOT_TITLE_MAX,
   botTitleCharacterProblem,
+  CHOICE_MAX,
+  CHOICES_MAX,
+  CHOICES_MIN,
   ISSUE_LABELS_MAX,
   ISSUE_LINKS_MAX,
   ITEM_NOTES_MAX,
@@ -288,6 +291,7 @@ export const projectWorkflowStepSchema = z
     waitingOn: z.string().nullable(),
     ask: z.string().nullable(),
     waitingSince: timestamp.nullable(),
+    choices: z.array(z.string()).nullable(),
     dependsOn: z.array(z.string()).meta({
       description:
         "Keys of visible intra-project in-scope prerequisites of this step.",
@@ -402,6 +406,14 @@ export const issueSchema = z
       description:
         "The id of the bot that set the ask; null when the item waits on nobody.",
     }),
+    choices: z
+      .array(z.string())
+      .nullable()
+      .meta({
+        description:
+          "The choices the ask offers, shown to the person as buttons; null when it offers none.",
+        example: ["Frankfurt", "Virginia"],
+      }),
     workflowState: itemWorkflowStateSchema.nullable().meta({
       description:
         "Derived live workflow state: done, in_progress, ready (open with blockers satisfied and waiting on nobody), blocked, waiting_on, triage or canceled; null on a note.",
@@ -793,6 +805,19 @@ const activityPayload = z
       description:
         "Beside waitingOn on an update: when the ask was set, {from, to}, as ISO timestamps.",
     }),
+    choices: z
+      .union([
+        z.array(z.string()),
+        z.object({
+          from: z.array(z.string()).nullable(),
+          to: z.array(z.string()).nullable(),
+        }),
+      ])
+      .optional()
+      .meta({
+        description:
+          "Beside waitingOn, in the same form: the choices, left out when the ask offers none ({from, to} when either ask does).",
+      }),
   })
   .meta({
     description: `What the event changed or created; its fields depend on action. ${NOTE_EVENT_ABOUT} ${ITEM_EVENT_DEPENDS_ON}`,
@@ -1680,6 +1705,12 @@ const askText = z.string().meta({
 });
 const WAITING_ON = `The person the item waits on, by name, like Justin: free text, trimmed, at most ${WAITING_ON_MAX} characters, its casing kept, never checked against anyone.`;
 const ASK = `What that person has to do, one sentence of at most ${ASK_MAX} characters.`;
+const choiceTexts = z.array(z.string()).meta({
+  minItems: CHOICES_MIN,
+  maxItems: CHOICES_MAX,
+  example: ["Frankfurt", "Virginia"],
+});
+const CHOICES = `Only with ask: ${CHOICES_MIN} to ${CHOICES_MAX} different choices of at most ${CHOICE_MAX} characters each. The person picks one or answers in their own words.`;
 const NOTE_NEVER_WAITS =
   "a note never waits on anyone, so leave it out, and set waiting_on and ask on the issue or todo the person's answer moves along";
 const waitAtStart = {
@@ -1689,6 +1720,7 @@ const waitAtStart = {
   ask: askText.optional().meta({
     description: `${ASK} Goes with waiting_on.`,
   }),
+  choices: choiceTexts.optional().meta({ description: CHOICES }),
 };
 
 const filedFor = z.literal("handler").optional().meta({
@@ -1856,6 +1888,7 @@ export const noteCreateSchema = z
       status: NEW_ITEM_STATUS,
       waiting_on: NOTE_NEVER_WAITS,
       ask: NOTE_NEVER_WAITS,
+      choices: NOTE_NEVER_WAITS,
     }),
   )
   .meta({
@@ -2022,6 +2055,9 @@ export const itemUpdateSchema = z
       comment: text.min(1).optional().meta({
         description:
           "A comment to post on the item with the change: both are saved or neither is, and the comment comes first, so the email about an ending quotes it. The key needs the comments action.",
+      }),
+      choices: choiceTexts.optional().meta({
+        description: `${CHOICES} An ask sent without choices drops the last ask's.`,
       }),
     },
     renamedFields({
@@ -2443,6 +2479,9 @@ const webWaitFields = {
   }),
   waitingSince: timestamp.nullable().meta({
     description: "When the ask was set; null when it waits on nobody.",
+  }),
+  choices: z.array(z.string()).nullable().meta({
+    description: "The choices the ask offers; null when it offers none.",
   }),
 };
 const webItemRefSchema = webItemNameSchema.extend(webWaitFields);
@@ -2905,6 +2944,10 @@ export const webItemSchema = z.object({
   waitingSetBy: webActorSchema.nullable().meta({
     description: "The bot that set the ask; null when it waits on nobody.",
   }),
+  waitingOnYou: z.boolean().meta({
+    description:
+      "Whether it waits on the viewer, who alone may answer the ask.",
+  }),
   workflowState: itemWorkflowStateSchema.nullable().meta({
     description: "The item's live workflow state; null on a note.",
   }),
@@ -3182,6 +3225,24 @@ export const webCommentCreateSchema = z.strictObject({
   body: text.refine((body) => body.trim() !== "", "must not be blank"),
 });
 
+export const webAnswerCreateSchema = z
+  .strictObject({
+    waitingSince: timestamp.meta({
+      description:
+        "The waitingSince of the ask the person saw: an answer to one that ended or changed since is a 409.",
+    }),
+    choice: z.string().optional().meta({
+      description: "One of the ask's choices, as listed.",
+    }),
+    body: webCommentCreateSchema.shape.body.optional().meta({
+      description: "An answer in the person's own words, in Markdown.",
+    }),
+  })
+  .refine(
+    ({ choice, body }) => (choice === undefined) !== (body === undefined),
+    "send either choice or body",
+  );
+
 const waitingOnFilter = z.string().trim().min(1).max(200).optional().meta({
   description:
     "A name: only the items waiting on it, matched trimmed and ignoring the case of A-Z.",
@@ -3295,6 +3356,7 @@ export type PersonCreate = z.input<typeof personCreateSchema>;
 export type PersonUpdate = z.input<typeof personUpdateSchema>;
 export type WebIssueCreate = z.input<typeof webIssueCreateSchema>;
 export type WebCommentCreate = z.input<typeof webCommentCreateSchema>;
+export type WebAnswerCreate = z.input<typeof webAnswerCreateSchema>;
 
 export const botAccessScopeInputSchema = z
   .strictObject({

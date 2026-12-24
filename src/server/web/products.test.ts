@@ -244,6 +244,7 @@ describe("GET /products/:key/items", () => {
       waitingOn: null,
       ask: null,
       waitingSince: null,
+      choices: null,
     });
     expect(body.items[4]).toMatchObject({ assignee: null });
     expect(body.nextCursor).toBeNull();

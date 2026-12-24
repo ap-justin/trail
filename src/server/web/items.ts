@@ -20,6 +20,7 @@ import {
   type WebItemView,
   type WebStatusCountsView,
   type WebWaitingOnOptionView,
+  webAnswerCreateSchema,
   webCommentCreateSchema,
   webIssueCreateSchema,
   webItemSchema,
@@ -38,7 +39,13 @@ import {
   projectItem,
 } from "../db/schema.js";
 import { NotFoundError } from "../service/errors.js";
-import { isNoteStatus, type Service, waitingOnIs } from "../service/index.js";
+import {
+  type Comment,
+  isNoteStatus,
+  type Service,
+  waitingOnIs,
+  waitsOnAny,
+} from "../service/index.js";
 import { photoUrlOf } from "../service/photos.js";
 import { ITEM_NOTES_MAX } from "../service/validate.js";
 import { amongProducts } from "../service/visible.js";
@@ -50,6 +57,7 @@ import {
 import { timelineOf, waitOf } from "./entries.js";
 import { createWebRouter, type Member } from "./env.js";
 import { actingAs, actorsById, visibleIds, visibleProduct } from "./visible.js";
+import { namesOf } from "./waiting-on.js";
 
 type IssueRow = typeof issue.$inferSelect;
 
@@ -82,6 +90,22 @@ const createComment = createRoute({
   responses: {
     201: jsonContent(entrySchema, "The comment, as a timeline entry"),
     404: jsonContent(errorSchema, "No such item"),
+  },
+});
+
+const answerAsk = createRoute({
+  method: "post",
+  path: "/items/{key}/answer",
+  request: { params: keyParam, body: jsonBody(webAnswerCreateSchema) },
+  responses: {
+    201: jsonContent(
+      entrySchema,
+      "The answer, as the comment it left; the item no longer waits",
+    ),
+    403: jsonContent(errorSchema, "The item waits on someone else"),
+    404: jsonContent(errorSchema, "No such item"),
+    409: jsonContent(errorSchema, "The ask ended or changed (ask_changed)"),
+    422: jsonContent(errorSchema, "An empty answer, or not one of the choices"),
   },
 });
 
@@ -190,6 +214,7 @@ export function itemView(
     completedAt: row.completedAt?.toISOString() ?? null,
     ...waitOf(row),
     waitingSetBy: row.waitingSetBy === null ? null : actorOf(row.waitingSetBy),
+    waitingOnYou: waitsOnAny(row.waitingOn, namesOf(member)),
     workflowState: deriveWorkflowState({
       type: row.type,
       status: row.status,
@@ -408,6 +433,29 @@ export function waitingOnOptions(
   );
 }
 
+/** The comment `created` on the item, as its timeline entry. */
+const commentEntry = (
+  db: Db,
+  member: Member,
+  { row, key, product }: ReturnType<typeof visibleItem>,
+  created: Comment,
+) => ({
+  id: created.id,
+  kind: "comment" as const,
+  createdAt: created.createdAt.toISOString(),
+  actor: {
+    id: member.actor.id,
+    name: member.actor.displayName,
+    kind: "human" as const,
+    photoUrl: photoUrlOf(db, member.actor.id),
+    title: null,
+  },
+  product,
+  project: null,
+  item: { key, title: row.title, type: row.type, ...waitOf(row) },
+  comment: { id: created.id, body: created.body, sourceAuthor: null },
+});
+
 export function itemRoutes(db: Db, service: Service) {
   return createWebRouter()
     .openapi(createIssue, (c) => {
@@ -431,30 +479,21 @@ export function itemRoutes(db: Db, service: Service) {
         issueId: found.row.id,
         body: c.req.valid("json").body,
       });
-      return c.json(
-        {
-          id: created.id,
-          kind: "comment" as const,
-          createdAt: created.createdAt.toISOString(),
-          actor: {
-            id: member.actor.id,
-            name: member.actor.displayName,
-            kind: "human" as const,
-            photoUrl: photoUrlOf(db, member.actor.id),
-            title: null,
-          },
-          product: found.product,
-          project: null,
-          item: {
-            key: found.key,
-            title: found.row.title,
-            type: found.row.type,
-            ...waitOf(found.row),
-          },
-          comment: { id: created.id, body: created.body, sourceAuthor: null },
-        },
-        201,
-      );
+      return c.json(commentEntry(db, member, found, created), 201);
+    })
+    .openapi(answerAsk, (c) => {
+      const member = c.var.member;
+      const { waitingSince, choice, body = "" } = c.req.valid("json");
+      const { key, row } = visibleItem(db, member, c.req.valid("param").key);
+      const created = service.answerAsk(actingAs(member), {
+        issueId: row.id,
+        names: namesOf(member),
+        waitingSince: new Date(waitingSince),
+        answer: choice === undefined ? { body } : { choice },
+      });
+      // read again: the item no longer waits
+      const answered = visibleItem(db, member, key);
+      return c.json(commentEntry(db, member, answered, created), 201);
     })
     .openapi(getItem, (c) =>
       c.json(

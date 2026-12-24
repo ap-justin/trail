@@ -98,6 +98,7 @@ describe("waiting items in the lists", () => {
     waitingOn: "Justin",
     ask: "Confirm the new key reached the Fly secrets, then say go.",
     waitingSince: "2026-11-10T12:00:00.000Z",
+    choices: null,
   });
   // a note never waits, whatever a row carries
   const note = noteRow({ waitingOn: "Justin", ask: "Read this" });

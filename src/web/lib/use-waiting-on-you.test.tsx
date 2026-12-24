@@ -24,6 +24,7 @@ const waiting: WebWaitingOnYouView = {
           waitingOn: "Maya",
           ask: "Choose the bucket's region",
           waitingSince: "2026-12-01T09:00:00.000Z",
+          choices: null,
           waitingSetBy: alpha,
         },
       ],

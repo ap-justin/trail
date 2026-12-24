@@ -91,6 +91,7 @@ export type ProjectWorkflowStep = {
   waitingOn: string | null;
   ask: string | null;
   waitingSince: string | null;
+  choices: string[] | null;
   dependsOn: string[];
   blockedBy: WorkflowBlockerRef[];
   hiddenBlockers: number;
@@ -210,6 +211,7 @@ export type WorkflowNodeInput = {
   waitingOn: string | null;
   ask: string | null;
   waitingSince: Date | null;
+  choices: string[] | null;
   position: number | null;
   joinedAt: Date;
 };
@@ -363,6 +365,7 @@ export function buildProjectWorkflow(
       waitingOn: n.waitingOn,
       ask: n.ask,
       waitingSince: n.waitingSince?.toISOString() ?? null,
+      choices: n.choices,
       dependsOn,
       blockedBy,
       hiddenBlockers,
@@ -589,6 +592,7 @@ export function projectWorkflow(
       waitingOn: issue.waitingOn,
       ask: issue.ask,
       waitingSince: issue.waitingSince,
+      choices: issue.choices,
       position: projectItem.position,
       joinedAt: projectItem.createdAt,
     })

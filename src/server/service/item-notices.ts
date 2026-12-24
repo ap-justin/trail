@@ -115,19 +115,15 @@ function filedAsIssue(tx: Tx, item: Item): boolean {
   return (created?.payload.type ?? item.type) === "issue";
 }
 
+/** The events an item's own notice can stand for; its project joins and leaves are news of their own. */
+const NOTICE_ACTIONS = ["comment.created", "issue.created", "issue.updated"];
+
 function targets(
   tx: Tx,
   { action, payload }: ActivityEvent,
   issueId: string,
   previousAssigneeId: string | null,
 ): Target[] {
-  if (
-    action !== "comment.created" &&
-    action !== "issue.created" &&
-    action !== "issue.updated"
-  ) {
-    return [];
-  }
   const { status, waitingOn, assigneeId, body } = payload;
   if (action !== "comment.created" && !assigneeId && !status && !waitingOn)
     return [];
@@ -180,23 +176,39 @@ export function takenFrom(
   return change?.from ?? null;
 }
 
+/** A bot told of an item by an earlier event of the same write. */
+export type Told = Pick<Target, "botId" | "issueId">;
+
+/**
+ * Queues the event's notices. `told` collects who was told of which item across
+ * one write's events: a later event still updates the bot's one entry for the
+ * item, and `sameItemRecipients` names everyone told of it so far.
+ */
 export function enqueueItemNotices(
   tx: Tx,
   event: ActivityEvent,
+  told: Told[],
   previousAssigneeId: string | null = null,
 ) {
   const notices: (ItemNotice & { issueId: string })[] = [];
-  const sameItemRecipients: string[] = [];
-  const queued = { notices, sameItemRecipients };
+  if (!NOTICE_ACTIONS.includes(event.action)) {
+    return { notices, sameItemRecipients: [] };
+  }
   const eventItemId =
     event.action === "comment.created"
       ? event.payload.issueId
       : event.subjectId;
-  if (typeof eventItemId !== "string") return queued;
+  const queued = () => ({
+    notices,
+    sameItemRecipients: told
+      .filter(({ issueId }) => issueId === eventItemId)
+      .map(({ botId }) => botId),
+  });
+  if (typeof eventItemId !== "string") return queued();
   const pending = targets(tx, event, eventItemId, previousAssigneeId).filter(
     ({ botId }) => botId !== event.actorId,
   );
-  if (!pending.length) return queued;
+  if (!pending.length) return queued();
   const ids = pending.map((row) => row.botId);
   const bots = new Set(
     tx
@@ -230,7 +242,7 @@ export function enqueueItemNotices(
       .run();
     if (!changes) continue;
     notices.push({ id: noticeId, recipientId: botId, issueId });
-    if (issueId === eventItemId) sameItemRecipients.push(botId);
+    told.push({ botId, issueId });
   }
-  return queued;
+  return queued();
 }
