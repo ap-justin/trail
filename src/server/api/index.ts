@@ -7,7 +7,6 @@ import { actorRoutes } from "./actors.js";
 import { bearerKey } from "./auth.js";
 import { botAccessRoutes } from "./bot-access.js";
 import { commentRoutes } from "./comments.js";
-import { doorbellRoutes } from "./doorbell.js";
 import { createRouter } from "./env.js";
 import { handleError } from "./errors.js";
 import { importRoutes } from "./import.js";
@@ -72,7 +71,6 @@ export function createApi({
   api.route("/", activityRoutes(service));
   api.route("/", actorRoutes(service));
   api.route("/", titleRoutes(service));
-  api.route("/", doorbellRoutes(service));
   api.route("/", webhookRoutes(service));
   api.route("/", messageRoutes(service));
   api.route("/", messageStreamRoutes({ db, service, bus, streams }));

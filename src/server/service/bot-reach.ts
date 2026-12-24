@@ -171,58 +171,40 @@ export function messagingOf(
 }
 
 /**
- * A new message wakes the bot: it, or the doorbell it named, has a message
- * stream open (`listening`) or an unpaused inbox webhook with a key to send on.
+ * A new message wakes the bot: it has a message stream open (`listening`) or an
+ * unpaused inbox webhook with a key to send on.
  */
 export function wakesOnMessage(
   db: Db,
   botId: string,
   listening: (botId: string) => boolean,
 ): boolean {
-  const bot = db
-    .select({ id: actor.id, doorbellId: actor.doorbellId })
-    .from(actor)
-    .where(eq(actor.id, botId))
-    .get();
-  return !!bot && wakingBots(db, [bot], listening).has(botId);
+  return wakingBots(db, [botId], listening).has(botId);
 }
 
+/** Which of the bots a new message wakes (`wakesOnMessage`). */
 export function wakingBots(
   db: Db,
-  bots: Pick<typeof actor.$inferSelect, "id" | "doorbellId">[],
+  botIds: string[],
   listening: (botId: string) => boolean,
 ): Set<string> {
-  const hearers = ({ id, doorbellId }: (typeof bots)[number]) =>
-    doorbellId ? [id, doorbellId] : [id];
-  const awake = new Set<string>();
-  const pending = new Set<string>();
-  for (const bot of bots) {
-    const ids = hearers(bot);
-    if (ids.some(listening)) {
-      awake.add(bot.id);
-      continue;
-    }
-    for (const id of ids) pending.add(id);
-  }
-  if (pending.size === 0) return awake;
+  const awake = new Set(botIds.filter(listening));
+  const pending = botIds.filter((id) => !awake.has(id));
+  if (pending.length === 0) return awake;
   const hooks = db
     .select()
     .from(webhookSubscription)
     .where(
       and(
-        inArray(webhookSubscription.actorId, [...pending]),
+        inArray(webhookSubscription.actorId, pending),
         eq(webhookSubscription.kind, "inbox"),
         isNull(webhookSubscription.pausedAt),
       ),
     )
     .all();
-  const active = new Set<string>();
   for (const sub of hooks) {
-    if (!active.has(sub.actorId) && "keyId" in deliveryKey(db, sub, null))
-      active.add(sub.actorId);
-  }
-  for (const bot of bots) {
-    if (hearers(bot).some((id) => active.has(id))) awake.add(bot.id);
+    if (!awake.has(sub.actorId) && "keyId" in deliveryKey(db, sub, null))
+      awake.add(sub.actorId);
   }
   return awake;
 }

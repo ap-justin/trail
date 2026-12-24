@@ -50,7 +50,7 @@ test("update_webhook and rotate_webhook_secret by a second key move the check to
   });
   revokeKey(db, prefixOf(made.key));
   await call(wide, "update_item", { item, title: "checked against updater" });
-  expect(await sentNow()).toBe(2);
+  expect(await sentNow()).toBe(1);
 
   await call(await connect(rotator), "rotate_webhook_secret", {
     webhookId: webhook.id,
@@ -58,7 +58,7 @@ test("update_webhook and rotate_webhook_secret by a second key move the check to
   });
   revokeKey(db, prefixOf(updater));
   await call(wide, "update_item", { item, title: "checked against rotator" });
-  expect(await sentNow()).toBe(2);
+  expect(await sentNow()).toBe(1);
 
   revokeKey(db, prefixOf(rotator));
   await call(wide, "update_item", { item, title: "every key revoked" });

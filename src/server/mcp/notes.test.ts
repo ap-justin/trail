@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { expect, test } from "vitest";
 import {
   activityEvent,
@@ -1242,7 +1242,7 @@ test("writing a note needs the issues action, as filing an issue does", async ()
   );
 });
 
-test("a note's events go out as trail.item.* with type note, and under the deprecated trail.issue.* names only as the update that made it a note", async () => {
+test("a note's events go out as trail.item.* with type note, each once", async () => {
   const owner = await productBot("Hooked");
   const { id } = await call(owner.client, "create_webhook", {
     url: "https://hooked.example.com/hook",
@@ -1260,20 +1260,17 @@ test("a note's events go out as trail.item.* with type note, and under the depre
   });
   const todo = await call(owner.client, "add_todo", { title: "work" });
   await call(owner.client, "update_item", { item: todo.key, type: "note" });
-  // rowid, not type: the two copies of one event share a seq and go out in insertion order
   const deliveries = db
     .select({ type: webhookDelivery.type })
     .from(webhookDelivery)
     .where(eq(webhookDelivery.subscriptionId, id))
-    .orderBy(webhookDelivery.seq, sql`${webhookDelivery}.rowid`)
+    .orderBy(webhookDelivery.seq)
     .all()
     .map((d) => d.type);
   expect(deliveries).toEqual([
     "trail.item.created",
     "trail.item.updated",
-    "trail.issue.created",
     "trail.item.created",
-    "trail.issue.updated",
     "trail.item.updated",
   ]);
   const created = (
@@ -1775,7 +1772,7 @@ test("a webhook recording no key, whose bot holds no live key that can read, is 
   ]);
 });
 
-test("an issue turned into a note sends one last trail.issue.updated carrying type note, and nothing more under trail.issue.*", async () => {
+test("an issue turned into a note sends a trail.item.updated carrying type note", async () => {
   const owner = await productBot("Retyped");
   const filer = await productBot("Asker");
   const { id } = await call(owner.client, "create_webhook", {
@@ -1798,12 +1795,10 @@ test("an issue turned into a note sends one last trail.issue.updated carrying ty
     .select({ type: webhookDelivery.type, eventId: webhookDelivery.eventId })
     .from(webhookDelivery)
     .where(eq(webhookDelivery.subscriptionId, id))
-    .orderBy(webhookDelivery.seq, sql`${webhookDelivery}.rowid`)
+    .orderBy(webhookDelivery.seq)
     .all();
   expect(deliveries.map((d) => d.type)).toEqual([
-    "trail.issue.created",
     "trail.item.created",
-    "trail.issue.updated",
     "trail.item.updated",
     "trail.item.updated",
     "trail.comment.created",
@@ -1811,7 +1806,7 @@ test("an issue turned into a note sends one last trail.issue.updated carrying ty
   const conversion = db
     .select()
     .from(activityEvent)
-    .where(eq(activityEvent.id, deliveries[2]?.eventId as string))
+    .where(eq(activityEvent.id, deliveries[1]?.eventId as string))
     .get() as typeof activityEvent.$inferSelect;
   const { data } = buildEnvelope(db, conversion, undefined);
   expect(data.subject).toMatchObject({ key: issue.key, itemType: "note" });
@@ -1851,38 +1846,6 @@ test("a comment on a note goes out as trail.comment.created with the note's key 
     .get() as typeof activityEvent.$inferSelect;
   const { data } = buildEnvelope(db, comment, undefined);
   expect(data.subject).toMatchObject({ key: note.key, itemType: "note" });
-});
-
-test("a note turned back into a todo or an issue is sent under both trail.issue.* and trail.item.* names, as the item it now is", async () => {
-  const owner = await productBot("Reverted");
-  const { id } = await call(owner.client, "create_webhook", {
-    url: "https://reverted.example.com/hook",
-    secret: "whsec_reverted_0123456789",
-    products: [owner.product],
-    includeOwnEvents: true,
-  });
-  const note = await call(owner.client, "add_note", {
-    product: owner.product,
-    title: "record",
-  });
-  await call(owner.client, "update_item", { item: note.key, type: "todo" });
-  await call(owner.client, "update_item", {
-    item: note.key,
-    title: "now work",
-  });
-  const deliveries = db
-    .select({ type: webhookDelivery.type })
-    .from(webhookDelivery)
-    .where(eq(webhookDelivery.subscriptionId, id))
-    .orderBy(webhookDelivery.seq, sql`${webhookDelivery}.rowid`)
-    .all();
-  expect(deliveries.map((d) => d.type)).toEqual([
-    "trail.item.created",
-    "trail.issue.updated",
-    "trail.item.updated",
-    "trail.issue.updated",
-    "trail.item.updated",
-  ]);
 });
 
 test("an update that would make a note about more than 50 items is refused, naming the total, and leaves about as it was", async () => {

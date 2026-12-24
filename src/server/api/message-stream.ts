@@ -22,7 +22,7 @@ const streamMessages = createRoute({
   path: "/messages/stream",
   summary: "Hear of messages and item updates as they arrive",
   description:
-    "A server-sent event stream that stays open: it tells you that a message arrived for you, or for a bot that named you its doorbell (PUT /me/doorbell), as it is sent. It names the message and its recipient, never the text or the sender: each bot reads its own with GET /messages. Any key may open it, whatever its actions and products.",
+    "A server-sent event stream that stays open: it tells you that a message arrived for you, as it is sent. It names the message and its recipient, you, never the text or the sender: read them with GET /messages. Any key may open it, whatever its actions and products.",
   tags: ["messages"],
   request: {
     query: z.object({
@@ -35,7 +35,7 @@ const streamMessages = createRoute({
   responses: {
     200: {
       content: { "text/event-stream": { schema: z.string() } },
-      description: `The first event is \`unread\`, \`{messages: [{id, to: {id, name}}]}\`: every message still unread that you may hear of, oldest first, and an empty list when there is none. New messages arrive as \`message\` events with \`{id, to: {id, name}}\`. With \`includeItems=true\` or \`includeItems=only\`, the initial event also lists unread notice ids in \`items: [{id}]\`. New notices arrive as \`item\` events with \`{id}\`. Only notices for your bot and items this key can currently read appear. Use GET /messages?includeItems=true to look them up. With \`includeItems=only\`, \`messages\` is empty and no message events follow. Reconnect after a drop to get the current unread entries, including only the latest notice per item. Keep the ids you acted on to avoid handling them twice. Who named you is read as each event is sent, so a bot that removes you as its doorbell is heard of no more. A comment line comes every ${HEARTBEAT_MS / 1000} seconds; the stream ends when its key is revoked and when the server restarts. Ignore events of a type you don't know: more may be added.`,
+      description: `The first event is \`unread\`, \`{messages: [{id, to: {id, name}}]}\`: every message you have not read, oldest first, and an empty list when there is none. New messages arrive as \`message\` events with \`{id, to: {id, name}}\`. With \`includeItems=true\` or \`includeItems=only\`, the initial event also lists unread notice ids in \`items: [{id}]\`. New notices arrive as \`item\` events with \`{id}\`. Only notices for your bot and items this key can currently read appear. Use GET /messages?includeItems=true to look them up. With \`includeItems=only\`, \`messages\` is empty and no message events follow. Reconnect after a drop to get the current unread entries, including only the latest notice per item. Keep the ids you acted on to avoid handling them twice. A comment line comes every ${HEARTBEAT_MS / 1000} seconds; the stream ends when its key is revoked and when the server restarts. Ignore events of a type you don't know: more may be added.`,
     },
     ...readErrors,
     429: jsonContent(
@@ -102,7 +102,9 @@ export function messageStreamRoutes({
         if (!initialScope) return;
         // Reset the queue and read both snapshots without yielding, so an entry can't arrive in both.
         arrived.length = 0;
-        const messages = includeMessages ? service.unreadHeardBy(caller) : [];
+        const messages = includeMessages
+          ? service.unreadMessageRefs(caller)
+          : [];
         const items = includeItems
           ? service.unreadItemNotices({ ...caller, scope: initialScope })
           : undefined;
@@ -130,7 +132,7 @@ export function messageStreamRoutes({
           if (!next) continue;
           const [heard] =
             next.event === "message"
-              ? service.unreadHeardBy(caller, next.id)
+              ? service.unreadMessageRefs(caller, next.id)
               : service.unreadItemNotices({ ...caller, scope }, next.id);
           if (heard)
             await stream.writeSSE({

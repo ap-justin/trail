@@ -19,8 +19,6 @@ import {
   activityEvent,
   apiKey,
   comment,
-  type IssueType,
-  issue,
   product,
   project,
   projectItem,
@@ -710,70 +708,22 @@ export function enqueueDeliveries(
     .all();
   const followers = [...new Set([...byProduct, ...byProject].map((f) => f.id))];
   if (followers.length === 0) return;
-  const types = deliveryTypesOf(
-    event.action,
-    itemTypeOf(tx, event),
-    madeANote(event.payload),
-  );
-  // in this order: the worker sends one event's deliveries in insertion order
   tx.insert(webhookDelivery)
     .values(
-      followers.flatMap((subscriptionId) =>
-        types.map((type) => ({
-          subscriptionId,
-          eventId: event.id,
-          seq: event.seq,
-          type,
-          nextAttemptAt: new Date(now),
-        })),
-      ),
+      followers.map((subscriptionId) => ({
+        subscriptionId,
+        eventId: event.id,
+        seq: event.seq,
+        type: deliveryTypeOf(event.action),
+        nextAttemptAt: new Date(now),
+      })),
     )
     .run();
 }
 
-/** The type of the item an item event is on, as the item is now; undefined for any other event. */
-function itemTypeOf(
-  tx: Tx,
-  event: typeof activityEvent.$inferSelect,
-): IssueType | undefined {
-  if (event.subjectType !== "issue") return undefined;
-  return tx
-    .select({ type: issue.type })
-    .from(issue)
-    .where(eq(issue.id, event.subjectId))
-    .get()?.type;
-}
-
-/** Whether an item update's payload turned an issue or a todo into a note. */
-function madeANote(payload: unknown): boolean {
-  const type = (payload as { type?: { from?: unknown; to?: unknown } } | null)
-    ?.type;
-  return type?.to === "note" && type.from !== "note";
-}
-
-/**
- * The webhook types an event goes out as: trail.<action>, and for one release
- * a second type beside it: a product event also as the trail.project.* it was
- * sent as before products and projects split, an item event also as the
- * trail.item.* that replaces trail.issue.*. A note's item events, which came
- * after trail.issue.* was deprecated, go out as trail.item.* alone, but for the
- * update that turned an issue or a todo into one (`madeNote`): a trail.issue.*
- * follower gets that one, to see the item leave.
- */
-export function deliveryTypesOf(
-  action: string,
-  itemType?: IssueType,
-  madeNote = false,
-): string[] {
-  const type = `trail.${action}`;
-  const [subject, verb] = action.split(".", 2);
-  if (subject === "product") return [type, `trail.project.${verb}`];
-  if (subject === "issue") {
-    const renamed = `trail.item.${verb}`;
-    return itemType === "note" && !madeNote ? [renamed] : [type, renamed];
-  }
-  return [type];
-}
+/** The webhook type an event goes out as: trail.<action>, an item's as trail.item.*. */
+export const deliveryTypeOf = (action: string): string =>
+  `trail.${action.replace(/^issue\./, "item.")}`;
 
 export const countOwn = (db: Db | Tx, actorId: string): number =>
   db

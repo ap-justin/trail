@@ -9,7 +9,7 @@ import {
 } from "../db/schema.js";
 import type { ActivityEvent, EventBus } from "../events/bus.js";
 import { isDue } from "../service/item-notices.js";
-import { MESSAGE_WAITING, unreadHeardBy } from "../service/messages.js";
+import { MESSAGE_RECEIVED } from "../service/messages.js";
 import { eventForReach, namesItems } from "../service/visible.js";
 import {
   deliveryKey,
@@ -21,7 +21,6 @@ import {
 import {
   buildEnvelope,
   buildMessageEnvelope,
-  buildWaitingEnvelope,
   type Envelope,
 } from "./payload.js";
 import { openSecret } from "./secret.js";
@@ -55,8 +54,8 @@ export const LEFT_PROJECT =
 export const NOTHING_IN_REACH =
   "not sent: what a note is about or an item depends on changed only among items this webhook's key doesn't reach";
 export const OWN_EVENT = "not sent: this webhook skips its own bot's events";
-export const NOT_WAITING =
-  "not sent: the message was read, or its recipient no longer names this bot as its doorbell";
+export const WAITING_NOTICE =
+  "not sent: trail no longer tells a bot that another bot has a message";
 
 export type WebhookWorkerOptions = {
   db: Db;
@@ -224,7 +223,7 @@ export function createWebhookWorker(options: WebhookWorkerOptions) {
   }
 
   /**
-   * The envelope a delivery carries: its message's, or the notice that it waits, on an inbox subscription,
+   * The envelope a delivery carries: its message's on an inbox subscription,
    * else its event's as `keyId`, the key sending it, reads it. `perKey` marks an
    * event's that names items, as which it names depends on that key.
    */
@@ -233,11 +232,7 @@ export function createWebhookWorker(options: WebhookWorkerOptions) {
     keyId: string | null,
   ): { envelope: Envelope; perKey: boolean } | undefined {
     if (delivery.messageId !== null) {
-      const build =
-        delivery.type === MESSAGE_WAITING
-          ? buildWaitingEnvelope
-          : buildMessageEnvelope;
-      const envelope = build(db, delivery.messageId);
+      const envelope = buildMessageEnvelope(db, delivery.messageId);
       return envelope && { envelope, perKey: false };
     }
     if (delivery.eventId === null || keyId === null) return undefined;
@@ -262,7 +257,8 @@ export function createWebhookWorker(options: WebhookWorkerOptions) {
     if (!built) return null;
     const body = JSON.stringify({
       ...built.envelope,
-      // a product event's legacy trail.project.* twin carries its own type
+      // the name it was queued under: an earlier release also queued item events as
+      // trail.issue.* and product events as trail.project.*
       type: delivery.type,
     });
     // a retry may go out on another key (the webhook moved, or its fallback key
@@ -341,9 +337,9 @@ export function createWebhookWorker(options: WebhookWorkerOptions) {
    * The key a delivery goes out on (null when its event is gone), or why it
    * mustn't go out now: its subscription skips its own bot's events, its
    * event's item has left the project a follow alone queued it for, the key
-   * reads its event as nothing (`eventForReach`), its waiting message is one
-   * the doorbell may no longer hear of (`unreadHeardBy`), or the webhook's key
-   * can no longer send it (`deliveryKey`).
+   * reads its event as nothing (`eventForReach`), it is an earlier release's
+   * notice of a message to another bot, whose text this bot must not get, or
+   * the webhook's key can no longer send it (`deliveryKey`).
    * `tell` is set on the key's refusals, which only the bot can fix.
    */
   function clearance(
@@ -356,15 +352,9 @@ export function createWebhookWorker(options: WebhookWorkerOptions) {
         ? { refused: { reason: key.refusal, tell: true } }
         : key;
     };
-    if (delivery.eventId === null) {
-      if (
-        delivery.type === MESSAGE_WAITING &&
-        delivery.messageId !== null &&
-        unreadHeardBy(db, sub.actorId, delivery.messageId).length === 0
-      )
-        return { refused: { reason: NOT_WAITING, tell: false } };
-      return keyFor(null);
-    }
+    if (delivery.messageId !== null && delivery.type !== MESSAGE_RECEIVED)
+      return { refused: { reason: WAITING_NOTICE, tell: false } };
+    if (delivery.eventId === null) return keyFor(null);
     const event = db
       .select()
       .from(activityEvent)

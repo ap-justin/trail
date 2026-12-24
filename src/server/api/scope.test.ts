@@ -575,7 +575,6 @@ test("whoami reports the calling key's scope, null where it is unrestricted", as
     // the projects drawing from A that earlier tests left: the gate project and the one the issues-only key created
     impliedProjects: ["gate-project", expect.stringMatching(/^p\d+$/)],
     unreadMessages: 0,
-    doorbell: null,
     photoUrl: null,
     title: null,
     team: null,
@@ -644,9 +643,7 @@ test("the spec documents each gated operation's 403 with the action it needs", a
     "GET /photos/{actorId}/{hash}": null,
     "DELETE /me/photo": null,
     "PUT /me/photo": null,
-    "DELETE /me/doorbell": null,
     "DELETE /me/title": null,
-    "PUT /me/doorbell": null,
     "PUT /me/title": null,
     "PATCH /items/{key}": `${needs("issues")}${itemChange}, or ${ownerOnly}; ${noteEditor} (code forbidden)`,
     "PATCH /issues/{id}": orOwner("issues", itemChange),

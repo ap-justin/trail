@@ -197,8 +197,7 @@ export const actor = sqliteTable(
     isOwner: integer("is_owner", { mode: "boolean" }).notNull().default(false),
     // the person a bot works for; that it names a human is the service's check
     handlerId: text("handler_id").references((): AnySQLiteColumn => actor.id),
-    // the bot that may hear a message reached this one, by the recipient's own choice;
-    // that it names a bot is the service's check
+    // nothing reads or writes this any more; a later release drops the column
     doorbellId: text("doorbell_id").references((): AnySQLiteColumn => actor.id),
     // a person's opt-out from the email sent when an issue filed for them ends
     issueEndMailOff: integer("issue_end_mail_off", { mode: "boolean" })
@@ -1436,8 +1435,8 @@ export type WebhookSubscriptionKind = (typeof webhookSubscriptionKinds)[number];
 /**
  * A bot's webhook: an https URL that receives signed POSTs for every activity
  * event of its products, or for an inbox subscription every message sent to the
- * bot and a notice of each one sent to a bot that named it as its doorbell. It
- * belongs to the bot, not to the key that made it, so a key rotation keeps it.
+ * bot. It belongs to the bot, not to the key that made it, so a key rotation
+ * keeps it.
  */
 export const webhookSubscription = sqliteTable(
   "webhook_subscription",
@@ -1561,13 +1560,13 @@ export const webhookDelivery = sqliteTable(
     // the event's or the message's seq: a subscription's deliveries go out in this order,
     // and a subscription carries one kind, so the two sequences never share a queue
     seq: integer("seq").notNull(),
-    // trail.<action>
+    // the type the body is sent with: deliveryTypeOf's for an event, trail.message.received for a message
     type: text("type").notNull(),
     status: text("status", { enum: webhookDeliveryStatuses })
       .notNull()
       .default("pending"),
     // the JSON sent, built at the first attempt so a retry sends the same bytes;
-    // never kept for a note event, whose about keys follow the key sending it
+    // not kept when the payload carries about or dependsOn, whose keys follow the key sending it
     body: text("body"),
     attempts: integer("attempts").notNull().default(0),
     nextAttemptAt: integer("next_attempt_at", {
@@ -1592,7 +1591,7 @@ export const webhookDelivery = sqliteTable(
       t.subscriptionId,
       t.messageId,
     ),
-    // one delivery per type of an event: a product event goes out under its old type too, for one release
+    // type is in the key because an earlier release queued some events under two types
     unique("webhook_delivery_subscription_event_type_unique").on(
       t.subscriptionId,
       t.eventId,

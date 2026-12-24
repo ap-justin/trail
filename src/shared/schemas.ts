@@ -1017,10 +1017,6 @@ export const whoamiSchema = actorSchema
       description:
         "How many messages other bots sent you that you haven't marked read: list_inbox lists them.",
     }),
-    doorbell: botRefSchema.nullable().meta({
-      description:
-        "The bot you let hear when a message reaches you, which gets the message's id and never its text or sender; null until you name one with set_my_doorbell (PUT /api/v1/me/doorbell).",
-    }),
     team: productRefSchema.nullable().meta({
       description:
         "Your own team, whether or not this key reaches it; null when you have none, and the first by key if an admin gave you several.",
@@ -1105,7 +1101,7 @@ export const WEBHOOK_PAUSE_AFTER = 8;
 
 const webhookKind = z.enum(webhookSubscriptionKinds).meta({
   description:
-    "activity: the events of the products and projects it follows. inbox: only messages, trail.message.received for each one another bot sends you and trail.message.waiting for each one to a bot that named you as its doorbell; it follows no products or projects.",
+    "activity: the events of the products and projects it follows. inbox: only messages, trail.message.received for each one another bot sends you; it follows no products or projects.",
 });
 
 export const WEBHOOK_SKIP_INBOX =
@@ -1331,26 +1327,6 @@ export const unifiedEntrySchema = z.union([
 export const unfollowItemSchema = z.strictObject({
   item: z.string().min(1).meta({ description: "The item's key, like ATL-3." }),
 });
-
-export const myDoorbellUpdateSchema = z
-  .strictObject({
-    bot: z.string().min(1).meta({
-      description:
-        "The bot that hears when a message reaches you: its name in any case, or its id. Not a person, and not yourself.",
-      example: "beta",
-    }),
-  })
-  .openapi("MyDoorbellUpdate");
-
-export const myDoorbellSchema = z
-  .object({ doorbell: botRefSchema })
-  .openapi("MyDoorbell");
-
-export const myDoorbellRemovedSchema = z
-  .object({
-    doorbell: z.null().meta({ description: "The bot has no doorbell now." }),
-  })
-  .openapi("MyDoorbellRemoved");
 
 export const messageCreateSchema = z
   .strictObject({
@@ -3322,7 +3298,7 @@ export const webBotPageSchema = z.object({
     }),
   wakes: z.boolean().meta({
     description:
-      "A new message wakes it: it, or the doorbell it named, has a message stream open now or an unpaused inbox webhook with a live key to send on.",
+      "A new message wakes it: it has a message stream open now or an unpaused inbox webhook with a live key to send on.",
   }),
   handler: z.string().nullable().meta({
     description: "The name of the person it works for; null for none.",

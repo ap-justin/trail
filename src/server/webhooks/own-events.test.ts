@@ -292,8 +292,8 @@ test("PATCH /webhooks/{id} toggles includeOwnEvents and drops queued pending sel
   const pendingBefore = queuedFor(hook.id).filter(
     (d) => d.status === "pending",
   );
-  // 1 own label + 2 for other bot's issue (trail.issue.created + trail.item.created)
-  expect(pendingBefore).toHaveLength(3);
+  // the bot's own label and the other bot's issue
+  expect(pendingBefore).toHaveLength(2);
 
   // flip true -> false: pending self-authored delivery is dropped; delivered/failed history and other bot's pending remain
   const disabled = await ok("PATCH", `/webhooks/${hook.id}`, {
@@ -309,13 +309,10 @@ test("PATCH /webhooks/{id} toggles includeOwnEvents and drops queued pending sel
       .filter((d) => d.status === "pending")
       .map((d) => d.type)
       .sort(),
-  ).toEqual(["trail.issue.created", "trail.item.created"]);
+  ).toEqual(["trail.item.created"]);
 
   await worker.tick();
-  expect(sent.map((s) => s.body.type).sort()).toEqual([
-    "trail.issue.created",
-    "trail.item.created",
-  ]);
+  expect(sent.map((s) => s.body.type).sort()).toEqual(["trail.item.created"]);
 
   // false -> false also clears any pre-existing pending self-authored delivery
   await ok("PATCH", `/webhooks/${hook.id}`, {

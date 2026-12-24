@@ -55,18 +55,13 @@ async function follow(json: Body, key?: string) {
   return made.body as { id: string; url: string };
 }
 
-/** What the worker sends `url` from here on, as "type subject", `twins` choosing the trail.item.* copies or everything else. */
-async function sentTo(url: string, twins: boolean) {
+/** What the worker sends `url` from here on, as "type subject". */
+async function receivedBy(url: string) {
   await worker.tick();
   return sent
-    .filter(
-      (s) => s.url === url && s.body.type.startsWith("trail.item.") === twins,
-    )
+    .filter((s) => s.url === url)
     .map((s) => `${s.body.type} ${s.body.data.subject.key}`);
 }
-const receivedBy = (url: string) => sentTo(url, false);
-/** The trail.item.* copies of the item events, which a follow must treat as it treats the originals. */
-const twinsOf = (url: string) => sentTo(url, true);
 
 // products ATL and BTA; project recon draws from both, and each keeps items outside it
 await ok("POST", "/products", { key: "ATL", name: "Alpha product" });
@@ -196,10 +191,9 @@ test("an event on an item in the project is delivered; one on an item of the sam
   await retitle(btaOut, "bta outside, renamed");
   await ok("POST", `/items/${btaOut}/comments`, { body: "unseen" });
   expect(await receivedBy(url)).toEqual([
-    `trail.issue.updated ${btaIn}`,
+    `trail.item.updated ${btaIn}`,
     `trail.comment.created ${btaIn}`,
   ]);
-  expect(await twinsOf(url)).toEqual([`trail.item.updated ${btaIn}`]);
 });
 
 test("the project's own events are delivered: its updates, status updates and items joining it", async () => {
@@ -227,7 +221,6 @@ test("an item leaving the project stops its events: the removal is delivered, la
   expect(await receivedBy(url)).toEqual([
     `trail.project.item_removed ${leaving}`,
   ]);
-  expect(await twinsOf(url)).toEqual([]);
 });
 
 test("an event queued while the item was in the project is dropped at send once it has left, and shows as failed with the reason", async () => {
@@ -246,7 +239,6 @@ test("an event queued while the item was in the project is dropped at send once 
     .all()
     .map((d) => [d.type, d.status, d.attempts, d.lastError]);
   expect(history).toEqual([
-    ["trail.issue.updated", "failed", 0, LEFT_PROJECT],
     ["trail.item.updated", "failed", 0, LEFT_PROJECT],
     ["trail.project.item_removed", "delivered", 1, null],
   ]);
@@ -293,11 +285,10 @@ test("an item leaving a project is still delivered to a webhook that follows its
   await ok("POST", `/items/${leaving}/comments`, { body: "queued too" });
   await ok("DELETE", `/projects/recon/items/${leaving}`);
   expect(await receivedBy(url)).toEqual([
-    `trail.issue.updated ${leaving}`,
+    `trail.item.updated ${leaving}`,
     `trail.comment.created ${leaving}`,
     `trail.project.item_removed ${leaving}`,
   ]);
-  expect(await twinsOf(url)).toEqual([`trail.item.updated ${leaving}`]);
   expect(historyOf(id).filter((h) => h[1] !== "delivered")).toEqual([]);
 });
 
@@ -312,10 +303,10 @@ test("an item moving from one followed project to another keeps its events, each
   await ok("DELETE", `/projects/recon/items/${moving}`);
   await retitle(moving, "after the move");
   expect(await receivedBy(url)).toEqual([
-    `trail.issue.updated ${moving}`,
+    `trail.item.updated ${moving}`,
     `trail.project.item_added ${moving}`,
     `trail.project.item_removed ${moving}`,
-    `trail.issue.updated ${moving}`,
+    `trail.item.updated ${moving}`,
   ]);
   expect(historyOf(id).filter((h) => h[1] !== "delivered")).toEqual([]);
 });
@@ -327,7 +318,7 @@ test("a delivery that failed once and is waiting to retry is dropped when its it
   await retitle(leaving, "queued in recon");
   await worker.tick();
   expect(historyOf(id)[0]).toEqual([
-    "trail.issue.updated",
+    "trail.item.updated",
     "pending",
     1,
     expect.any(String),
@@ -336,12 +327,11 @@ test("a delivery that failed once and is waiting to retry is dropped when its it
   receiverDown = false;
   skew += RETRY_AFTER_MS;
   expect(await receivedBy(url)).toEqual([
-    `trail.issue.updated ${leaving}`, // the failed first attempt
+    `trail.item.updated ${leaving}`, // the failed first attempt
     `trail.project.item_removed ${leaving}`,
   ]);
   expect(historyOf(id)).toEqual([
-    ["trail.issue.updated", "failed", 1, LEFT_PROJECT],
-    ["trail.item.updated", "failed", 0, LEFT_PROJECT],
+    ["trail.item.updated", "failed", 1, LEFT_PROJECT],
     ["trail.project.item_removed", "delivered", 1, null],
   ]);
 });
@@ -354,9 +344,8 @@ test("an item joining the project starts its events", async () => {
   await retitle(joining, "after joining");
   expect(await receivedBy(url)).toEqual([
     `trail.project.item_added ${joining}`,
-    `trail.issue.updated ${joining}`,
+    `trail.item.updated ${joining}`,
   ]);
-  expect(await twinsOf(url)).toEqual([`trail.item.updated ${joining}`]);
 });
 
 test("a webhook following both an item's product and its project gets each event once", async () => {
@@ -371,10 +360,9 @@ test("a webhook following both an item's product and its project gets each event
     health: "at_risk",
   });
   expect(await receivedBy(url)).toEqual([
-    `trail.issue.updated ${atlIn}`,
+    `trail.item.updated ${atlIn}`,
     "trail.status_update.created recon",
   ]);
-  expect(await twinsOf(url)).toEqual([`trail.item.updated ${atlIn}`]);
 });
 
 test("a product-following webhook is unchanged: it gets the product's items in and out of projects, and keeps an event queued before the item left", async () => {
@@ -385,14 +373,9 @@ test("a product-following webhook is unchanged: it gets the product's items in a
   await ok("DELETE", `/projects/recon/items/${leaving}`);
   await retitle(leaving, "after leaving, for BTA");
   expect(await receivedBy(url)).toEqual([
-    `trail.issue.updated ${btaOut}`,
-    `trail.issue.updated ${leaving}`,
-    `trail.project.item_removed ${leaving}`,
-    `trail.issue.updated ${leaving}`,
-  ]);
-  expect(await twinsOf(url)).toEqual([
     `trail.item.updated ${btaOut}`,
     `trail.item.updated ${leaving}`,
+    `trail.project.item_removed ${leaving}`,
     `trail.item.updated ${leaving}`,
   ]);
 });
@@ -524,13 +507,13 @@ test("a BTA-only key following recon gets the events of recon's ATL items while 
   await retitle(outside, "outside, renamed");
   expect(await receivedBy(url)).toEqual([
     `trail.project.item_added ${inside}`,
-    `trail.issue.updated ${inside}`,
+    `trail.item.updated ${inside}`,
   ]);
   await ok("DELETE", `/projects/recon/items/${inside}`);
   await retitle(inside, "left recon");
   expect(await receivedBy(url)).toEqual([
     `trail.project.item_added ${inside}`,
-    `trail.issue.updated ${inside}`,
+    `trail.item.updated ${inside}`,
     `trail.project.item_removed ${inside}`,
   ]);
 });
@@ -578,9 +561,8 @@ test("an update drops the queued events of a project no longer followed and keep
   await ok("PATCH", `/webhooks/${id}`, { products: ["CTX"] });
   expect(await receivedBy(url)).toEqual([
     "trail.status_update.created recon",
-    `trail.issue.updated ${atlIn}`,
+    `trail.item.updated ${atlIn}`,
   ]);
-  expect(await twinsOf(url)).toEqual([`trail.item.updated ${atlIn}`]);
 
   await ok("POST", "/projects/recon/status-updates", {
     body: "never sent",
@@ -590,9 +572,8 @@ test("an update drops the queued events of a project no longer followed and keep
   await ok("PATCH", `/webhooks/${id}`, { projects: ["other"] });
   expect(await receivedBy(url)).toEqual([
     "trail.status_update.created recon",
-    `trail.issue.updated ${atlIn}`,
+    `trail.item.updated ${atlIn}`,
   ]);
-  expect(await twinsOf(url)).toEqual([`trail.item.updated ${atlIn}`]);
   expect(
     db
       .select()

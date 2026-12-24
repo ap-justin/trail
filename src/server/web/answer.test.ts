@@ -225,12 +225,7 @@ test("a webhook that skips inbox news gets neither half of an answer its bot was
       .sort();
   await answer(key, { waitingSince, choice: "Merge" });
   expect(queued(skipping)).toEqual([]);
-  // the item's update goes out under its old and its new name
-  expect(queued(raw)).toEqual([
-    "trail.comment.created",
-    "trail.issue.updated",
-    "trail.item.updated",
-  ]);
+  expect(queued(raw)).toEqual(["trail.comment.created", "trail.item.updated"]);
   await request("PATCH", `/api/v1/items/${key}`, { json: { priority: 1 } });
   expect(queued(skipping)).toContain("trail.item.updated");
 });

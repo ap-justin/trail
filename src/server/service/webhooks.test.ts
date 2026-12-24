@@ -229,7 +229,7 @@ test("an item event carries its product and its type; a project's own event its 
   const [created, project] = published
     .slice(since)
     .map((event) => buildEnvelope(db, event, "https://trail.example"));
-  expect(created?.type).toBe("trail.issue.created");
+  expect(created?.type).toBe("trail.item.created");
   expect(created?.data).toMatchObject({
     product: { key },
     project: { key },
@@ -248,58 +248,36 @@ test("an item event carries its product and its type; a project's own event its 
   });
 });
 
-test("a product event is queued as trail.product.*, as it is stored, and for one release as its old trail.project.* too", async () => {
-  const key = await newProject();
-  await subscribe([key], "https://bot.example.com/product-events");
-  const since = published.length;
-  await api("PATCH", `/products/${key}`, { name: "Renamed again" });
-  const [event] = published.slice(since);
-  if (!event) throw new Error("the PATCH published no event");
-  expect(event.action).toBe("product.updated");
-  expect(buildEnvelope(db, event, undefined).type).toBe(
-    "trail.product.updated",
-  );
-  expect(
-    db
-      .select({ type: webhookDelivery.type })
-      .from(webhookDelivery)
-      .where(eq(webhookDelivery.eventId, event.id))
-      .all(),
-  ).toEqual([
-    { type: "trail.product.updated" },
-    { type: "trail.project.updated" },
-  ]);
-});
-
-test("an item event is queued once per type, as trail.issue.* and for one release as trail.item.* too, on each webhook following it", async () => {
+test("an event is queued once on each webhook following it, under the one name of its action", async () => {
   const key = await newProject();
   const hooks = [
-    await subscribe([key], "https://bot.example.com/items-one"),
-    await subscribe([key], "https://bot.example.com/items-two"),
+    await subscribe([key], "https://bot.example.com/one-name"),
+    await subscribe([key], "https://bot.example.com/one-name-too"),
   ];
   const since = published.length;
+  await api("PATCH", `/products/${key}`, { name: "Renamed again" });
   await api("POST", "/items", { type: "todo", product: key, title: "queued" });
-  const [event] = published.slice(since);
-  if (!event) throw new Error("the POST published no event");
-  expect(event.action).toBe("issue.created");
-  const queued = db
-    .select({
-      subscriptionId: webhookDelivery.subscriptionId,
-      type: webhookDelivery.type,
-    })
-    .from(webhookDelivery)
-    .where(eq(webhookDelivery.eventId, event.id))
-    .all();
+  const events = published.slice(since);
+  expect(events.map((event) => event.action)).toEqual([
+    "product.updated",
+    "issue.created",
+  ]);
+  const types = ["trail.product.updated", "trail.item.created"];
+  expect(
+    events.map((event) => buildEnvelope(db, event, undefined).type),
+  ).toEqual(types);
   for (const hook of hooks) {
     expect(
-      queued
-        .filter((d) => d.subscriptionId === hook.id)
-        .map((d) => d.type)
-        .sort(),
+      db
+        .select({ type: webhookDelivery.type })
+        .from(webhookDelivery)
+        .where(eq(webhookDelivery.subscriptionId, hook.id))
+        .orderBy(webhookDelivery.seq)
+        .all()
+        .map((d) => d.type),
       hook.url,
-    ).toEqual(["trail.issue.created", "trail.item.created"]);
+    ).toEqual(types);
   }
-  expect(queued).toHaveLength(4);
 });
 
 test("a webhook on two projects gets their events in the order they happened, around another bot's writes", async () => {
@@ -560,10 +538,7 @@ test("skipInbox skips only an opted-in subscriber's overlapping event and leaves
     expect(hook.skipInbox).toBe(true);
     expect(plain.skipInbox).toBe(false);
     service.fileIssue(writer, { product, title: "Needs triage" });
-    expect(deliveries(hook.id)).toEqual([
-      "trail.issue.created",
-      "trail.item.created",
-    ]);
+    expect(deliveries(hook.id)).toEqual(["trail.item.created"]);
     expect(woke).toEqual([owner.id]);
     await service.updateWebhook(owner, hook.id, { skipInbox: false });
     service.addComment(writer, { issueId: item.id, body: "Again." });
@@ -571,7 +546,6 @@ test("skipInbox skips only an opted-in subscriber's overlapping event and leaves
     await service.updateWebhook(owner, hook.id, { skipInbox: true });
     service.addComment(writer, { issueId: item.id, body: "Last." });
     expect(deliveries(hook.id)).toEqual([
-      "trail.issue.created",
       "trail.item.created",
       "trail.comment.created",
     ]);
@@ -661,5 +635,5 @@ test("skipInbox keeps the prerequisite update when a different item becomes read
       .where(eq(webhookDelivery.subscriptionId, hook.id))
       .orderBy(webhookDelivery.seq)
       .all(),
-  ).toEqual([{ type: "trail.issue.updated" }, { type: "trail.item.updated" }]);
+  ).toEqual([{ type: "trail.item.updated" }]);
 });

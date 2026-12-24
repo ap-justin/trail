@@ -146,9 +146,7 @@ test("revoking the key that made a webhook skips its queued deliveries and those
   await retitle(atl, "after the revoke");
   expect(await sentNowTo(url)).toBe(0);
   expect(historyOf(id)).toEqual([
-    ["trail.issue.updated", "failed", 0, KEY_REVOKED],
     ["trail.item.updated", "failed", 0, KEY_REVOKED],
-    ["trail.issue.updated", "failed", 0, KEY_REVOKED],
     ["trail.item.updated", "failed", 0, KEY_REVOKED],
   ]);
   // a skip is not the receiver's failure: it names itself on the webhook but counts toward no pause
@@ -167,13 +165,12 @@ test("a project taken off the key skips the deliveries of a webhook following it
   const key = botWith({ products: ["BTA"], projects: ["solo"] });
   const { id, url } = await follow({ projects: ["solo"] }, key);
   await retitle(soloItem, "queued while the key had solo");
-  expect(await sentNowTo(url)).toBe(2);
+  expect(await sentNowTo(url)).toBe(1);
   await retitle(soloItem, "queued before the edit");
   editKeyScope(db, prefixOf(key), { removeProjects: ["solo"] });
   expect(await sentNowTo(url)).toBe(0);
   const lost = "not sent: this webhook's key no longer reaches solo";
-  expect(historyOf(id).slice(2)).toEqual([
-    ["trail.issue.updated", "failed", 0, lost],
+  expect(historyOf(id).slice(1)).toEqual([
     ["trail.item.updated", "failed", 0, lost],
   ]);
 });
@@ -182,13 +179,12 @@ test("a product taken off the key skips the deliveries of a webhook following it
   const key = botWith({ products: ["ATL", "BTA"] });
   const { id, url } = await follow({ products: ["ATL"] }, key);
   await retitle(atl, "queued while the key had ATL");
-  expect(await sentNowTo(url)).toBe(2);
+  expect(await sentNowTo(url)).toBe(1);
   await retitle(atl, "queued before the edit");
   editKeyScope(db, prefixOf(key), { removeProducts: ["ATL"] });
   expect(await sentNowTo(url)).toBe(0);
   const lost = "not sent: this webhook's key no longer reaches ATL";
-  expect(historyOf(id).slice(2)).toEqual([
-    ["trail.issue.updated", "failed", 0, lost],
+  expect(historyOf(id).slice(1)).toEqual([
     ["trail.item.updated", "failed", 0, lost],
   ]);
 });
@@ -204,7 +200,7 @@ test("a key that read a project through its product skips the webhook following 
   const key = botWith({ products: ["BTA"] });
   const { id, url } = await follow({ projects: ["joint"] }, key);
   await retitle(atlInJoint, "read through BTA");
-  expect(await sentNowTo(url)).toBe(2);
+  expect(await sentNowTo(url)).toBe(1);
   await retitle(atlInJoint, "queued before BTA left");
   // no route takes a product out of a project
   const joint = db
@@ -223,8 +219,7 @@ test("a key that read a project through its product skips the webhook following 
     .run();
   expect(await sentNowTo(url)).toBe(0);
   const lost = "not sent: this webhook's key no longer reaches joint";
-  expect(historyOf(id).slice(2)).toEqual([
-    ["trail.issue.updated", "failed", 0, lost],
+  expect(historyOf(id).slice(1)).toEqual([
     ["trail.item.updated", "failed", 0, lost],
   ]);
 });
@@ -233,14 +228,14 @@ test("a key listing only a project gets that project's deliveries and none outsi
   const key = botWith({ projects: ["solo"] });
   const { id, url } = await follow({ projects: ["solo"] }, key);
   await retitle(soloItem, "read through solo alone");
-  expect(await sentNowTo(url)).toBe(2);
+  expect(await sentNowTo(url)).toBe(1);
   expect(historyOf(id).every(([, status]) => status === "delivered")).toBe(
     true,
   );
   // an event outside solo, of a product the key lists none of, is never queued for it
   await retitle(atl, "outside solo");
   expect(await sentNowTo(url)).toBe(0);
-  expect(historyOf(id)).toHaveLength(2);
+  expect(historyOf(id)).toHaveLength(1);
   await retitle(soloItem, "queued before the edit");
   editKeyScope(db, prefixOf(key), {
     removeProjects: ["solo"],
@@ -248,8 +243,7 @@ test("a key listing only a project gets that project's deliveries and none outsi
   });
   expect(await sentNowTo(url)).toBe(0);
   const lost = "not sent: this webhook's key no longer reaches solo";
-  expect(historyOf(id).slice(2)).toEqual([
-    ["trail.issue.updated", "failed", 0, lost],
+  expect(historyOf(id).slice(1)).toEqual([
     ["trail.item.updated", "failed", 0, lost],
   ]);
 });
@@ -262,7 +256,7 @@ test("a key whose scope still reaches what its webhook follows gets every delive
   );
   editKeyScope(db, prefixOf(key), { addProducts: ["BTA"] });
   await retitle(atl, "still reached");
-  expect(await sentNowTo(url)).toBe(2);
+  expect(await sentNowTo(url)).toBe(1);
   expect(historyOf(id).every(([, status]) => status === "delivered")).toBe(
     true,
   );
@@ -272,7 +266,7 @@ test("an unrestricted key's webhook is delivered until the key is revoked", asyn
   const key = createBot(db, "reach-unrestricted").key;
   const { url } = await follow({ products: ["ATL"] }, key);
   await retitle(atl, "unrestricted");
-  expect(await sentNowTo(url)).toBe(2);
+  expect(await sentNowTo(url)).toBe(1);
   revokeKey(db, prefixOf(key));
   await retitle(atl, "unrestricted, revoked");
   expect(await sentNowTo(url)).toBe(0);
@@ -291,12 +285,11 @@ test("a webhook with no recorded key is delivered while its bot's live key reach
   const { id, url } = await follow({ products: ["ATL"] }, key);
   forgetKey(id);
   await retitle(atl, "checked against the bot's live key");
-  expect(await sentNowTo(url)).toBe(2);
+  expect(await sentNowTo(url)).toBe(1);
   revokeKey(db, prefixOf(key));
   await retitle(atl, "no live key");
   expect(await sentNowTo(url)).toBe(0);
-  expect(historyOf(id).slice(2)).toEqual([
-    ["trail.issue.updated", "failed", 0, NO_LIVE_KEY],
+  expect(historyOf(id).slice(1)).toEqual([
     ["trail.item.updated", "failed", 0, NO_LIVE_KEY],
   ]);
   expect(
@@ -375,7 +368,7 @@ test("a webhook with no recorded key is delivered while a second live key reache
   forgetKey(id);
   revokeKey(db, prefixOf(first.key));
   await retitle(atl, "the second key still reaches ATL");
-  expect(await sentNowTo(url)).toBe(2);
+  expect(await sentNowTo(url)).toBe(1);
   revokeKey(db, prefixOf(second));
   await retitle(atl, "both revoked");
   expect(await sentNowTo(url)).toBe(0);
@@ -398,14 +391,13 @@ test("a webhook with no recorded key goes out when any one of its bot's keys rea
   forgetKey(id);
   editKeyScope(db, prefixOf(older.key), { removeProducts: ["BTA"] });
   await retitle(atl, "the newer key reaches both products");
-  expect(await sentNowTo(url)).toBe(2);
+  expect(await sentNowTo(url)).toBe(1);
   editKeyScope(db, prefixOf(newer), { removeProducts: ["ATL"] });
   await retitle(atl, "neither key reaches both products");
   expect(await sentNowTo(url)).toBe(0);
   // the older key lost BTA and the newer lost ATL: only the older's reason is recorded
   const lost = "not sent: this webhook's key no longer reaches BTA";
-  expect(historyOf(id).slice(2)).toEqual([
-    ["trail.issue.updated", "failed", 0, lost],
+  expect(historyOf(id).slice(1)).toEqual([
     ["trail.item.updated", "failed", 0, lost],
   ]);
 });
@@ -430,7 +422,7 @@ test("a project-following webhook with no recorded key goes out when any one of 
     addProjects: ["recon"],
   });
   await retitle(soloItem, "the newer key still reaches solo");
-  expect(await sentNowTo(url)).toBe(2);
+  expect(await sentNowTo(url)).toBe(1);
   editKeyScope(db, prefixOf(newer), {
     removeProjects: ["solo"],
     addProjects: ["recon"],
@@ -439,9 +431,7 @@ test("a project-following webhook with no recorded key goes out when any one of 
   expect(await sentNowTo(url)).toBe(0);
   const lost = "not sent: this webhook's key no longer reaches solo";
   expect(historyOf(id)).toEqual([
-    ["trail.issue.updated", "delivered", 1, null],
     ["trail.item.updated", "delivered", 1, null],
-    ["trail.issue.updated", "failed", 0, lost],
     ["trail.item.updated", "failed", 0, lost],
   ]);
 });
@@ -474,13 +464,12 @@ test("an activity webhook with no recorded key is skipped while none of its bot'
   await retitle(atl, "the live key can't read");
   expect(await sentNowTo(url)).toBe(0);
   expect(historyOf(id)).toEqual([
-    ["trail.issue.updated", "failed", 0, NO_KEY_CAN_READ],
     ["trail.item.updated", "failed", 0, NO_KEY_CAN_READ],
   ]);
   expectSkippedNotFailed(id, NO_KEY_CAN_READ);
   createKey(db, a.actor.id, { products: ["ATL"], actions: ["read"] });
   await retitle(atl, "a live key reads");
-  expect(await sentNowTo(url)).toBe(2);
+  expect(await sentNowTo(url)).toBe(1);
 });
 
 test("an activity webhook with no recorded key is skipped when the only key that reaches the event cannot read, naming what the key that can read lost", async () => {
@@ -496,10 +485,7 @@ test("an activity webhook with no recorded key is skipped when the only key that
   await retitle(atl, "only a key that cannot read reaches it");
   expect(await sentNowTo(url)).toBe(0);
   const lost = "not sent: this webhook's key no longer reaches ATL";
-  expect(historyOf(id)).toEqual([
-    ["trail.issue.updated", "failed", 0, lost],
-    ["trail.item.updated", "failed", 0, lost],
-  ]);
+  expect(historyOf(id)).toEqual([["trail.item.updated", "failed", 0, lost]]);
   expectSkippedNotFailed(id, lost);
 });
 
@@ -525,7 +511,6 @@ test("an activity webhook whose recorded key lacks the read action is skipped na
   await retitle(atl, "recorded key can't read");
   expect(await sentNowTo(url)).toBe(0);
   expect(historyOf(id)).toEqual([
-    ["trail.issue.updated", "failed", 0, KEY_CANNOT_READ],
     ["trail.item.updated", "failed", 0, KEY_CANNOT_READ],
   ]);
   expectSkippedNotFailed(id, KEY_CANNOT_READ);
@@ -575,7 +560,7 @@ test("a delivery of an event outside the key's reach is skipped naming its produ
       nextAttemptAt: new Date(),
     })
     .run();
-  expect(await sentNowTo(url)).toBe(2);
+  expect(await sentNowTo(url)).toBe(1);
   const outcomes = db
     .select()
     .from(webhookDelivery)
@@ -584,7 +569,6 @@ test("a delivery of an event outside the key's reach is skipped naming its produ
     .all()
     .map((d) => [d.eventId, d.status, d.lastError]);
   expect(outcomes).toEqual([
-    [reached.id, "delivered", null],
     [reached.id, "delivered", null],
     [
       outside.id,

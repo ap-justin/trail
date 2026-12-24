@@ -9,7 +9,7 @@ import {
 } from "../db/schema.js";
 import { MESSAGE_TEXT_MAX_BYTES } from "../service/messages.js";
 import { projectKey, setupTestApp, testWebhookSettings } from "../test-app.js";
-import { createWebhookWorker } from "./worker.js";
+import { createWebhookWorker, WAITING_NOTICE } from "./worker.js";
 
 const { db, bus, request, addBot, published } = setupTestApp();
 type Sent = { url: string; headers: Record<string, string>; body: string };
@@ -95,6 +95,35 @@ test("an inbox webhook gets each message to its bot, signed, with the whole mess
       },
     },
   });
+});
+
+test("a notice an earlier release queued for another bot is dropped, so that bot never gets the message", async () => {
+  const { alpha, beta } = bots();
+  const hook = await api(beta.key, "POST", "/webhooks", {
+    kind: "inbox",
+    url: `https://beta.example.com/inbox${n}`,
+    secret: SECRET,
+  });
+  await api(alpha.key, "POST", "/messages", {
+    to: beta.actor.displayName,
+    text: "for one bot only",
+  });
+  db.update(webhookDelivery)
+    .set({ type: "trail.message.waiting" })
+    .where(eq(webhookDelivery.subscriptionId, hook.id))
+    .run();
+  await worker.tick();
+  expect(sent).toEqual([]);
+  expect(
+    db
+      .select({
+        status: webhookDelivery.status,
+        lastError: webhookDelivery.lastError,
+      })
+      .from(webhookDelivery)
+      .where(eq(webhookDelivery.subscriptionId, hook.id))
+      .all(),
+  ).toEqual([{ status: "failed", lastError: WAITING_NOTICE }]);
 });
 
 test("a handled sender's handler name rides the signed delivery and the REST inbox, by name alone", async () => {
@@ -270,97 +299,4 @@ test("an inbox webhook takes no products, and an activity webhook can't be made 
   expect(((await bare.json()) as Body).error.message).toMatch(
     "or send kind inbox for the messages other bots send you",
   );
-});
-
-test("a doorbell's inbox webhook hears that a message waits, by id and recipient alone, only for the bots that named it", async () => {
-  const { alpha, beta } = bots();
-  const bell = addBot(`bell-in${n}`);
-  const silent = addBot(`silent-in${n}`);
-  const url = `https://bell.example.com/inbox${n}`;
-  await api(bell.key, "POST", "/webhooks", {
-    kind: "inbox",
-    url,
-    secret: SECRET,
-  });
-  await api(beta.key, "PUT", "/me/doorbell", { bot: bell.actor.id });
-  await api(alpha.key, "POST", "/messages", {
-    to: silent.actor.id,
-    text: "nobody named a doorbell here",
-  });
-  const { message } = await api(alpha.key, "POST", "/messages", {
-    to: beta.actor.id,
-    text: "private words",
-  });
-  await worker.tick();
-  expect(sent.map((s) => s.url)).toEqual([url]);
-  const [delivery] = sent as [Sent];
-  expect(verify(delivery)).toBe(true);
-  expect(JSON.parse(delivery.body)).toEqual({
-    type: "trail.message.waiting",
-    occurredAt: message.createdAt,
-    data: {
-      message: {
-        id: message.id,
-        to: { id: beta.actor.id, name: beta.actor.displayName },
-      },
-    },
-  });
-});
-
-test("a waiting notice still queued is dropped once its message is read or its recipient clears or moves its doorbell, while the recipient's own copy and the next notice go out", async () => {
-  const { alpha, beta } = bots();
-  const [bell, nextBell] = [addBot(`bell-in${n}`), addBot(`next-bell-in${n}`)];
-  const hook = async (bot: { key: string }, path: string) => {
-    const url = `https://hooks.example.com/${path}${n}`;
-    await api(bot.key, "POST", "/webhooks", {
-      kind: "inbox",
-      url,
-      secret: SECRET,
-    });
-    return url;
-  };
-  const bellUrl = await hook(bell, "bell");
-  const nextBellUrl = await hook(nextBell, "next-bell");
-  const ownUrl = await hook(beta, "own");
-  /** The ids of the messages sent to `url` since the last tick began. */
-  const got = (url: string) =>
-    sent
-      .filter((s) => s.url === url)
-      .map((s) => JSON.parse(s.body).data.message.id);
-  const tick = async () => {
-    sent.length = 0;
-    await worker.tick();
-  };
-  const name = (doorbell: typeof bell) =>
-    api(beta.key, "PUT", "/me/doorbell", { bot: doorbell.actor.id });
-  const send = async (text: string) =>
-    (await api(alpha.key, "POST", "/messages", { to: beta.actor.id, text }))
-      .message.id as string;
-
-  await name(bell);
-  const read = await send("read before the notice went out");
-  const unread = await send("still unread");
-  await api(beta.key, "POST", "/messages/read", { messageIds: [read] });
-  await tick();
-  expect(got(bellUrl)).toEqual([unread]);
-  expect(got(ownUrl)).toEqual([read, unread]);
-
-  const cleared = await send("cleared before the notice went out");
-  await api(beta.key, "DELETE", "/me/doorbell");
-  await tick();
-  expect(got(bellUrl)).toEqual([]);
-  expect(got(ownUrl)).toEqual([cleared]);
-
-  await name(bell);
-  const moved = await send("moved before the notice went out");
-  await name(nextBell);
-  await tick();
-  expect(got(bellUrl)).toEqual([]);
-  expect(got(nextBellUrl)).toEqual([]);
-  expect(got(ownUrl)).toEqual([moved]);
-
-  const heard = await send("heard");
-  await tick();
-  expect(got(nextBellUrl)).toEqual([heard]);
-  expect(got(bellUrl)).toEqual([]);
 });

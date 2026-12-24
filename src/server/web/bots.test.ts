@@ -475,34 +475,19 @@ test("of a bot's own webhooks only an unpaused inbox one wakes it, while the key
   expect(await wakes()).toBe(false);
 });
 
-test("a bot is woken through its doorbell while the doorbell listens or its inbox webhook is unpaused", async () => {
-  const [bell, named, other] = ["wb bell", "wb named", "wb other"].map(
-    addBot,
-  ) as [Bot, Bot, Bot];
-  const wake = () =>
-    Promise.all([bell, named, other].map(async (b) => (await page(b)).wakes));
-  await request("PUT", "/api/v1/me/doorbell", {
-    key: named.key,
-    json: { bot: "wb bell" },
-  });
-  expect(await wake()).toEqual([false, false, false]);
-
+test("a bot is woken while its message stream is open, and another bot is not", async () => {
+  const [listening, other] = [addBot("wb listening"), addBot("wb other")];
+  const wakes = async (bot: Bot) => (await page(bot)).wakes;
+  expect(await wakes(listening)).toBe(false);
   const stream = readEventStream(
     await app.request("/api/v1/messages/stream", {
-      headers: { authorization: `Bearer ${bell.key}` },
+      headers: { authorization: `Bearer ${listening.key}` },
     }),
   );
   await stream.next();
-  expect(await wake()).toEqual([true, true, false]);
+  expect([await wakes(listening), await wakes(other)]).toEqual([true, false]);
   await stream.cancel();
-  await vi.waitFor(async () =>
-    expect(await wake()).toEqual([false, false, false]),
-  );
-
-  addWebhook(bell, "inbox", { pausedAt: at(1) });
-  expect(await wake()).toEqual([false, false, false]);
-  addWebhook(bell, "inbox");
-  expect(await wake()).toEqual([true, true, false]);
+  await vi.waitFor(async () => expect(await wakes(listening)).toBe(false));
 });
 
 test("a bot's handler is named without their address", async () => {
