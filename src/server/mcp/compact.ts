@@ -74,8 +74,8 @@ const changedBy: Record<keyof ItemUpdate, (keyof IssueView)[]> = {
   ask: ["ask", "choices"],
   choices: ["choices"],
   comment: [],
-  // every confirmation carries the item's result, when it has one
-  result: [],
+  // every confirmation carries a result the item has; this one says it was cleared too
+  result: ["result"],
 };
 
 /** The updated item as a short confirmation: where it stands, the saved value of every field `patch` set, and the id of the comment it posted. */

@@ -211,7 +211,7 @@ https://trail.example/unsubscribe/issue-end?t=tok
   expect(html).not.toMatch(/utm_|[?&](ref|src)=/);
 });
 
-test("a canceled issue says so, and one with no owner-bot comment has no comment block", () => {
+test("a canceled issue says so, and one with no result or comment quotes nothing", () => {
   const { subject, html, text } = issueEndedEmail({
     ...ended,
     status: "canceled",

@@ -17,7 +17,7 @@ async function owner(name: string) {
   return { client, product: product.key as string };
 }
 
-test("a short list row and a short update answer carry a result only when the item has one; get_item and a full list always do", async () => {
+test("a short list row and a short update answer carry a result only when the item has one, or the update cleared it; get_item and a full list always do", async () => {
   const { client, product } = await owner("Lena");
   const shipped = await call(client, "add_todo", { title: "Ship", product });
   const silent = await call(client, "add_todo", { title: "Tidy", product });
@@ -48,6 +48,12 @@ test("a short list row and a short update answer carry a result only when the it
   expect((await call(client, "get_item", { item: silent.key })).result).toBe(
     null,
   );
+
+  const cleared = await call(client, "update_item", {
+    item: shipped.key,
+    result: null,
+  });
+  expect(cleared).toHaveProperty("result", null);
 });
 
 test("the inbox entry that says an issue ended carries its result, and one without a result or for another reason has none", async () => {

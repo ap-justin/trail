@@ -44,7 +44,7 @@ let db: Db;
 const before: Record<string, unknown[]> = {};
 
 // a database as it stood before 0034: ended items, an open one and a note, with comments
-// hanging from them, so a rebuild of issue, which would drop those rows, shows
+// hanging from them; a rebuild of issue as drizzle-kit writes it shows as a table no longer strict
 beforeAll(() => {
   db = openDatabase(join(dir, "results.db"));
   migrate(db, through(33));
