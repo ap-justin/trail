@@ -7,6 +7,7 @@ import { type FeedSearch, validateFeedSearch } from "@/lib/item-search";
 import { workingNowQuery } from "@/lib/queries";
 import { useAnswerAsk } from "@/lib/use-answer-ask";
 import { useLiveFeed } from "@/lib/use-live-feed";
+import { useSinceLastVisit } from "@/lib/use-since-last-visit";
 import { useWaitingOnYou } from "@/lib/use-waiting-on-you";
 
 export const Route = createFileRoute("/_app/")({
@@ -44,6 +45,7 @@ function FeedPage() {
   // last good one, except after an access event, which drops it (`useLiveFeed`)
   const workingNow = useQuery(workingNowQuery).data;
   const waitingOnYou = useWaitingOnYou();
+  const sinceLastVisit = useSinceLastVisit();
   const answers = useAnswerAsk();
   const noProducts = !session.viewer.isOwner && session.products.length === 0;
   return (
@@ -91,6 +93,7 @@ function FeedPage() {
         noProducts={noProducts}
         workingNow={workingNow}
         waitingOnYou={waitingOnYou}
+        sinceLastVisit={sinceLastVisit}
         answers={answers}
       />
     </AppPage>

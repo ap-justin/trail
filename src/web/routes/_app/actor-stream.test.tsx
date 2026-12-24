@@ -9,6 +9,7 @@ import {
   renderApp,
   serveFeed,
   serveInProgress,
+  serveSinceLastVisit,
   serveWaitingOnYou,
 } from "@/test/app";
 import { FakeEventSource } from "@/test/event-source";
@@ -37,6 +38,7 @@ function serveCounted() {
   const reads = { me: 0, issue: 0 };
   serveInProgress();
   serveWaitingOnYou();
+  serveSinceLastVisit();
   server.use(
     http.get("/api/web/me", () => {
       reads.me += 1;
@@ -294,6 +296,7 @@ async function openIssueWithAccess(at: Access) {
     http.get("/api/web/items/TRL-14", () => HttpResponse.json(issue())),
   );
   serveWaitingOnYou();
+  serveSinceLastVisit();
   serveFeed([statusEntry("e3", new Date().toISOString())]);
   const { router, queryClient } = renderApp("/");
   await waitFor(() =>

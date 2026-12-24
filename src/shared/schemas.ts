@@ -3058,6 +3058,53 @@ export const workingNowSchema = z.object({
   ),
 });
 
+export const WEB_SINCE_LAST_VISIT_MAX = 100;
+
+export const webSinceLastVisitSchema = z.object({
+  seenAt: timestamp.meta({
+    description:
+      "When the viewer last marked the activity seen, or first opened the home page.",
+  }),
+  askedAfter: timestamp.nullable().meta({
+    description:
+      "The time of the newest event the viewer has marked seen, among those they can see: an ask made later is new to them. Null when there is none, so every ask is.",
+  }),
+  seq: z.int().meta({
+    description:
+      "How far this read goes in the activity log: what to send to mark it seen.",
+  }),
+  finished: z.int().meta({
+    description:
+      "Every item in a visible product moved to done since and still done, however many the groups hold.",
+  }),
+  started: z.int().meta({
+    description:
+      "Every item in a visible product moved to in_progress since and still there, however many the groups hold.",
+  }),
+  groups: z
+    .array(
+      z.object({
+        status: z.enum(["done", "in_progress"]),
+        product: webProductRefSchema,
+        total: z.int().meta({
+          description: "Every such item, however many `items` has.",
+        }),
+        items: z
+          .array(webItemNameSchema.omit({ type: true }))
+          .meta({ description: "Latest moved first." }),
+      }),
+    )
+    .meta({
+      description: `The finished items per product, then the started ones, the product with the latest move first in each; at most ${WEB_SINCE_LAST_VISIT_MAX} items of each status, the latest moved.`,
+    }),
+});
+
+export const webMarkSeenSchema = z.strictObject({
+  seq: z.int().min(0).meta({
+    description: "The `seq` of the read the viewer has on screen.",
+  }),
+});
+
 export const personSchema = z.object({
   username: z.string().nullable().meta({
     description:
@@ -3339,6 +3386,7 @@ export type WebProjectItemsView = z.infer<typeof webProjectItemsSchema>;
 export type WebItemRowView = z.infer<typeof webItemRowSchema>;
 export type WebWorkingNowView = z.infer<typeof workingNowSchema>;
 export type WebWaitingOnYouView = z.infer<typeof webWaitingOnYouSchema>;
+export type WebSinceLastVisitView = z.infer<typeof webSinceLastVisitSchema>;
 export type WebWaitingOnOptionView = z.infer<
   typeof webWaitingOnOptionsSchema
 >[number];

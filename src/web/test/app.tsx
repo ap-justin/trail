@@ -8,12 +8,19 @@ import type {
   ServerInviteView,
   WebBotListView,
   WebBotRowView,
+  WebSinceLastVisitView,
   WebWaitingOnYouView,
   WebWorkingNowView,
 } from "@/lib/api-types";
 import { createQueryClient } from "@/lib/queries";
 import { createAppRouter } from "@/router";
-import { allProducts, alpha, maya, trail } from "@/test/fixtures";
+import {
+  allProducts,
+  alpha,
+  maya,
+  sinceLastVisitView,
+  trail,
+} from "@/test/fixtures";
 import { server } from "@/test/server";
 
 /** The whole app at `path`, on a fresh cache that never retries unless the test brings its own. */
@@ -72,13 +79,13 @@ export function meView(state: MeView["state"]): MeView {
 }
 
 /**
- * Answers `/me` with `state`, the feed's Working now and waiting-on-you reads with
- * nothing, and the People tabs' bot and server invite counts with none; `server.use` it again to
+ * Answers `/me` with `state`, the reads of the strips above the feed with nothing, and the People tabs' bot and server invite counts with none; `server.use` it again to
  * change who is signed in.
  */
 export function signedInAs(state: MeView["state"]) {
   serveInProgress();
   serveWaitingOnYou();
+  serveSinceLastVisit();
   serveBots();
   serveServerInvites();
   server.use(http.get("/api/web/me", () => HttpResponse.json(meView(state))));
@@ -127,6 +134,15 @@ export function serveInProgress(entries: WebWorkingNowView["entries"] = []) {
         total: entries.length,
         entries,
       } satisfies WebWorkingNowView),
+    ),
+  );
+}
+
+/** Answers the since-last-visit read with `view`, nothing moved by default. */
+export function serveSinceLastVisit(view: Partial<WebSinceLastVisitView> = {}) {
+  server.use(
+    http.get("/api/web/since-last-visit", () =>
+      HttpResponse.json(sinceLastVisitView(view)),
     ),
   );
 }

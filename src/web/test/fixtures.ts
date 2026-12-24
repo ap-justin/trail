@@ -16,10 +16,12 @@ import type {
   WebProjectDetailView,
   WebProjectItemsView,
   WebProjectView,
+  WebSinceLastVisitView,
   WebStatusCountsView,
   WebStatusUpdateView,
 } from "@/lib/api-types";
 import type { Answers } from "@/lib/use-answer-ask";
+import type { SinceLastVisit } from "@/lib/use-since-last-visit";
 
 /** A photo URL in the server's real shape: `/api/photos/<actorId>/<64 lowercase hex>`. */
 export const photoUrlFor = (actorId: string, hexByte: string) =>
@@ -1031,6 +1033,24 @@ export function botContact(
     ...overrides,
   };
 }
+
+/** Nothing finished or started since a mark that every fixture's ask came before. */
+export const sinceLastVisitView = (
+  over: Partial<WebSinceLastVisitView> = {},
+): WebSinceLastVisitView => ({
+  seenAt: "2026-11-10T23:10:00.000Z",
+  askedAfter: "2100-01-01T00:00:00.000Z",
+  seq: 40,
+  finished: 0,
+  started: 0,
+  groups: [],
+  ...over,
+});
+
+export const nothingSince: SinceLastVisit = {
+  view: sinceLastVisitView(),
+  markSeen: { run: () => {}, pending: false, error: null, done: false },
+};
 
 /** No answer sent yet, and nowhere to send one. */
 export const noAnswers: Answers = {

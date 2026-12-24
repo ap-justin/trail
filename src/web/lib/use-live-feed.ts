@@ -20,16 +20,41 @@ export const FRESH_MS = 2000;
 /** The wait before opening a new stream once the browser has given up on one. */
 export const RECONNECT_MS = 5000;
 /**
- * How long Working now waits after a `work` event before reading again, restarted by each
- * one up to `WORK_WAIT_MAX_MS`: a claim or a short run of quick writes is one read, made
- * after the last of them landed.
+ * How long Working now waits after a `work` event, and since-last-visit after a `progress` one,
+ * before reading again, restarted by each one up to `WORK_WAIT_MAX_MS`: a claim
+ * or a short run of quick writes is one read, made after the last of them landed.
  */
 export const WORK_SETTLE_MS = 1000;
 /**
- * The longest Working now waits from the first `work` event its last read didn't cover, so
- * a product writing more often than the settle still has its strip read.
+ * The longest either waits from the first event its last read didn't cover, so a product
+ * writing more often than the settle still has its strips read.
  */
 export const WORK_WAIT_MAX_MS = 3000;
+
+/** A read that waits for a run of events to settle, by the two limits above. */
+function settledRead(read: () => void) {
+  let settling: ReturnType<typeof setTimeout> | undefined;
+  // set by the first event since the last read
+  let due: ReturnType<typeof setTimeout> | undefined;
+  const cancel = () => {
+    clearTimeout(settling);
+    clearTimeout(due);
+    due = undefined;
+  };
+  const now = () => {
+    cancel();
+    read();
+  };
+  return {
+    now,
+    cancel,
+    soon: () => {
+      clearTimeout(settling);
+      settling = setTimeout(now, WORK_SETTLE_MS);
+      due ??= setTimeout(now, WORK_WAIT_MAX_MS);
+    },
+  };
+}
 
 /**
  * The feed filter values found naming something the viewer can no longer see. The filter
@@ -143,10 +168,18 @@ export function useLiveFeed(
   // set by the first open under this filter; any later open follows a gap
   const opened = useRef(false);
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
-  // per hook, not per stream: a filter change mid-wait still owes Working now its read
-  const workSettling = useRef<ReturnType<typeof setTimeout>>(undefined);
-  // set by the first `work` event since the last read
-  const workDue = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // per hook, not per stream: a filter change mid-wait still owes each strip its read
+  const [workingNow] = useState(() =>
+    settledRead(
+      () => void queryClient.invalidateQueries({ queryKey: keys.workingNow }),
+    ),
+  );
+  const [sinceLastVisit] = useState(() =>
+    settledRead(
+      () =>
+        void queryClient.invalidateQueries({ queryKey: keys.sinceLastVisit }),
+    ),
+  );
   // once anything is held, later entries wait behind it so the order holds
   const hold = !atTop || state.pending.length > 0;
 
@@ -217,39 +250,31 @@ export function useLiveFeed(
   const refetch = useEffectEvent(() => {
     void queryClient.invalidateQueries({ queryKey: keys.feed(current) });
   });
-  const clearWorkWait = () => {
-    clearTimeout(workSettling.current);
-    clearTimeout(workDue.current);
-    workDue.current = undefined;
-  };
-  const readWorkingNow = useEffectEvent(() => {
-    clearWorkWait();
-    void queryClient.invalidateQueries({ queryKey: keys.workingNow });
-  });
   const readWaitingOnYou = useEffectEvent(() => {
     void queryClient.invalidateQueries({ queryKey: keys.waitingOnYou });
   });
-  const onWork = useEffectEvent(() => {
-    clearTimeout(workSettling.current);
-    workSettling.current = setTimeout(() => readWorkingNow(), WORK_SETTLE_MS);
-    workDue.current ??= setTimeout(() => readWorkingNow(), WORK_WAIT_MAX_MS);
+  const readStrips = useEffectEvent(() => {
+    workingNow.now();
+    sinceLastVisit.now();
+    readWaitingOnYou();
   });
   const readEverything = useEffectEvent(() => {
     void queryClient.invalidateQueries();
   });
-  // what this person may see changed, from `/me`'s products to Working now and the feed, read
-  // again; this read also serves a `work` event's waiting one. Every page off screen is dropped,
-  // so none can paint a revoked product's content on return: an invalidate only marks those stale.
-  // The feed, Working now and waiting-on-you on screen start over too, the feed's rows and the
+  // what this person may see changed, from `/me`'s products to the strips and the feed, read
+  // again; these reads also serve one still settling after an event. Every page off screen is
+  // dropped, so none can paint a revoked product's content on return: an invalidate only marks
+  // those stale. The feed and the strips on screen start over too, the feed's rows and the
   // stream's alike, since any of them may be from a revoked product; a 404 on the read again is
   // a filter on one, cleared as on a close
   const onAccess = useEffectEvent((live: () => boolean) => {
-    clearWorkWait();
+    workingNow.cancel();
+    sinceLastVisit.cancel();
     dispatch({ type: "clear" });
     setFreshIds(new Set());
     received.current = new Set();
     queryClient.removeQueries({ predicate: isOffScreen });
-    // `/me` asked first, so the cache counts the feed and Working now reads below as already
+    // `/me` asked first, so the cache counts the feed and strip reads below as already
     // following the access it reports, and doesn't read them a second time
     void queryClient.invalidateQueries({ queryKey: keys.me });
     void queryClient.resetQueries({
@@ -258,6 +283,10 @@ export function useLiveFeed(
     });
     void queryClient.resetQueries({ queryKey: keys.workingNow, exact: true });
     void queryClient.resetQueries({ queryKey: keys.waitingOnYou, exact: true });
+    void queryClient.resetQueries({
+      queryKey: keys.sinceLastVisit,
+      exact: true,
+    });
     // everything else, `/me` left in flight: a restart would ask it again
     void queryClient.invalidateQueries({
       predicate: (query) => query.queryKey[0] !== keys.me[0],
@@ -315,8 +344,7 @@ export function useLiveFeed(
       if (opened.current) readEverything();
       else if (attempt > 0) {
         refetch();
-        readWorkingNow();
-        readWaitingOnYou();
+        readStrips();
       }
       opened.current = true;
     });
@@ -336,15 +364,20 @@ export function useLiveFeed(
       onActor(JSON.parse((event as MessageEvent<string>).data) as ActorUpdate);
     });
     // bot work started or stopped in a visible product, whatever this stream's filter
-    source.addEventListener("work", () => onWork());
+    source.addEventListener("work", workingNow.soon);
+    // an item reached or left in progress or done in a visible product, whatever this stream's filter
+    source.addEventListener("progress", sinceLastVisit.soon);
     // a wait set, changed or cleared in a visible product, whatever this stream's filter
-    source.addEventListener("waiting", () => readWaitingOnYou());
+    source.addEventListener("waiting", () => {
+      readWaitingOnYou();
+      // the ask alone may bring up Mark as seen, which covers only what was read: no wait here
+      sinceLastVisit.now();
+    });
     source.addEventListener("access", () => onAccess(() => live));
     // the server fell too far behind to replay what this stream missed
     source.addEventListener("reset", () => {
       refetch();
-      readWorkingNow();
-      readWaitingOnYou();
+      readStrips();
       recheckSession();
     });
     return () => {
@@ -352,7 +385,7 @@ export function useLiveFeed(
       source.close();
       clearTimeout(retry);
     };
-  }, [actor, product, project, type, attempt]);
+  }, [actor, product, project, type, attempt, workingNow, sinceLastVisit]);
 
   // the options list every bot acting in a visible product, whatever the filter
   const actorOptions =
@@ -375,14 +408,12 @@ export function useLiveFeed(
 
   useEffect(() => {
     const scheduled = timers.current;
-    const settling = workSettling;
-    const due = workDue;
     return () => {
       for (const timer of scheduled) clearTimeout(timer);
-      clearTimeout(settling.current);
-      clearTimeout(due.current);
+      workingNow.cancel();
+      sinceLastVisit.cancel();
     };
-  }, []);
+  }, [workingNow, sinceLastVisit]);
 
   const shownIds = new Set(state.shown.map((e) => e.id));
   const settled = statusOf(feed);

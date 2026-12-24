@@ -79,6 +79,13 @@ export class FakeEventSource extends EventTarget {
     this.deliver(new MessageEvent("waiting", { data }));
   }
 
+  /** The server's `progress` event: an item reached or left in progress or done in a product. It carries no id. */
+  progress(productKey: string) {
+    this.deliver(
+      new MessageEvent("progress", { data: JSON.stringify({ productKey }) }),
+    );
+  }
+
   /** The server's `workflow` event: an item, other than its comments, or a project's order changed. It names neither. */
   workflow() {
     this.deliver(new MessageEvent("workflow", { data: "{}" }));

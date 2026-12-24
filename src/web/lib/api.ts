@@ -20,6 +20,7 @@ import type {
   WebProjectDetailView,
   WebProjectItemsView,
   WebProjectPageView,
+  WebSinceLastVisitView,
   WebStatusUpdatePageView,
   WebWaitingOnYouView,
   WebWorkingNowView,
@@ -167,6 +168,14 @@ export const api = {
     request<FeedView>(web(`/feed${query({ ...filter, limit: MAX_PAGE })}`)),
   workingNow: () => request<WebWorkingNowView>(web("/working-now")),
   waitingOnYou: () => request<WebWaitingOnYouView>(web("/waiting-on-you")),
+  sinceLastVisit: () =>
+    request<WebSinceLastVisitView>(web("/since-last-visit")),
+  /** `seq` is the one of the view on screen. */
+  markSeen: (seq: number) =>
+    request<WebSinceLastVisitView>(
+      web("/since-last-visit"),
+      json("POST", { seq }),
+    ),
   search: (q: string) => request<SearchView>(web(`/search${query({ q })}`)),
   createIssue: (issue: {
     product: string;
