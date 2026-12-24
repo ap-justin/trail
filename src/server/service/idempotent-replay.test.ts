@@ -255,6 +255,44 @@ describe("an add_todo replay", () => {
   });
 });
 
+test("an add_plan replay once the caller no longer owns the product is the 403 a new plan gets", () => {
+  const owner = createBot(db, "former-planner").actor;
+  service.createProduct(owner, { key: "PLN", name: "Planned" });
+  const send = (idempotencyKey: string) =>
+    service.addPlan(
+      owner,
+      { product: "PLN", steps: [{ ref: "a", title: "mine for now" }] },
+      { idempotencyKey },
+    );
+  send("plan-once");
+  service.updateProduct(owner, "PLN", { owner: "admin" });
+  const count = itemCount();
+
+  const error = thrown(() => send("plan-once"));
+  expect(error).toBeInstanceOf(ForbiddenError);
+  expect(error.message).toBe(thrown(() => send("plan-fresh")).message);
+  expect(itemCount()).toBe(count);
+});
+
+test("a note edit replayed once the caller may no longer edit the note is the 403 a new edit gets", () => {
+  const owner = createBot(db, "former-editor").actor;
+  service.createProduct(owner, { key: "NTE", name: "Noted" });
+  const note = service.addNote(admin, { product: "NTE", title: "a record" });
+  const send = (idempotencyKey: string) =>
+    service.updateItem(
+      owner,
+      note.key,
+      { title: "a better record" },
+      { idempotencyKey },
+    );
+  send("note-once");
+  service.updateProduct(owner, "NTE", { owner: "admin" });
+
+  const error = thrown(() => send("note-once"));
+  expect(error).toBeInstanceOf(ForbiddenError);
+  expect(error.message).toBe(thrown(() => send("note-fresh")).message);
+});
+
 describe("a comment replay", () => {
   test("on an item that has left the key's one project is the 404 a new comment gets", () => {
     const bot = keyed("commenter", { projects: ["recon"] });

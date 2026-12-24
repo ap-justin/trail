@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import type { IssueView, itemUpdateSchema } from "../../shared/schemas.js";
-import { toIssue, withSkippedLabels } from "../api/serialize.js";
+import { toIssue, withUpdateNotes } from "../api/serialize.js";
 import type {
   Bot,
   Issue,
@@ -70,18 +70,19 @@ const changedBy: Record<keyof ItemUpdate, (keyof IssueView)[]> = {
   removeDependsOn: ["dependsOn"],
   waiting_on: ["ask"],
   ask: ["ask"],
+  comment: [],
 };
 
-/** The updated item as a short confirmation: where it stands, and as saved every field `patch` set. */
+/** The updated item as a short confirmation: where it stands, the saved value of every field `patch` set, and the id of the comment it posted. */
 export function toUpdateConfirmation(
-  row: Issue & { skippedLabels?: string[] },
+  row: Issue & { skippedLabels?: string[]; commentId?: string },
   patch: ItemUpdate,
 ) {
   const view = toIssue(row);
   const changed = (Object.keys(patch) as (keyof ItemUpdate)[])
     .filter((name) => patch[name] !== undefined)
     .flatMap((name) => changedBy[name]);
-  return withSkippedLabels(
+  return withUpdateNotes(
     {
       key: view.key,
       title: view.title,

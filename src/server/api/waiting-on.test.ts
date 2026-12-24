@@ -284,3 +284,32 @@ test("GET /items?waiting_on ignores the case of A-Z only: zed finds Zed, émile 
   expect(await keysFor("Émile")).toEqual([keys[1]]);
   expect(await keysFor("émile")).toEqual([]);
 });
+
+test("POST /items refuses a note with a wait and creates nothing", async () => {
+  const product = await json(
+    await request("POST", "/api/v1/products", {
+      json: { key: projectKey(), name: "rest notes" },
+    }),
+    201,
+  );
+  const refused = await json(
+    await request("POST", "/api/v1/items", {
+      json: {
+        type: "note",
+        product: product.key,
+        title: "never",
+        waiting_on: "Justin",
+        ask: "Pick a region",
+      },
+    }),
+    422,
+  );
+  expect(refused.error.message).toContain(
+    "a note never waits on anyone, since nobody has to act on it",
+  );
+  const notes = await json(
+    await request("GET", `/api/v1/items?product=${product.key}&type=note`),
+    200,
+  );
+  expect(notes.items).toEqual([]);
+});

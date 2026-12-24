@@ -1266,6 +1266,34 @@ test("a waiting event, with no id, follows a wait set, changed or cleared in a v
   await stream.cancel();
 });
 
+test("an item created waiting sends a waiting event, and one created without a wait sends none", async () => {
+  const alpha = addProject("alpha");
+  const stream = await openStream(await addMember("starts", [alpha.id]));
+  await todo(alpha.key, "waits on nobody");
+  expect(await stream.nextEntry()).toMatchObject({ kind: "item_created" });
+  const res = await request("POST", "/api/v1/items", {
+    json: {
+      type: "todo",
+      product: alpha.key,
+      title: "waits at once",
+      waiting_on: "Justin",
+      ask: "Pick a region",
+    },
+  });
+  expect(res.status).toBe(201);
+  // the plain todo sent nothing more: the next message is the second entry
+  const entry = await nextMessage(stream);
+  expect(JSON.parse(entry?.data ?? "null")).toMatchObject({
+    kind: "item_created",
+    item: { waitingOn: "Justin" },
+  });
+  expect(await nextMessage(stream)).toStrictEqual({
+    event: "waiting",
+    data: JSON.stringify({ productKey: alpha.key }),
+  });
+  await stream.cancel();
+});
+
 test("an import into a visible product sends a waiting event after its work event, since it may close an item that waits", async () => {
   const importOf = (status: string) =>
     request("POST", "/api/v1/import", {

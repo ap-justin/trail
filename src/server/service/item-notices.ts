@@ -53,8 +53,14 @@ const fields = {
 
 type Item = Pick<typeof issue.$inferSelect, keyof typeof fields>;
 
-function commentTargets(tx: Tx, item: Item, body: string): Target[] {
+function commentTargets(
+  tx: Tx,
+  item: Item,
+  body: string,
+  previousAssigneeId: string | null,
+): Target[] {
   const recipients = new Set([item.createdBy]);
+  if (previousAssigneeId) recipients.add(previousAssigneeId);
   if (item.assigneeId) recipients.add(item.assigneeId);
   const authors = tx
     .selectDistinct({ authorId: comment.authorId })
@@ -113,6 +119,7 @@ function targets(
   tx: Tx,
   { action, payload }: ActivityEvent,
   issueId: string,
+  previousAssigneeId: string | null,
 ): Target[] {
   if (
     action !== "comment.created" &&
@@ -127,7 +134,9 @@ function targets(
   const item = tx.select(fields).from(issue).where(eq(issue.id, issueId)).get();
   if (!item) return [];
   if (action === "comment.created") {
-    return typeof body === "string" ? commentTargets(tx, item, body) : [];
+    return typeof body === "string"
+      ? commentTargets(tx, item, body, previousAssigneeId)
+      : [];
   }
 
   const result: Target[] = [];
@@ -157,8 +166,26 @@ function targets(
   return result;
 }
 
-export function enqueueItemNotices(tx: Tx, event: ActivityEvent) {
-  const notices: ItemNotice[] = [];
+/**
+ * The assignee an item's reassignment in `events` took it from, or null. A
+ * comment saved in the same write notifies them too, but by the time its
+ * notices are worked out the item's row names only the new assignee.
+ */
+export function takenFrom(
+  events: { action: string; payload?: Record<string, unknown> }[],
+) {
+  const change = events.find(
+    (e) => e.action === "issue.updated" && e.payload?.assigneeId,
+  )?.payload?.assigneeId as { from: string | null } | undefined;
+  return change?.from ?? null;
+}
+
+export function enqueueItemNotices(
+  tx: Tx,
+  event: ActivityEvent,
+  previousAssigneeId: string | null = null,
+) {
+  const notices: (ItemNotice & { issueId: string })[] = [];
   const sameItemRecipients: string[] = [];
   const queued = { notices, sameItemRecipients };
   const eventItemId =
@@ -166,7 +193,7 @@ export function enqueueItemNotices(tx: Tx, event: ActivityEvent) {
       ? event.payload.issueId
       : event.subjectId;
   if (typeof eventItemId !== "string") return queued;
-  const pending = targets(tx, event, eventItemId).filter(
+  const pending = targets(tx, event, eventItemId, previousAssigneeId).filter(
     ({ botId }) => botId !== event.actorId,
   );
   if (!pending.length) return queued;
@@ -202,7 +229,7 @@ export function enqueueItemNotices(tx: Tx, event: ActivityEvent) {
       })
       .run();
     if (!changes) continue;
-    notices.push({ id: noticeId, recipientId: botId });
+    notices.push({ id: noticeId, recipientId: botId, issueId });
     if (issueId === eventItemId) sameItemRecipients.push(botId);
   }
   return queued;

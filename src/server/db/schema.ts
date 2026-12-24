@@ -1134,7 +1134,7 @@ export const projectStatusUpdate = sqliteTable(
 );
 
 /**
- * The first response to a create sent with an Idempotency-Key. A repeat whose
+ * The first response to a write sent with an Idempotency-Key. A repeat whose
  * scope or request_hash differs from the stored row is a different request
  * reusing the key.
  */
@@ -1145,7 +1145,7 @@ export const idempotencyKey = sqliteTable(
       .notNull()
       .references(() => actor.id),
     key: text("key").notNull(),
-    // the create operation, e.g. "project.create"
+    // the operation, e.g. "project.create"
     scope: text("scope").notNull(),
     requestHash: text("request_hash").notNull(),
     response: text("response", { mode: "json" }).$type<unknown>().notNull(),

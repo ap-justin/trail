@@ -53,6 +53,7 @@ test("GET /api/v1/openapi.json serves the spec without a key", async () => {
       "POST /items/{key}/comments",
       "POST /issues",
       "POST /issues/{id}/comments",
+      "POST /plans",
       "POST /products",
       "POST /products/{key}/labels",
       "POST /products/{key}/status-updates",
@@ -140,6 +141,7 @@ test("the spec lists the error statuses each operation can return", async () => 
     "POST /items/{key}/comments": created,
     "POST /issues": created,
     "POST /issues/{id}/comments": created,
+    "POST /plans": withForbidden(withNotFound(write("201"))),
     "POST /products": withConflict(withForbidden(write("201"))),
     "POST /teams": withConflict(withForbidden(write("201"))),
     "POST /products/{key}/labels": created,
@@ -220,7 +222,7 @@ test("the ping's 429 declares the Retry-After header the route always sets", asy
   });
 });
 
-test("every create documents the Idempotency-Key header, and no other operation does", async () => {
+test("every create and the item update document the Idempotency-Key header, and no other operation does", async () => {
   const res = await request("GET", "/api/v1/openapi.json", { key: null });
   const spec = (await res.json()) as {
     paths: Record<
@@ -240,10 +242,12 @@ test("every create documents the Idempotency-Key header, and no other operation 
   );
   expect(withHeader.sort()).toEqual(
     [
+      "PATCH /items/{key}",
       "POST /items",
       "POST /items/{key}/comments",
       "POST /issues",
       "POST /issues/{id}/comments",
+      "POST /plans",
       "POST /products",
       "POST /products/{key}/labels",
       "POST /products/{key}/status-updates",
@@ -387,13 +391,13 @@ test("GET /projects/{ref} types progress as always there, and no other project r
   );
 });
 
-test("PATCH /items/{key} says what update_item says about the email an ending sends, so a REST bot comments first too", async () => {
+test("PATCH /items/{key} says what update_item says about the email an ending sends, so a REST bot sends its comment along too", async () => {
   const res = await request("GET", "/api/v1/openapi.json", { key: null });
   const spec = (await res.json()) as {
     paths: Record<string, Record<string, { description?: string }>>;
   };
   expect(spec.paths["/items/{key}"]?.patch?.description).toContain(
-    "The email quotes your latest comment on the item, else the product's own bot's: comment the result or the reason first.",
+    "The email quotes your latest comment on the item, else the product's own bot's: send the result or the reason as comment in the same update.",
   );
 });
 

@@ -658,3 +658,47 @@ test("file_issue on another bot's product attaches only labels the product has, 
   expect(own.labels).toEqual(["Spam"]);
   expect(own).not.toHaveProperty("skippedLabels");
 });
+
+test("a link may be a plain url string wherever a link is taken, titled by its url", async () => {
+  const { client } = await productBot("Linker");
+  const one = "https://example.com/one";
+  const two = "https://example.com/two";
+  const { key } = await call(client, "add_todo", {
+    title: "linked",
+    links: [one, { url: two, title: "Two" }],
+  });
+  const links = async () =>
+    (await call(client, "get_item", { item: key })).links;
+  expect(await links()).toEqual([
+    { url: one, title: one },
+    { url: two, title: "Two" },
+  ]);
+
+  // a url already there keeps its title when it is sent again without one
+  const three = "http://localhost:3000/three";
+  await call(client, "update_item", { item: key, addLinks: [two, three] });
+  expect(await links()).toEqual([
+    { url: one, title: one },
+    { url: two, title: "Two" },
+    { url: three, title: three },
+  ]);
+
+  await call(client, "update_item", { item: key, links: [three] });
+  expect(await links()).toEqual([{ url: three, title: three }]);
+});
+
+test("update_item refuses links it cannot read by naming addLinks, and changes nothing", async () => {
+  const { client } = await productBot("Mislinker");
+  const kept = "https://example.com/kept";
+  const { key } = await call(client, "add_todo", {
+    title: "linked",
+    links: [kept],
+  });
+  for (const links of ["https://example.com/new", [{ link: "x" }], [7]])
+    expect(
+      await callError(client, "update_item", { item: key, links }),
+    ).toContain("to add a link and keep the others, send it in addLinks");
+  expect((await call(client, "get_item", { item: key })).links).toEqual([
+    { url: kept, title: kept },
+  ]);
+});

@@ -8,6 +8,7 @@ import type {
   BotView,
   CommentView,
   CreatedCommentView,
+  CreatedPlanView,
   ImportResultView,
   InboxEntryView,
   IssueView,
@@ -45,6 +46,7 @@ import type {
   NamedProduct,
   NoteCounts,
   Page,
+  Plan,
   ProductView as Product,
   ProductDetail,
   ProjectView as Project,
@@ -225,6 +227,25 @@ export const withSkippedLabels = <T extends object>(
   row.skippedLabels === undefined
     ? view
     : { ...view, skippedLabels: row.skippedLabels };
+
+/** An updated item's view with what its row carries beside the item: the labels left off, and the id of the comment the update posted. */
+export const withUpdateNotes = <T extends object>(
+  view: T,
+  row: { skippedLabels?: string[]; commentId?: string },
+) => ({
+  ...withSkippedLabels(view, row),
+  ...(row.commentId !== undefined && { commentId: row.commentId }),
+});
+
+/** The todos a plan created: what a bot needs to go on, and `ref` to match each to its step. */
+export const toCreatedPlan = (plan: Plan): CreatedPlanView => ({
+  items: plan.items.map(({ ref, key, title, workflowState }) => ({
+    ref,
+    key,
+    title,
+    workflowState,
+  })),
+});
 
 /** `view` with the note naming what replaces the deprecated call that produced it. */
 export const deprecated = <T extends object>(view: T, note: string) => ({

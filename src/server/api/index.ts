@@ -16,6 +16,7 @@ import { itemRoutes } from "./items.js";
 import { messageStreamRoutes } from "./message-stream.js";
 import { messageRoutes } from "./messages.js";
 import { photoRoutes } from "./photos.js";
+import { planRoutes } from "./plans.js";
 import { productRoutes } from "./products.js";
 import { projectRoutes } from "./projects.js";
 import { jsonBodiesOnly, limitBody, MAX_BODY_BYTES } from "./routes.js";
@@ -65,6 +66,7 @@ export function createApi({
   api.route("/", productRoutes(service));
   api.route("/", projectRoutes(service));
   api.route("/", itemRoutes(service));
+  api.route("/", planRoutes(service));
   api.route("/", issueRoutes(service));
   api.route("/", commentRoutes(service));
   api.route("/", activityRoutes(service));

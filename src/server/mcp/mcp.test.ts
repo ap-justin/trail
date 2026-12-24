@@ -85,6 +85,7 @@ test("tools/list offers one tool per operation, none naming who writes", async (
   expect(tools.map((t) => t.name).sort()).toEqual(
     [
       "add_todo",
+      "add_plan",
       "add_note",
       "file_issue",
       "get_item",
@@ -158,7 +159,7 @@ test("tool arguments carry the shared schemas' descriptions", async () => {
   expect(props.priority?.description).toBe(
     "0 none, 1 urgent, 2 high, 3 medium, 4 low.",
   );
-  expect(props.idempotency_key?.description).toMatch(/^Makes the create safe/);
+  expect(props.idempotency_key?.description).toMatch(/^Makes the write safe/);
 });
 
 // biome-ignore lint/suspicious/noExplicitAny: loose tool results for field reads

@@ -256,6 +256,11 @@ test.each([
   ["a negative estimate", { estimate: -1 }, /^estimate: /],
   ["a link that is not a url", { links: [{ url: "nope" }] }, /^links\.0\.url/],
   [
+    "a javascript: link sent as a string",
+    { links: ["javascript:alert(document.cookie)"] },
+    /^links\.0: must be an http or https url$/,
+  ],
+  [
     "a javascript: link",
     { links: [{ url: "javascript:alert(document.cookie)" }] },
     /^links\.0\.url: must be an http or https url$/,

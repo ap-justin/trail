@@ -5,6 +5,7 @@ import {
   isClosed,
   type Link,
   type LinkInput,
+  linkFields,
   nonBlank,
   validEstimate,
   validHealth,
@@ -324,7 +325,8 @@ function validImportLinks(links: LinkInput[], where: string): Link[] {
     );
   }
   for (const link of links) {
-    const url = link.url.trim();
+    const { url: sent, title } = linkFields(link);
+    const url = sent.trim();
     let scheme = "";
     try {
       scheme = new URL(url).protocol;
@@ -339,8 +341,8 @@ function validImportLinks(links: LinkInput[], where: string): Link[] {
         `${where} has the link url "${url.slice(0, 60)}", which is not an http or https url of at most ${LINK_URL_MAX} characters: fix it or drop that link`,
       );
     }
-    if (link.title !== undefined) {
-      atMost(link.title.trim(), TITLE_MAX, `${where} link title`);
+    if (title !== undefined) {
+      atMost(title.trim(), TITLE_MAX, `${where} link title`);
     }
   }
   return validLinks(links);

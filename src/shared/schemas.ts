@@ -25,6 +25,7 @@ import {
   MESSAGE_PREVIEW_CHARS,
   MESSAGE_TEXT_MAX_BYTES,
 } from "../server/service/messages.js";
+import { PLAN_REF_MAX, PLAN_STEPS_MAX } from "../server/service/plan.js";
 import {
   ASK_MAX,
   BOT_TITLE_MAX,
@@ -385,7 +386,7 @@ export const issueSchema = z
     }),
     waitingOn: z.string().nullable().meta({
       description:
-        "The person the item waits on, by name as the bot that asked wrote it, like Justin; null when it waits on nobody, as a note always does. Set with update_item waiting_on and ask; it clears when the item moves to done or canceled.",
+        "The person the item waits on, by name as the bot that asked wrote it, like Justin; null when it waits on nobody, as a note always does. Set with waiting_on and ask; it clears when the item moves to done or canceled.",
       example: "Justin",
     }),
     ask: z.string().nullable().meta({
@@ -453,9 +454,15 @@ export const createdItemSchema = issueSchema
   .extend({ skippedLabels })
   .openapi("CreatedItem");
 
-/** The answer to an update: the item, with skippedLabels when some were left off. */
+/** The answer to an update: the item, with skippedLabels when some were left off and commentId when it posted a comment. */
 export const updatedItemSchema = issueSchema
-  .extend({ skippedLabels })
+  .extend({
+    skippedLabels,
+    commentId: id.optional().meta({
+      description:
+        "The id of the comment posted with the update, when one was sent.",
+    }),
+  })
   .openapi("UpdatedItem");
 
 // the routes from before notes find no note, so a note's fields never reach them
@@ -775,16 +782,16 @@ const activityPayload = z
       description:
         "Beside dependsOn: how many prerequisites it leaves out, as a number or {from, to}.",
     }),
-    waitingOn: eventWaitChange.optional().meta({
+    waitingOn: z.union([z.string(), eventWaitChange]).optional().meta({
       description:
-        "On an issue.updated that set, changed or cleared a wait: whom the item waits on, {from, to}, both given even when only the ask changed. to null is a clear: by waiting_on null, by the move to done or canceled in the same update (payload status), or by a turn into a note.",
+        "On the issue.created of an item that waits from the start: whom it waits on, as text. On an issue.updated that set, changed or cleared a wait: whom the item waits on, {from, to}, both given even when only the ask changed. to null is a clear: by waiting_on null, by the move to done or canceled in the same update (payload status), or by a turn into a note.",
     }),
-    ask: eventWaitChange.optional().meta({
-      description: "Beside waitingOn: the ask, {from, to}.",
+    ask: z.union([z.string(), eventWaitChange]).optional().meta({
+      description: "Beside waitingOn, in the same form: the ask.",
     }),
     waitingSince: eventWaitChange.optional().meta({
       description:
-        "Beside waitingOn: when the ask was set, {from, to}, as ISO timestamps.",
+        "Beside waitingOn on an update: when the ask was set, {from, to}, as ISO timestamps.",
     }),
   })
   .meta({
@@ -1391,21 +1398,39 @@ const labelNames = z
   });
 const PULL_REQUEST_LINKS =
   "A pull request for the work goes here, and trail shows its state (open, draft, merged or closed) as the link's pr.";
-const links = z
-  .array(
-    z.strictObject({
-      // not z.httpUrl(): it also demands a dotted domain, refusing http://localhost
-      url: z
-        .url({ protocol: /^https?$/, error: "must be an http or https url" })
-        .max(2048),
-      title: z
-        .string()
-        .max(300)
-        .optional()
-        .meta({ description: "Defaults to the url." }),
-    }),
-  )
-  .max(ISSUE_LINKS_MAX);
+// not z.httpUrl(): it also demands a dotted domain, refusing http://localhost
+const linkUrl = z
+  .url({ protocol: /^https?$/, error: "must be an http or https url" })
+  .max(2048);
+const ONE_LINK =
+  'an http or https url of at most 2048 characters, or {"url": …, "title": …} with a title of at most 300';
+/** Links as an array of urls and link objects. `advice` ends the refusal of any other shape. */
+const linksOr = (advice = "") =>
+  z
+    .array(
+      z.union(
+        [
+          linkUrl,
+          z.strictObject({
+            url: linkUrl,
+            title: z
+              .string()
+              .max(300)
+              .optional()
+              .meta({ description: "Defaults to the url." }),
+          }),
+        ],
+        { error: `each link is ${ONE_LINK}${advice}` },
+      ),
+      {
+        error: (issue) =>
+          issue.code === "invalid_type"
+            ? `must be an array of links, each ${ONE_LINK}${advice}`
+            : undefined,
+      },
+    )
+    .max(ISSUE_LINKS_MAX);
+const links = linksOr();
 
 // the service's rule (service/validate.ts) before it uppercases, so the spec and MCP schema carry it
 const productKey = z
@@ -1635,11 +1660,36 @@ const WAITING_ON_ARGUMENT =
   "the argument is waiting_on, so send waiting_on instead; waitingOn is the field items answer with";
 const FILED_FOR_ARGUMENT =
   "the argument is filed_for, so send filed_for instead; filedFor is the field items answer with";
+const NEW_ITEM_STATUS =
+  "a new item starts in its type's own status (a todo open, an issue in triage, a note current), so leave status out, and change it afterwards with update_item (PATCH /items/{key})";
 const itemCreateRenames = renamedFields({
   projectId: nowNamed("product"),
   assigneeId: nowNamed("assignee"),
   filedFor: FILED_FOR_ARGUMENT,
+  status: NEW_ITEM_STATUS,
+  waitingOn: WAITING_ON_ARGUMENT,
 });
+
+const waitingOnName = z.string().meta({
+  maxLength: WAITING_ON_MAX,
+  example: "Justin",
+});
+const askText = z.string().meta({
+  maxLength: ASK_MAX,
+  example: "Choose the bucket's region",
+});
+const WAITING_ON = `The person the item waits on, by name, like Justin: free text, trimmed, at most ${WAITING_ON_MAX} characters, its casing kept, never checked against anyone.`;
+const ASK = `What that person has to do, one sentence of at most ${ASK_MAX} characters.`;
+const NOTE_NEVER_WAITS =
+  "a note never waits on anyone, so leave it out, and set waiting_on and ask on the issue or todo the person's answer moves along";
+const waitAtStart = {
+  waiting_on: waitingOnName.optional().meta({
+    description: `${WAITING_ON} Send it with ask, and the item waits from the start. Never on a note.`,
+  }),
+  ask: askText.optional().meta({
+    description: `${ASK} Goes with waiting_on.`,
+  }),
+};
 
 const filedFor = z.literal("handler").optional().meta({
   description:
@@ -1664,10 +1714,84 @@ export const todoCreateSchema = z
         description:
           "Who does it: a bot's name (any case) or id, or a person's id; left out, the product's owner, or you when it has none. A todo always has one.",
       }),
+      ...waitAtStart,
     },
     itemCreateRenames,
   )
   .openapi("TodoCreate");
+
+const planRef = z.string().min(1).max(PLAN_REF_MAX);
+const planStepSchema = z
+  .strictObject(
+    {
+      ref: planRef.meta({
+        description:
+          "A short name for this step, its own in the plan, that other steps' dependsOn uses. It can't look like an item key: schema, not TRL-1 or step-1.",
+        example: "schema",
+      }),
+      title,
+      description: text.optional(),
+      estimate: estimate.optional(),
+      priority: priority.optional(),
+      labels: labelNames.optional(),
+      links: links.optional(),
+      assignee: assigneeRef.optional().meta({
+        description:
+          "Who does it: a bot's name (any case) or id, or a person's id; left out, the product's owner, or you when it has none.",
+      }),
+      dependsOn: dependencyKeys.optional().meta({
+        description: `What has to finish first: refs of other steps in this plan, before or after this one, or keys of items that exist, like TRL-12; at most ${ITEM_DEPENDENCIES_MAX}.`,
+        example: ["schema", "TRL-12"],
+      }),
+    },
+    renamedFields({
+      assigneeId: nowNamed("assignee"),
+      status: NEW_ITEM_STATUS,
+      product: "a plan is for one product, so send product beside steps",
+      project: "a plan joins one project, so send project beside steps",
+    }),
+  )
+  .openapi("PlanStep");
+
+export const planCreateSchema = z
+  .strictObject(
+    {
+      product: productRef.optional().meta({
+        description:
+          "The key (like TRL) of the product every step goes to; left out, the one product you own. list_products lists them.",
+      }),
+      project: projectSlug.optional().meta({
+        description:
+          "A project's slug, like launch-q4: every step joins it, in order, under add_to_project's rules. list_projects lists them.",
+      }),
+      steps: z
+        .array(planStepSchema)
+        .min(1)
+        .max(PLAN_STEPS_MAX)
+        .meta({
+          description: `The todos to create, 1 to ${PLAN_STEPS_MAX}, numbered in this order.`,
+        }),
+    },
+    renamedFields({ projectId: nowNamed("product") }),
+  )
+  .openapi("PlanCreate");
+
+/** The answer to a plan: its todos in the order sent. */
+export const createdPlanSchema = z
+  .object({
+    items: z.array(
+      z.object({
+        ref: planRef.meta({ example: "schema" }),
+        key: z.string().meta({ example: "TRL-12" }),
+        title: z.string(),
+        workflowState: itemWorkflowStateSchema.nullable().meta({
+          description:
+            "ready, or blocked while something it depends on is unfinished.",
+        }),
+      }),
+    ),
+  })
+  .openapi("CreatedPlan");
 
 /** Where file_issue and add_note file, as requireFilingGrant (service/index.ts) enforces it. */
 const FILABLE_PRODUCTS =
@@ -1691,6 +1815,7 @@ export const issueFileSchema = z
         description:
           "Usually left out: the product's bot assigns it when it accepts the issue from triage (status open with an assignee).",
       }),
+      ...waitAtStart,
       filed_for: filedFor,
     },
     itemCreateRenames,
@@ -1726,7 +1851,12 @@ export const noteCreateSchema = z
       links: links.optional(),
       externalRef: externalRef.optional(),
     },
-    renamedFields({ projectId: nowNamed("product") }),
+    renamedFields({
+      projectId: nowNamed("product"),
+      status: NEW_ITEM_STATUS,
+      waiting_on: NOTE_NEVER_WAITS,
+      ask: NOTE_NEVER_WAITS,
+    }),
   )
   .meta({
     description: "Name product, project, or both.",
@@ -1767,6 +1897,7 @@ export const itemCreateSchema = z
       dependsOn: dependencyKeys.optional().meta({
         description: `Todos and issues only (refused on a note). ${DEPENDS_ON}`,
       }),
+      ...waitAtStart,
       filed_for: filedFor,
     },
     itemCreateRenames,
@@ -1814,9 +1945,13 @@ const itemPatchFields = {
   labels: labelNames.optional().meta({
     description: `Replaces the item's labels; [] removes them all. ${LABEL_NAMES}`,
   }),
-  links: links.optional().meta({
-    description: `Replaces the item's links; [] removes them all. ${PULL_REQUEST_LINKS}`,
-  }),
+  links: linksOr(
+    ". links replaces the whole set; to add a link and keep the others, send it in addLinks",
+  )
+    .optional()
+    .meta({
+      description: `Replaces the item's links; [] removes them all. To add one and keep the others, use addLinks. ${PULL_REQUEST_LINKS}`,
+    }),
   addLabels: labelNames.optional().meta({
     description: `Labels to add, keeping the item's others, even those another bot added a moment ago. ${LABEL_NAMES} Not with labels.`,
   }),
@@ -1875,23 +2010,19 @@ export const itemUpdateSchema = z
         description:
           "Keys of prerequisite items to remove; a key it does not depend on is ignored. Not with dependsOn. Never on a note.",
       }),
-      waiting_on: z
-        .string()
+      waiting_on: waitingOnName
         .nullable()
         .optional()
         .meta({
-          description: `The person the item waits on, by name, like Justin: free text, trimmed, at most ${WAITING_ON_MAX} characters, its casing kept, never checked against anyone. Send it with ask; null stops the wait and clears ask, sent alone. Never on a note.`,
-          maxLength: WAITING_ON_MAX,
-          example: "Justin",
+          description: `${WAITING_ON} Send it with ask; null stops the wait and clears ask, sent alone. Never on a note.`,
         }),
-      ask: z
-        .string()
-        .optional()
-        .meta({
-          description: `What that person has to do, one sentence of at most ${ASK_MAX} characters. Required with waiting_on; alone, it replaces the ask of an item already waiting.`,
-          maxLength: ASK_MAX,
-          example: "Choose the bucket's region",
-        }),
+      ask: askText.optional().meta({
+        description: `${ASK} Required with waiting_on; alone, it replaces the ask of an item already waiting.`,
+      }),
+      comment: text.min(1).optional().meta({
+        description:
+          "A comment to post on the item with the change: both are saved or neither is, and the comment comes first, so the email about an ending quotes it. The key needs the comments action.",
+      }),
     },
     renamedFields({
       assigneeId: nowNamed("assignee"),
@@ -1961,15 +2092,22 @@ const sourceAuthorInput = z
 // spec and the MCP tool. Fields still checked here are listed in the import route and tool descriptions.
 const importLinks = z
   .array(
-    z.strictObject({
-      url: z.string().meta({
-        description: "An http or https url of at most 2048 characters.",
-      }),
-      title: z
-        .string()
-        .optional()
-        .meta({ description: "At most 300 characters; defaults to the url." }),
-    }),
+    z.union(
+      [
+        z.string().meta({
+          description: "An http or https url of at most 2048 characters.",
+        }),
+        z.strictObject({
+          url: z.string().meta({
+            description: "An http or https url of at most 2048 characters.",
+          }),
+          title: z.string().optional().meta({
+            description: "At most 300 characters; defaults to the url.",
+          }),
+        }),
+      ],
+      { error: 'each link is a url, or {"url": …, "title": …}' },
+    ),
   )
   .meta({ maxItems: IMPORT_LINKS_MAX });
 const importText = (what: string) =>
@@ -2240,6 +2378,7 @@ export type ProgressHistoryPoint = z.infer<
 >[number];
 export type IssueView = z.infer<typeof issueSchema>;
 export type CommentView = z.infer<typeof commentSchema>;
+export type CreatedPlanView = z.infer<typeof createdPlanSchema>;
 export type CreatedCommentView = z.infer<typeof createdCommentSchema>;
 export type StatusUpdateView = z.infer<typeof statusUpdateSchema>;
 export type LabelView = z.infer<typeof labelSchema>;
