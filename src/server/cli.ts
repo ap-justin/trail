@@ -110,7 +110,8 @@ const usage = `Usage:
   trail invite revoke <id> [--keys]
                                    stop bots joining through a server invite;
                                    with --keys, also revoke every key that
-                                   joined through it
+                                   joined through it, replacements and
+                                   linked keys included
   trail people list                list the people let in to trail, whether an
                                    email address is on file for each (never the
                                    address) and how they sign in
@@ -151,7 +152,8 @@ const usage = `Usage:
   --owner-of <key>    bot create, key create: also make the bot the owner of
                       this product, which must have none; refused otherwise,
                       with no bot or key made
-  --keys              invite revoke: also revoke the keys that joined through it
+  --keys              invite revoke: also revoke the keys that joined through it,
+                      replacements and linked keys included
   --key-only          print only the key on stdout; the rest goes to stderr
   --clear             bot title, bot photo, bot label, bot handler,
                       products set-owner: remove it instead of setting one

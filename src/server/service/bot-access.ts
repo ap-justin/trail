@@ -1800,8 +1800,9 @@ export function pollBotAccessRequest(
 /**
  * Gives the live key with this prefix the server invite its bot joined
  * through: that of the bot's newest older key holding one, revoked or not. The
- * key's scope must sit inside the invite's ceiling. `linked` is false when the
- * key already had the invite.
+ * key's scope must sit inside the invite's ceiling, products the bot owns
+ * aside: a joined key gets those too when they are created. `linked` is false
+ * when the key already had the invite.
  */
 export function linkKeyInvite(
   db: Db,
@@ -1835,6 +1836,13 @@ export function linkKeyInvite(
           `trail_${prefix} is revoked, and only a live key can be linked to an invite`,
         );
       }
+      const own = key.inviteId
+        ? tx
+            .select({ id: serverInvite.id, name: serverInvite.name })
+            .from(serverInvite)
+            .where(eq(serverInvite.id, key.inviteId))
+            .get()
+        : undefined;
       const older = tx
         .select({ invite: serverInvite })
         .from(apiKey)
@@ -1855,6 +1863,9 @@ export function linkKeyInvite(
         )
         .orderBy(desc(apiKey.createdAt), desc(sql`${apiKey}.rowid`))
         .get();
+      if (own && (!older || older.invite.id === own.id)) {
+        return { actorId: key.actorId, invite: own, linked: false };
+      }
       if (!older) {
         throw new ConflictError(
           `no older key of the bot that holds trail_${prefix} has a server invite, so there is none to link`,
@@ -1862,12 +1873,9 @@ export function linkKeyInvite(
       }
       const { invite } = older;
       const named = { id: invite.id, name: invite.name };
-      if (key.inviteId === invite.id) {
-        return { actorId: key.actorId, invite: named, linked: false };
-      }
-      if (key.inviteId !== null) {
+      if (own) {
         throw new ConflictError(
-          `trail_${prefix} already has another invite (${key.inviteId}), not "${invite.name}" (${invite.id})`,
+          `trail_${prefix} already has another invite, "${own.name}" (${own.id}), not "${invite.name}" (${invite.id})`,
         );
       }
       if (invite.revokedAt) {
@@ -1877,9 +1885,17 @@ export function linkKeyInvite(
       }
       const scope = keyScopeSpec(live);
       const ceiling = currentSpec(tx, invite.ceiling);
+      if (ceiling.products) {
+        const owned = tx
+          .select({ key: product.key })
+          .from(product)
+          .where(eq(product.ownerId, key.actorId))
+          .all();
+        ceiling.products = [...ceiling.products, ...owned.map((p) => p.key)];
+      }
       if (!sameScope(scope, clipScope(scope, ceiling))) {
         throw new ConflictError(
-          `trail_${prefix} reaches more than invite "${invite.name}" (${invite.id}) allows: ${widerParts(tx, scope, ceiling).join("; ")}. Narrow the key's scope first`,
+          `trail_${prefix} reaches more than invite "${invite.name}" (${invite.id}) allows: ${widerParts(tx, scope, ceiling).join("; ")}. Link a narrower key instead: mint one with \`trail key create\``,
         );
       }
       tx.update(apiKey)

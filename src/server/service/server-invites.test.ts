@@ -1432,7 +1432,7 @@ describe("linking a key to its bot's invite", () => {
     messaging: { mode: "reply_only", peers: "scoped" },
   };
 
-  test("takes the invite of a revoked older key, so revoke-all reaches it; again is a no-op, and no join is counted", () => {
+  test("takes the invite of a revoked older key, so an in-ceiling scope change applies at once and revoke-all reaches it; again is a no-op, and no join is counted", () => {
     const invite = mintInvite(ceiling, { name: "Link" });
     const { caller, key: joined } = joinKey(invite.token, "Linked bot");
     revokeKey(db, prefixOf(joined));
@@ -1446,9 +1446,47 @@ describe("linking a key to its bot's invite", () => {
       ...link,
       linked: false,
     });
+    expect(
+      createBotAccessScopeEditRequest(
+        db,
+        live(key) as KeyActor,
+        { scope: { products: ["TRL"], actions: ["read", "issues"] } },
+        options,
+      ).status,
+    ).toBe("approved");
     expect(joinedCount(invite.id)).toBe(1);
     expect(revokeServerInviteKeys(db, invite.id, options).revoked).toBe(1);
     expect(live(key)).toBeNull();
+  });
+
+  test("the key the join minted is already linked", () => {
+    const invite = mintInvite(ceiling, { name: "Link joined" });
+    const { caller, key } = joinKey(invite.token, "Link joined bot");
+    expect(linkKeyInvite(db, prefixOf(key))).toEqual({
+      actorId: caller.id,
+      invite: { id: invite.id, name: "Link joined" },
+      linked: false,
+    });
+  });
+
+  test("a product the bot owns doesn't count as beyond the ceiling, and another bot's does", () => {
+    const invite = mintInvite(ceiling, { name: "Link owner" });
+    const { caller } = joinKey(invite.token, "Link team bot");
+    db.insert(product)
+      .values({
+        key: "LTB",
+        name: "Link team",
+        kind: "team",
+        ownerId: caller.id,
+        createdBy: caller.id,
+      })
+      .run();
+    const make = (...products: string[]) =>
+      prefixOf(createKey(db, caller.id, { ...inside, products }).key);
+    expect(linkKeyInvite(db, make("TRL", "LTB")).linked).toBe(true);
+    expect(() => linkKeyInvite(db, make("TRL", "LTB", "OPS"))).toThrow(
+      /allows: product OPS\./,
+    );
   });
 
   test("with several older keys, the newest one's invite counts; a key holding another is refused", () => {
