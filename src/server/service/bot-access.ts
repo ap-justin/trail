@@ -8,6 +8,7 @@ import type { Db } from "../db/client.js";
 import {
   type ApiKeyAction,
   actor,
+  actorPhoto,
   apiKey,
   apiKeyActions,
   type BotAccessRequestKind,
@@ -39,6 +40,7 @@ import {
   scopeView,
   validateKeyScope,
 } from "./keys.js";
+import { photoUrl, photoUrlOf } from "./photos.js";
 import type { Tx } from "./tx.js";
 import { validBotTitle } from "./validate.js";
 
@@ -159,6 +161,7 @@ export type BotAccessOwnerRequest = {
     name: string;
     label: string | null;
     title: string | null;
+    photoUrl: string | null;
     keyPrefix: string | null;
     currentScope: BotAccessScopeView | null;
   };
@@ -172,7 +175,12 @@ export type BotAccessOwnerRequest = {
     ownerId: string | null;
   }[];
   availableProjects: { slug: string; name: string; productKeys: string[] }[];
-  availableBots: { id: string; name: string; title: string | null }[];
+  availableBots: {
+    id: string;
+    name: string;
+    title: string | null;
+    photoUrl: string | null;
+  }[];
   /** the invite that approved this request, or for an invite request, the one it minted */
   invite: { id: string; name: string } | null;
   /** for an invite request, the invite it asks for */
@@ -755,6 +763,7 @@ function ownerViewFromRow(
           name: claimedActor.displayName,
           label: claimedActor.label,
           title: claimedActor.title,
+          photoUrl: photoUrlOf(db, claimedActor.id),
           keyPrefix: null,
           currentScope: null,
         }
@@ -763,6 +772,7 @@ function ownerViewFromRow(
           name: row.approvedName ?? (row.requestedName as string),
           label: row.requestedLabel,
           title: row.requestedTitle,
+          photoUrl: null,
           keyPrefix: null,
           currentScope: null,
         };
@@ -773,6 +783,7 @@ function ownerViewFromRow(
       name: row.approvedName ?? (row.requestedName as string),
       label: null,
       title: null,
+      photoUrl: null,
       keyPrefix: null,
       currentScope: null,
     };
@@ -806,6 +817,7 @@ function ownerViewFromRow(
       name: targetActor?.displayName ?? "",
       label: targetActor?.label ?? null,
       title: targetActor?.title ?? null,
+      photoUrl: targetActor ? photoUrlOf(db, targetActor.id) : null,
       keyPrefix: targetKey?.prefix ?? null,
       currentScope:
         targetKey && live
@@ -841,11 +853,21 @@ function ownerViewFromRow(
     if (key !== null) entry.productKeys.push(key);
   }
   const availableBots = db
-    .select({ id: actor.id, name: actor.displayName, title: actor.title })
+    .select({
+      id: actor.id,
+      name: actor.displayName,
+      title: actor.title,
+      photoHash: actorPhoto.hash,
+    })
     .from(actor)
+    .leftJoin(actorPhoto, eq(actorPhoto.actorId, actor.id))
     .where(eq(actor.kind, "bot"))
     .orderBy(asc(actor.displayName))
-    .all();
+    .all()
+    .map(({ photoHash, ...bot }) => ({
+      ...bot,
+      photoUrl: photoUrl(bot.id, photoHash),
+    }));
 
   const expired =
     (row.status === "pending" || row.status === "approved") &&

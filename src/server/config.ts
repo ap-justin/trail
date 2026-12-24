@@ -19,6 +19,8 @@ const serverSchema = databaseSchema
       .default("3000")
       .transform(Number)
       .pipe(z.number().max(65535)),
+    // the address to listen on; unset, every one, but in preview mode this machine only
+    HOST: optional,
     // the GitHub username whose first sign-in claims the owner, matched ignoring case;
     // the same shape as actor.github_login's CHECK in db/schema.ts, so the claim can be stored
     TRAIL_OWNER_GITHUB: z
@@ -70,6 +72,8 @@ const serverSchema = databaseSchema
       ctx,
     ) => ({
       ...rest,
+      // whoever reaches a preview's port can sign in as the owner with no password
+      HOST: rest.HOST ?? (TRAIL_PREVIEW_MODE === "1" ? "127.0.0.1" : undefined),
       preview: previewMode(
         TRAIL_PREVIEW_MODE,
         Boolean(FLY_APP_NAME || FLY_MACHINE_ID),

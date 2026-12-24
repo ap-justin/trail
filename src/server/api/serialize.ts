@@ -566,6 +566,7 @@ export function toBotAccessOwnerRequest(
       name: row.bot.name,
       label: row.bot.label,
       title: row.bot.title,
+      photoUrl: row.bot.photoUrl,
       keyPrefix: row.bot.keyPrefix,
       currentScope: row.bot.currentScope
         ? toBotAccessScope(row.bot.currentScope)
@@ -591,6 +592,7 @@ export function toBotAccessOwnerRequest(
       id: b.id,
       name: b.name,
       title: b.title,
+      photoUrl: b.photoUrl,
     })),
     invite: row.invite ? { id: row.invite.id, name: row.invite.name } : null,
     inviteSettings: row.inviteSettings
@@ -620,6 +622,7 @@ export function toServerInvite(row: ServerInviteView): ServerInviteResponse {
       actorId: b.actorId,
       name: b.name,
       title: b.title,
+      photoUrl: b.photoUrl,
       keyPrefix: b.keyPrefix,
       joinedAt: b.joinedAt.toISOString(),
       revokedAt: b.revokedAt?.toISOString() ?? null,

@@ -114,6 +114,7 @@ const server = serve(
       slack,
     }).fetch,
     port: config.PORT,
+    hostname: config.HOST,
   },
   (info) => {
     console.log(`trail listening on :${info.port}`);

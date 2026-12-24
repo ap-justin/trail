@@ -6,6 +6,7 @@ import type {
   BotAccessOwnerRequestView,
   BotAccessScopeView,
 } from "@/lib/api-types";
+import { photoUrlFor } from "@/test/fixtures";
 
 function setup(
   scope: Partial<BotAccessScopeView> = {},
@@ -25,6 +26,7 @@ function setup(
       id: null,
       label: "agent",
       title: null,
+      photoUrl: null,
       keyPrefix: null,
       currentScope: null,
     },
@@ -45,10 +47,10 @@ function setup(
       { slug: "launch", name: "Launch", productKeys: ["A", "B"] },
     ],
     availableBots: [
-      { id: "alpha", name: "Ada", title: null },
-      { id: "beta", name: "Max", title: null },
-      { id: "extra", name: "Helper", title: null },
-      { id: "other", name: "Pat", title: "Designer" },
+      { id: "alpha", name: "Ada", title: null, photoUrl: null },
+      { id: "beta", name: "Max", title: null, photoUrl: null },
+      { id: "extra", name: "Helper", title: null, photoUrl: null },
+      { id: "other", name: "Pat", title: "Designer", photoUrl: null },
     ],
     invite: null,
     inviteSettings: null,
@@ -114,6 +116,49 @@ test("a project adds its owners once and losing the project leaves only directly
   });
 });
 
+test("a bot with a photo shows it, and one without shows its initial", () => {
+  const photoUrl = photoUrlFor("alpha", "3f");
+  setup(
+    {},
+    {
+      kind: "scope_edit",
+      bot: {
+        id: "alpha",
+        name: "Ada",
+        title: null,
+        photoUrl,
+        label: null,
+        keyPrefix: "abc",
+        currentScope: {
+          products: ["A"],
+          projects: [],
+          actions: ["read"],
+          messaging: { mode: "send", peers: "scoped", bots: [] },
+        },
+      },
+      availableBots: [
+        { id: "beta", name: "Max", title: null, photoUrl: null },
+        { id: "extra", name: "Helper", title: null, photoUrl },
+      ],
+    },
+  );
+  const heading = screen.getByRole("heading", {
+    name: "Update permissions for Ada",
+  });
+  expect(
+    heading.closest("header")?.querySelector("[data-actor-kind] img"),
+  ).toHaveAttribute("src", photoUrl);
+  const avatarIn = (region: string, name: string) =>
+    within(screen.getByRole("region", { name: region })).getByRole("img", {
+      name: `${name}, bot`,
+    });
+  const helper = avatarIn("Added bots", "Helper");
+  expect(helper.querySelector("img")).toHaveAttribute("src", photoUrl);
+  const max = avatarIn("Product owners", "Max");
+  expect(max.querySelector("img")).toBeNull();
+  expect(max).toHaveTextContent("M");
+});
+
 test("losing an explicit grant does not mark the same product owner as removed", () => {
   setup(
     {
@@ -128,6 +173,7 @@ test("losing an explicit grant does not mark the same product owner as removed",
         label: null,
         keyPrefix: "abc",
         title: null,
+        photoUrl: null,
         currentScope: {
           products: ["A"],
           projects: [],
@@ -250,6 +296,7 @@ test("an edit can remove tracker access while retaining explicit messaging grant
         id: "beta",
         name: "Max",
         title: null,
+        photoUrl: null,
         label: "agent",
         keyPrefix: "abc",
         currentScope: {

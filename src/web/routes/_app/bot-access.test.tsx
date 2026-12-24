@@ -61,6 +61,7 @@ function signup(): BotAccessOwnerRequestView {
       id: null,
       name: "Pip",
       title: null,
+      photoUrl: null,
       label: "pip",
       keyPrefix: null,
       currentScope: null,

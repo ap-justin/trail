@@ -15,6 +15,7 @@ import {
   serverInvite,
   webhookSubscription,
 } from "../db/schema.js";
+import { PNG } from "../test-images.js";
 import {
   approveBotAccessRequest,
   clipScope,
@@ -39,6 +40,7 @@ import {
   revokeKey,
   scopeView,
 } from "./keys.js";
+import { setActorPhoto } from "./photos.js";
 import {
   getServerInvite,
   listServerInvites,
@@ -1126,6 +1128,7 @@ describe("owner management of invites", () => {
       .where(eq(serverInvite.id, invite.id))
       .run();
     const { caller } = join_(invite.token, "Listed bot", { products: ["TRL"] });
+    const { photoUrl } = setActorPhoto(db, caller.id, PNG);
     const listed = listServerInvites(db, options);
     expect(listed[0]).toEqual({
       id: invite.id,
@@ -1149,6 +1152,7 @@ describe("owner management of invites", () => {
           actorId: caller.id,
           name: "Listed bot",
           title: null,
+          photoUrl,
           keyPrefix: expect.stringMatching(/^[0-9a-f]{8}$/),
           joinedAt: now(),
           revokedAt: null,

@@ -135,6 +135,25 @@ test("the CLI and db:migrate need only the database path", () => {
   expect(loadDatabaseConfig({}).DATABASE_PATH).toBe("./data/trail.db");
 });
 
+test.each([
+  ["outside preview mode, every address", {}, undefined],
+  ["outside preview mode with an empty HOST", { HOST: "" }, undefined],
+  ["outside preview mode with HOST", { HOST: "10.0.0.5" }, "10.0.0.5"],
+  ["in preview mode", { TRAIL_PREVIEW_MODE: "1" }, "127.0.0.1"],
+  [
+    "in preview mode with an empty HOST",
+    { TRAIL_PREVIEW_MODE: "1", HOST: "" },
+    "127.0.0.1",
+  ],
+  [
+    "in preview mode with HOST",
+    { TRAIL_PREVIEW_MODE: "1", HOST: "0.0.0.0" },
+    "0.0.0.0",
+  ],
+])("the address to listen on: %s", (_name, env, host) => {
+  expect(loadConfig({ ...required, ...env }).HOST).toBe(host);
+});
+
 test("PORT defaults to 3000 and takes a port number", () => {
   expect(loadConfig(required).PORT).toBe(3000);
   expect(loadConfig({ ...required, PORT: "8080" }).PORT).toBe(8080);

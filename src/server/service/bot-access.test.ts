@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { migrate, openDatabase } from "../db/client.js";
 import { actor, botAccessRequest, product, project } from "../db/schema.js";
+import { PNG } from "../test-images.js";
 import {
   approveBotAccessRequest,
   createBotAccessScopeEditRequest,
@@ -27,6 +28,7 @@ import {
   revokeKey,
   scopeView,
 } from "./keys.js";
+import { setActorPhoto } from "./photos.js";
 
 const dir = mkdtempSync(join(tmpdir(), "trail-bot-access-svc-"));
 const db = openDatabase(join(dir, "trail.db"));
@@ -117,6 +119,7 @@ describe("bot-access signup flow", () => {
         name: "New Helper",
         label: "new-helper",
         title: "Inbox assistant",
+        photoUrl: null,
         keyPrefix: null,
         currentScope: null,
       },
@@ -142,7 +145,7 @@ describe("bot-access signup flow", () => {
         { slug: "launch-q4", name: "Launch Q4", productKeys: [] },
       ],
       availableBots: expect.arrayContaining([
-        { id: seederId, name: "seeder", title: null },
+        { id: seederId, name: "seeder", title: null, photoUrl: null },
       ]),
       invite: null,
       inviteSettings: null,
@@ -506,6 +509,7 @@ describe("bot-access signup flow", () => {
     );
     expect(req.approvalUrl).toBe(`/bot-access/${req.id}`);
 
+    const { photoUrl } = setActorPhoto(db, bot.id, PNG);
     const ownerView = getBotAccessRequestForOwner(db, req.id, { now });
     expect(ownerView.kind).toBe("scope_edit");
     expect(ownerView.bot).toEqual({
@@ -513,6 +517,7 @@ describe("bot-access signup flow", () => {
       name: "Scope Upgrade Bot",
       label: null,
       title: "Upgrader",
+      photoUrl,
       keyPrefix: key.slice(6, 14),
       currentScope: {
         products: [],
@@ -634,6 +639,7 @@ describe("bot-access signup flow", () => {
       name: "Claimed Viewer",
       label: "claimed-viewer",
       title: "Viewer",
+      photoUrl: null,
       keyPrefix: null,
       currentScope: null,
     });

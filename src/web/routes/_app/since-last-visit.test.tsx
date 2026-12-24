@@ -198,7 +198,7 @@ describe("marking it seen", () => {
     serveMark({ finished: 1, groups: [group("done", trail, [8])] });
     await user.click(markButton());
     await waitFor(() => expect(linkNames(region)).toEqual(["TRL-8 Title 8"]));
-    // let the effects run: one of them would move the focus
+    // let the effects run: the one that moves the focus must not while the strip stays
     await act(async () => {});
     expect(markButton()).toHaveFocus();
   });

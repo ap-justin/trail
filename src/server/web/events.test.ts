@@ -669,6 +669,20 @@ test(`a person's stream past ${STREAMS_PER_PERSON} open at once is a 429, until 
   for (const stream of open) await stream.cancel();
 });
 
+test("a HEAD answers like GET with no body and holds no place", async () => {
+  const cookie = await addMember("head-asker", []);
+  for (let i = 0; i < STREAMS_PER_PERSON; i++) {
+    const res = await app.request("/api/web/events", {
+      method: "HEAD",
+      headers: { cookie },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/event-stream");
+    expect(await res.text()).toBe("");
+  }
+  await (await openStream(cookie)).cancel();
+});
+
 const ACTOR_STREAMS_PER_PERSON = 20;
 
 test(`a person's actor-only streams leave their ${STREAMS_PER_PERSON} feed streams free`, async () => {

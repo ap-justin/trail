@@ -1688,6 +1688,45 @@ test("an assignment line shows the assignee's avatar before their name", () => {
   ).toBeTruthy();
 });
 
+test.each(["issue", "todo"] as const)(
+  "clearing the assignee of an item says it is a %s",
+  (type) => {
+    const base = issue();
+    renderIssue({
+      issue: {
+        status: "ready",
+        data: issue({
+          type,
+          timeline: [
+            {
+              product: base.product,
+              item: {
+                key: "TRL-14",
+                title: "Team access",
+                type,
+                waitingOn: null,
+                ask: null,
+                waitingSince: null,
+                choices: null,
+              },
+              project: null,
+              kind: "assignee_changed",
+              id: "clear",
+              createdAt: "2026-11-09T14:03:00.000Z",
+              actor: beta,
+              from: alpha,
+              to: null,
+            },
+          ],
+        }),
+      },
+    });
+    expect(
+      document.querySelector<HTMLElement>('[data-entry-id="clear"]'),
+    ).toHaveTextContent(`unassigned this ${type}`);
+  },
+);
+
 describe("notes", () => {
   test("a note's page says Note and Current, has no Assignee, and links the items it is about", () => {
     renderIssue({

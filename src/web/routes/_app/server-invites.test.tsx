@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 import type { ServerInviteView } from "@/lib/api-types";
 import { formatDay, localYmd } from "@/lib/time";
 import { renderApp, serveServerInvites, signedInAs } from "@/test/app";
-import { people, serverInvite } from "@/test/fixtures";
+import { people, photoUrlFor, serverInvite } from "@/test/fixtures";
 import { server } from "@/test/server";
 
 const path = "/people/invites";
@@ -102,6 +102,14 @@ test("the list shows each invite's state, bots and expiry, with both tabs counte
     within(active).queryByRole("button", { name: "Revoke key for Iris" }),
   ).toBeNull();
   expect(within(active).getByText(/^Revoked /)).toBeVisible();
+  const avatar = (name: string) =>
+    within(active).getByRole("img", { name: `${name}, bot` });
+  expect(avatar("Hazel").querySelector("img")).toHaveAttribute(
+    "src",
+    photoUrlFor("hazel", "aa"),
+  );
+  expect(avatar("Ada").querySelector("img")).toBeNull();
+  expect(avatar("Ada")).toHaveTextContent("A");
 
   const expired = await card("Staging server");
   expect(within(expired).getByText("Expired")).toBeVisible();

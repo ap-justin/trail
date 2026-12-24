@@ -469,7 +469,7 @@ function projectSubject(project: WebProjectRefView) {
 }
 
 const muted = (text: string) => (
-  <span className="text-muted-foreground">{text}</span>
+  <span className="min-w-0 wrap-anywhere text-muted-foreground">{text}</span>
 );
 
 /** "posted a status update on", short to "status update on" below lg. */
