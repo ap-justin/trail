@@ -74,7 +74,7 @@ const changedBy: Record<keyof ItemUpdate, (keyof IssueView)[]> = {
   ask: ["ask", "choices"],
   choices: ["choices"],
   comment: [],
-  // every confirmation carries a result the item has; this one says it was cleared too
+  // every confirmation carries a result the item has; a null sent comes back as null too
   result: ["result"],
 };
 

@@ -17,7 +17,7 @@ async function owner(name: string) {
   return { client, product: product.key as string };
 }
 
-test("a short list row and a short update answer carry a result only when the item has one, or the update cleared it; get_item and a full list always do", async () => {
+test("a short list row and a short update answer carry a result only when the item has one, or the update sent null; get_item and a full list always do", async () => {
   const { client, product } = await owner("Lena");
   const shipped = await call(client, "add_todo", { title: "Ship", product });
   const silent = await call(client, "add_todo", { title: "Tidy", product });
