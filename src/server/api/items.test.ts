@@ -241,8 +241,12 @@ test("an issue on a product the key doesn't reach is the 404 an unknown one is",
   });
   expect(hidden.status).toBe(404);
   expect(unknown.status).toBe(404);
-  expect(((await hidden.json()) as Body).error.message).toBe(
-    `no product ${elsewhere.key}: pass the key (like TRL) of a product this key reaches; list_products (GET /api/v1/products) lists them`,
+  const refusal = ((await hidden.json()) as Body).error.message as string;
+  expect(((await unknown.json()) as Body).error.message).toBe(
+    refusal.replaceAll(elsewhere.key, "NOPE"),
+  );
+  expect(refusal).toBe(
+    `no product ${elsewhere.key}: this key reaches no product with that key. Check its spelling with list_products (GET /api/v1/products); if the product exists, ask your operator for access to it, or message its owner with message_bot (POST /api/v1/messages)`,
   );
 });
 

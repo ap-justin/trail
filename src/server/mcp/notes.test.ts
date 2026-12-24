@@ -1898,7 +1898,7 @@ test("a key scoped to one product can't add a note to another, and no note appea
       title: "not here",
     }),
   ).toBe(
-    `not_found: no product ${theirs.product}: pass the key (like TRL) of a product this key reaches; list_products (GET /api/v1/products) lists them`,
+    `not_found: no product ${theirs.product}: this key reaches no product with that key. Check its spelling with list_products (GET /api/v1/products); if the product exists, ask your operator for access to it, or message its owner with message_bot (POST /api/v1/messages)`,
   );
   expect(
     (

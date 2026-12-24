@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, expect, test } from "vitest";
-import { syncEmailActor } from "./auth/identity.js";
+import {
+  storeGitHubEmail,
+  syncActor,
+  syncEmailActor,
+} from "./auth/identity.js";
 import { runCli } from "./cli.js";
 import { migrate, openDatabase } from "./db/client.js";
 import {
@@ -17,6 +21,12 @@ import {
   webhookSubscription,
 } from "./db/schema.js";
 import type { EventBus } from "./events/bus.js";
+import {
+  approveBotAccessRequest,
+  createBotAccessSignupRequest,
+  createServerInviteRequest,
+  pollBotAccessRequest,
+} from "./service/bot-access.js";
 import {
   createBot,
   createHuman,
@@ -949,6 +959,85 @@ test("products set-owner --clear leaves the product with no owner, and says so w
     stderr: "",
   });
   expect(ownerId()).toBeNull();
+});
+
+/** How many bots and keys there are, to show that a refused command made none. */
+const minted = () =>
+  withDb((db) => ({
+    bots: db.select().from(actor).all().length,
+    keys: db.select().from(apiKey).all().length,
+  }));
+
+test("bot create and key create --owner-of make the bot the owner of a product that has none", () => {
+  const first = scratchProduct("OOA");
+  const made = run("bot", "create", "Ownerly", "--owner-of", "ooa");
+  expect(made.code).toBe(0);
+  expect(made.stdout).toMatch(/^owner {2}of OOA$/m);
+  expect(first.ownerId()).toBe(actorOf(made.stdout));
+
+  const second = scratchProduct("OOB");
+  const quiet = run(
+    "key",
+    "create",
+    actorOf(made.stdout),
+    "--owner-of",
+    "OOB",
+    "--key-only",
+  );
+  expect(quiet.code).toBe(0);
+  expect(/^trail_[0-9a-f]{8}_[A-Za-z0-9_-]{43}\n$/.test(quiet.stdout)).toBe(
+    true,
+  );
+  expect(quiet.stderr).toMatch(/^owner {2}of OOB$/m);
+  expect(second.ownerId()).toBe(actorOf(made.stdout));
+});
+
+test("--owner-of a product the new key's scope leaves out says so on stderr", () => {
+  scratchProduct("OOC");
+  const { code, stderr } = run(
+    "bot",
+    "create",
+    "Out of scope owner",
+    "--products",
+    "ATL",
+    "--owner-of",
+    "OOC",
+  );
+  expect(code).toBe(0);
+  expect(stderr).toContain("this key's scope doesn't list OOC");
+});
+
+test("--owner-of a product that has an owner or doesn't exist exits 1 and makes no bot, key or owner", () => {
+  const { owner, ownerId } = scratchProduct("OOD", "ood keeper");
+  withDb((db) => createBot(db, "ood second", { label: "ood-second" }));
+  const before = minted();
+  for (const [key, why] of [
+    ["OOD", /^trail: OOD is already owned by ood keeper /],
+    ["NOPE", /^trail: no product NOPE: /],
+  ] as const) {
+    for (const argv of [
+      ["bot", "create", "never made", "--owner-of", key],
+      ["key", "create", "ood-second", "--owner-of", key],
+    ]) {
+      const { code, stdout, stderr } = run(...argv);
+      expect(code, argv.join(" ")).toBe(1);
+      expect(stdout === "", "nothing on stdout").toBe(true);
+      expect(stderr).toMatch(why);
+    }
+  }
+  expect(minted()).toEqual(before);
+  expect(ownerId()).toBe(owner?.id);
+});
+
+test("--owner-of leaves the product without an owner when the key is refused, and a blank one is a usage error", () => {
+  const { ownerId } = scratchProduct("OOE");
+  const before = minted();
+  expect(run("key", "create", "no-such-bot", "--owner-of", "OOE").code).toBe(1);
+  expect(ownerId()).toBeNull();
+  const blank = run("bot", "create", "blank owner", "--owner-of", " ");
+  expect(blank.code).toBe(2);
+  expect(blank.stderr).toMatch(/^trail: --owner-of takes a product's key/);
+  expect(minted()).toEqual(before);
 });
 
 test("products set-owner NOPE --clear is exit 1 naming the product, changing nothing", () => {
@@ -2139,3 +2228,166 @@ test("bot photo reads the image from stdin when the file is -", () => {
   expect(piped.status).toBe(0);
   expect(photoOf(id).content?.equals(image)).toBe(true);
 }, 30_000);
+
+/** A server invite the owner approved, and what joins through it, as the API and the owner's page leave them. */
+function serverInviteOf(name: string, maxBots?: number) {
+  const token = withDb((db) => {
+    const owner = createHuman(db, { displayName: `approver of ${name}` });
+    const asked = createServerInviteRequest(db, {
+      invite: { name, maxBots },
+      scope: { actions: ["read"] },
+    });
+    approveBotAccessRequest(db, {
+      id: asked.id,
+      ownerActorId: owner.id,
+      userCode: asked.userCode as string,
+    });
+    const polled = pollBotAccessRequest(db, asked);
+    if (polled.status !== "approved" || polled.kind !== "invite") {
+      throw new Error("expected a claimed invite");
+    }
+    return polled.invite;
+  });
+  const join = (bot: string) =>
+    withDb((db) => {
+      const asked = createBotAccessSignupRequest(db, {
+        name: bot,
+        inviteToken: token.token,
+      });
+      const polled = pollBotAccessRequest(db, asked);
+      if (polled.status !== "approved" || polled.kind === "invite") {
+        throw new Error("expected a claimed key");
+      }
+      return polled.key as string;
+    });
+  return { id: token.id, token: token.token, join };
+}
+
+const works = (key: string) => withDb((db) => resolveKey(db, key)) !== null;
+const inviteLine = (id: string) =>
+  run("invite", "list")
+    .stdout.split("\n")
+    .find((line) => line.startsWith(id))
+    ?.split(/ {2,}/);
+
+test("invite list shows each invite's name, limit, expiry, bots joined and whether it is revoked, never its token", () => {
+  const capped = serverInviteOf("Build box", 3);
+  const open = serverInviteOf("Open box");
+  capped.join("Boxed one");
+  const { code, stdout, stderr } = run("invite", "list");
+  expect([code, stderr]).toEqual([0, ""]);
+  expect(stdout.split("\n")[0]?.split(/ {2,}/)).toEqual([
+    "id",
+    "name",
+    "limit",
+    "expires",
+    "joined",
+    "revoked",
+  ]);
+  const aTime = expect.stringMatching(/^\d{4}-\d\d-\d\dT/);
+  expect(inviteLine(capped.id)).toEqual([
+    capped.id,
+    "Build box",
+    "3",
+    aTime,
+    "1",
+    "no",
+  ]);
+  expect(inviteLine(open.id)).toEqual([
+    open.id,
+    "Open box",
+    "none",
+    aTime,
+    "0",
+    "no",
+  ]);
+  // compared without printing it: a failure must not show a token, nor its prefix
+  const prefix = capped.token.split("_")[2] as string;
+  expect(stdout.includes(prefix) || stdout.includes("trail_inv")).toBe(false);
+});
+
+test("invite revoke stops joins and leaves joined keys working; --keys, then or later, revokes them too", () => {
+  const { id, join } = serverInviteOf("Closing box");
+  const other = serverInviteOf("Staying box");
+  const joined = [join("Closing one"), join("Closing two")];
+  const kept = other.join("Staying one");
+
+  const revoked = run("invite", "revoke", id);
+  expect(revoked.code).toBe(0);
+  expect(revoked.stdout).toMatch(
+    new RegExp(`^revoked invite ${id} \\(Closing box\\) at \\S+Z\\n$`),
+  );
+  expect(revoked.stderr).toMatch(/2 keys that joined through it still work/);
+  expect(inviteLine(id)?.at(-1)).toBe("yes");
+  expect(joined.every(works)).toBe(true);
+  expect(() => join("Too late")).toThrow(/revoked/);
+
+  const withKeys = run("invite", "revoke", id, "--keys");
+  expect([withKeys.code, withKeys.stderr]).toEqual([0, ""]);
+  expect(withKeys.stdout).toMatch(/^revoked 2 joined keys$/m);
+  expect(joined.some(works)).toBe(false);
+  expect(works(kept)).toBe(true);
+  expect(inviteLine(other.id)?.at(-1)).toBe("no");
+});
+
+test("invite revoke of an unknown id exits 1 and revokes nothing", () => {
+  const { id, join } = serverInviteOf("Untouched box");
+  const key = join("Untouched one");
+  const { code, stdout, stderr } = run("invite", "revoke", "nope", "--keys");
+  expect([code, stdout]).toEqual([1, ""]);
+  expect(stderr).toMatch(/^trail: no server invite nope/);
+  expect(inviteLine(id)?.at(-1)).toBe("no");
+  expect(works(key)).toBe(true);
+  expect(run("invite", "revoke").code).toBe(2);
+});
+
+test("people list says who has an email on file and how each signs in, and never prints an address", () => {
+  withDb((db) => {
+    const inviter = createHuman(db, { displayName: "People inviter" });
+    const byGitHub = (username: string) =>
+      db.insert(invite).values({ username, invitedBy: inviter.id }).run();
+    const signIn = (githubId: number, login: string, name: string) =>
+      syncActor(db, { githubId, login, name }, "people-owner")?.actor
+        .id as string;
+    signIn(9100, "people-owner", "The Owner");
+    byGitHub("mailed-hub");
+    storeGitHubEmail(
+      db,
+      signIn(9101, "mailed-hub", "Mailed Hub"),
+      "hub@example.org",
+    );
+    byGitHub("bare-hub");
+    signIn(9102, "bare-hub", "Bare Hub");
+    byGitHub("address-hub");
+    signIn(9103, "address-hub", "me@example.org");
+    byGitHub("waiting-hub");
+    db.insert(invite)
+      .values({ email: "waiting.mail@example.org", invitedBy: inviter.id })
+      .run();
+  });
+  emailMember("linked.person@example.org");
+  const before = withDb((db) => db.select().from(actor).all());
+
+  const { code, stdout, stderr } = run("people", "list");
+  expect([code, stderr]).toEqual([0, ""]);
+  const [head, ...rows] = stdout
+    .trimEnd()
+    .split("\n")
+    .map((line) => line.split(/ {2,}/));
+  expect(head).toEqual(["name", "email on file", "signs in with"]);
+  expect(rows[0]).toEqual(["The Owner", "no", "GitHub (@people-owner)"]);
+  expect(rows).toEqual(
+    expect.arrayContaining([
+      ["Mailed Hub", "yes", "GitHub (@mailed-hub)"],
+      ["Bare Hub", "no", "GitHub (@bare-hub)"],
+      ["(name is an address)", "no", "GitHub (@address-hub)"],
+      ["waiting-hub", "no", "GitHub (@waiting-hub), not signed in yet"],
+      ["(not known yet)", "yes", "email link, not signed in yet"],
+      ["linked.person", "yes", "email link"],
+    ]),
+  );
+  // a GitHub username follows "(@", an address never does
+  expect(/[^\s(]@\S/.test(stdout)).toBe(false);
+  expect(stdout).not.toContain("example.org");
+  expect(withDb((db) => db.select().from(actor).all())).toEqual(before);
+});

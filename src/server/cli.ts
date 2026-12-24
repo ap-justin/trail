@@ -13,7 +13,9 @@ import {
   andList,
   botByRef,
   createBot,
+  createBotTx,
   createKey,
+  createKeyTx,
   editKeyScope,
   type HandlerView,
   type KeyScopeEdit,
@@ -28,14 +30,21 @@ import {
   setBotTitle,
 } from "./service/keys.js";
 import { conversationMessages, listConversations } from "./service/messages.js";
+import { listPeople, type PersonListing } from "./service/people.js";
 import { PHOTO_MAX_BYTES, PHOTO_MAX_SIDE } from "./service/photos.js";
 import {
   clearProductOwner,
   listProductOwners,
+  mintOwnerOf,
   type ProductChange,
   setProductOwner,
   setProductRepo,
 } from "./service/product-admin.js";
+import {
+  listServerInvites,
+  revokeServerInvite,
+  revokeServerInviteKeys,
+} from "./service/server-invites.js";
 import { BOT_TITLE_MAX } from "./service/validate.js";
 
 interface Output {
@@ -49,7 +58,8 @@ export interface CliIo {
 }
 
 const usage = `Usage:
-  trail bot create <name> [--label <agent-id>] [<scope>] [--key-only]
+  trail bot create <name> [--label <agent-id>] [<scope>] [--owner-of <key>]
+                   [--key-only]
                                    create a bot and print its key once
   trail bot rename <bot-id-label-or-name> <new name>
                                    change a bot's display name; its keys stay
@@ -73,7 +83,7 @@ const usage = `Usage:
                                    with that address on file (any case), whom
                                    file_issue files for with filed_for
                                    "handler"; or remove it
-  trail key create <bot-id-or-label> [<scope>] [--key-only]
+  trail key create <bot-id-or-label> [<scope>] [--owner-of <key>] [--key-only]
                                    mint another key for an existing bot
   trail key scope <prefix> [--add-product <key>] [--remove-product <key>]
                   [--add-project <slug>] [--remove-project <slug>]
@@ -86,6 +96,16 @@ const usage = `Usage:
                                    those recording no key once the bot has no
                                    live key left, or, for an activity webhook,
                                    none with the read action
+  trail invite list                list every server invite's id, name, limit of
+                                   bots, expiry, bots joined and whether it is
+                                   revoked, newest first; never its token
+  trail invite revoke <id> [--keys]
+                                   stop bots joining through a server invite;
+                                   with --keys, also revoke every key that
+                                   joined through it
+  trail people list                list the people let in to trail, whether an
+                                   email address is on file for each (never the
+                                   address) and how they sign in
   trail messages list              list each pair of bots that has messaged,
                                    with the count and last time, newest first
   trail messages show <bot-id-label-or-name> <bot-id-label-or-name>
@@ -120,6 +140,10 @@ const usage = `Usage:
   --messaging-bots <bots>
                       scope: with scoped peers, also these bots to start
                       messages to, by name, label or id, like ivy,tara
+  --owner-of <key>    bot create, key create: also make the bot the owner of
+                      this product, which must have none; refused otherwise,
+                      with no bot or key made
+  --keys              invite revoke: also revoke the keys that joined through it
   --key-only          print only the key on stdout; the rest goes to stderr
   --clear             bot title, bot photo, bot label, bot handler,
                       products set-owner: remove it instead of setting one
@@ -147,6 +171,8 @@ const options = {
   "messaging-mode": { type: "string" },
   "messaging-peers": { type: "string" },
   "messaging-bots": { type: "string" },
+  "owner-of": { type: "string" },
+  keys: { type: "boolean" },
   "key-only": { type: "boolean" },
   clear: { type: "boolean" },
   "add-product": { type: "string", multiple: true },
@@ -164,6 +190,8 @@ type Flags = {
   "messaging-mode"?: string;
   "messaging-peers"?: string;
   "messaging-bots"?: string;
+  "owner-of"?: string;
+  keys?: boolean;
   "key-only"?: boolean;
   clear?: boolean;
   "add-product"?: string[];
@@ -308,13 +336,13 @@ const isUnscoped = (scope: KeyScopeView) =>
 
 /**
  * The actor and key lines on stdout, or with --key-only the key alone and the
- * actor on stderr. A scoped key adds a scope line on the actor line's stream;
- * an unscoped one prints nothing more.
+ * actor on stderr. A scoped key adds a scope line on the actor line's stream,
+ * and a bot made a product's owner an owner line; otherwise nothing more.
  */
 function printKey(
   db: Db,
   io: CliIo,
-  created: { actor: { id: string }; key: string },
+  created: { actor: { id: string }; key: string; product?: string },
   keyOnly: boolean,
 ): void {
   const listed = listKeys(db).find(
@@ -322,12 +350,23 @@ function printKey(
   );
   const scope =
     listed && !isUnscoped(listed.scope) ? scopeLine(listed.scope) : "";
+  const owner =
+    created.product === undefined ? "" : `owner  of ${created.product}\n`;
   if (keyOnly) {
     io.stdout.write(`${created.key}\n`);
-    io.stderr.write(`actor  ${created.actor.id}\n${scope}`);
+    io.stderr.write(`actor  ${created.actor.id}\n${scope}${owner}`);
   } else {
     io.stdout.write(
-      `actor  ${created.actor.id}\nkey    ${created.key}\n${scope}`,
+      `actor  ${created.actor.id}\nkey    ${created.key}\n${scope}${owner}`,
+    );
+  }
+  if (
+    created.product !== undefined &&
+    listed?.scope.products != null &&
+    !listed.scope.products.includes(created.product)
+  ) {
+    io.stderr.write(
+      `trail: this key's scope doesn't list ${created.product}, so with this key the bot reaches at most the items its projects hold there\n`,
     );
   }
   io.stderr.write("store this key now: it can't be shown again\n");
@@ -420,10 +459,20 @@ function refuseProductKeys(
   }
 }
 
+/** The product key --owner-of names; a blank one is refused here, before the database opens. */
+function ownerOfFlag(flags: Flags): string | undefined {
+  const key = flags["owner-of"]?.trim();
+  if (key === "") {
+    throw new UsageError("--owner-of takes a product's key, like ATL");
+  }
+  return key;
+}
+
 const botCreate: Command<{
   name: string;
   label?: string;
   scope: KeyScopeInput;
+  ownerOf?: string;
   keyOnly: boolean;
 }> = {
   flags: [
@@ -435,23 +484,32 @@ const botCreate: Command<{
     "messaging-mode",
     "messaging-peers",
     "messaging-bots",
+    "owner-of",
     "key-only",
   ],
   parse: (args, flags) => ({
     name: oneArg(args, "name"),
     label: flags.label,
     scope: scopeFlags(flags),
+    ownerOf: ownerOfFlag(flags),
     keyOnly: flags["key-only"] === true,
   }),
-  run(db, { name, label, scope, keyOnly }, io) {
+  run(db, { name, label, scope, ownerOf, keyOnly }, io) {
     refuseProductKeys(db, "--projects", "--products", scope.projects);
-    printKey(db, io, createBot(db, name, { label, scope }), keyOnly);
+    const created =
+      ownerOf === undefined
+        ? createBot(db, name, { label, scope })
+        : mintOwnerOf(db, ownerOf, (tx) =>
+            createBotTx(tx, name, { label, scope }),
+          );
+    printKey(db, io, created, keyOnly);
   },
 };
 
 const keyCreate: Command<{
   bot: string;
   scope: KeyScopeInput;
+  ownerOf?: string;
   keyOnly: boolean;
 }> = {
   flags: [
@@ -462,16 +520,22 @@ const keyCreate: Command<{
     "messaging-mode",
     "messaging-peers",
     "messaging-bots",
+    "owner-of",
     "key-only",
   ],
   parse: (args, flags) => ({
     bot: oneArg(args, "bot-id-or-label"),
     scope: scopeFlags(flags),
+    ownerOf: ownerOfFlag(flags),
     keyOnly: flags["key-only"] === true,
   }),
-  run(db, { bot, scope, keyOnly }, io) {
+  run(db, { bot, scope, ownerOf, keyOnly }, io) {
     refuseProductKeys(db, "--projects", "--products", scope.projects);
-    printKey(db, io, createKey(db, bot, scope), keyOnly);
+    const created =
+      ownerOf === undefined
+        ? createKey(db, bot, scope)
+        : mintOwnerOf(db, ownerOf, (tx) => createKeyTx(tx, bot, scope));
+    printKey(db, io, created, keyOnly);
   },
 };
 
@@ -836,6 +900,80 @@ function printTable(io: CliIo, rows: string[][]): void {
   }
 }
 
+const inviteList: Command<null> = {
+  flags: [],
+  parse(args) {
+    if (args.length > 0) {
+      throw new UsageError("'invite list' takes no arguments");
+    }
+    return null;
+  },
+  run(db, _, io) {
+    printTable(io, [
+      ["id", "name", "limit", "expires", "joined", "revoked"],
+      ...listServerInvites(db).map((i) => [
+        i.id,
+        i.name,
+        i.maxBots === null ? "none" : String(i.maxBots),
+        i.expiresAt.toISOString(),
+        String(i.joinedCount),
+        i.revokedAt === null ? "no" : "yes",
+      ]),
+    ]);
+  },
+};
+
+const inviteRevoke: Command<{ id: string; keys: boolean }> = {
+  flags: ["keys"],
+  parse: (args, flags) => ({
+    id: oneArg(args, "id"),
+    keys: flags.keys === true,
+  }),
+  run(db, { id, keys }, io) {
+    const invite = revokeServerInvite(db, id);
+    io.stdout.write(
+      `revoked invite ${invite.id} (${invite.name}) at ${invite.revokedAt?.toISOString()}\n`,
+    );
+    if (keys) {
+      const { revoked } = revokeServerInviteKeys(db, id);
+      io.stdout.write(
+        `revoked ${revoked} joined key${revoked === 1 ? "" : "s"}\n`,
+      );
+      return;
+    }
+    const live = invite.bots.filter((b) => b.revokedAt === null).length;
+    if (live > 0) {
+      io.stderr.write(
+        `trail: ${live} key${live === 1 ? "" : "s"} that joined through it still work${live === 1 ? "s" : ""}: run this again with --keys to revoke ${live === 1 ? "it" : "them"} too\n`,
+      );
+    }
+  },
+};
+
+/** `GitHub (@ada)` or `email link`, and whether they have done it yet. */
+const signInCell = (p: PersonListing) =>
+  `${p.signsInWith === "email" ? "email link" : p.githubLogin === null ? "GitHub" : `GitHub (@${p.githubLogin})`}${p.signedIn ? "" : ", not signed in yet"}`;
+
+const peopleList: Command<null> = {
+  flags: [],
+  parse(args) {
+    if (args.length > 0) {
+      throw new UsageError("'people list' takes no arguments");
+    }
+    return null;
+  },
+  run(db, _, io) {
+    printTable(io, [
+      ["name", "email on file", "signs in with"],
+      ...listPeople(db).map((p) => [
+        p.name ?? (p.signedIn ? "(name is an address)" : "(not known yet)"),
+        p.emailOnFile ? "yes" : "no",
+        signInCell(p),
+      ]),
+    ]);
+  },
+};
+
 const messagesList: Command<null> = {
   flags: [],
   parse(args) {
@@ -981,6 +1119,9 @@ const commands: Record<string, Command<unknown> | undefined> = {
   "key list": keyList,
   "key revoke": keyRevoke,
   "key scope": keyScope,
+  "invite list": inviteList,
+  "invite revoke": inviteRevoke,
+  "people list": peopleList,
   "messages list": messagesList,
   "messages show": messagesShow,
   "products owners": productsOwners,

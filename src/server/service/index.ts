@@ -26,6 +26,7 @@ import {
   actor as actorTable,
   apiKey,
   apiKeyProduct,
+  apiKeyProject,
   comment,
   type IssueStatus,
   type IssueType,
@@ -161,6 +162,7 @@ import {
   itemsReached,
   noIssue,
   noProduct,
+  noProductToFileOn,
   noProject,
   noteOnIssueRoute,
   productsNamed,
@@ -656,12 +658,11 @@ function ownsNothingHint(scope: KeyScope | undefined): string {
   if (scope?.inboxOnly) {
     return "This key is inbox-only (messaging, bots and inbox webhooks only). Request a wider scope with request_scope_change (POST /api/v1/bot-access/requests) if you need products or projects.";
   }
-  const projectsOnly = scope?.products?.length === 0;
   if (scope?.actions != null && !scope.actions.includes("issues")) {
-    return `You own no product and no team, and this key lacks the issues action, so it can't create your team, add notes or file issues: ask whoever minted it for a key with the issues action${projectsOnly ? " and a product list" : ""}.`;
+    return "You own no product and no team, and this key lacks the issues action, so it can't create your team, add notes or file issues: ask whoever minted it for a key with the issues action.";
   }
-  if (projectsOnly) {
-    return "You own no product and no team, and this key reaches only projects, so it can't create your team: ask whoever minted it for a key with a product list. Write records with add_note; to ask a product's bot for work, file an issue with file_issue, naming a project that holds its product.";
+  if (scope?.products?.length === 0) {
+    return "You own no product and no team. For your own work, create your team with create_team and add todos there; write records with add_note; to ask a product's bot for work, file an issue with file_issue, naming a project that holds its product.";
   }
   return "You own no product and no team. For your own work, create your team with create_team and add todos there; write records with add_note; to ask a product's bot for work, file an issue on its product with file_issue.";
 }
@@ -733,6 +734,13 @@ function requireAction(
     `this key may not ${doing}: that needs the ${action} action, and the key has ${andList(actions)}. Ask whoever minted the key for one with the ${action} action.`,
   );
 }
+
+/** What a product's owner changes on it without the admin action. */
+const OWNER_EDITS: readonly (keyof ProductPatch)[] = [
+  "name",
+  "description",
+  "repoUrl",
+];
 
 const plural = (n: number) => (n > 1 ? "s" : "");
 
@@ -1541,12 +1549,14 @@ export function createService({
     tx: Tx | Db,
     ref: string,
     actor: ActingActor,
+    missing = noProduct,
   ): Product {
     try {
       return findProduct(
         tx,
         ref,
         amongProducts(product.id, productIdsOf(actor)),
+        missing,
       );
     } catch (error) {
       if (!(error instanceof NotFoundError)) throw error;
@@ -1693,8 +1703,14 @@ export function createService({
     tx: Tx | Db,
     ref: string,
     actor: ActingActor,
+    missing = noProduct,
   ): Product {
-    return findProduct(tx, ref, productsNamed(db, reachFor(actor), product.id));
+    return findProduct(
+      tx,
+      ref,
+      productsNamed(db, reachFor(actor), product.id),
+      missing,
+    );
   }
 
   /**
@@ -1738,6 +1754,7 @@ export function createService({
     tx: Tx | Db,
     ref: string,
     visible: SQL | undefined,
+    missing = noProduct,
   ): Product {
     const found =
       tx
@@ -1750,7 +1767,7 @@ export function createService({
         .from(product)
         .where(and(eq(product.key, ref.trim().toUpperCase()), visible))
         .get();
-    if (!found) throw noProduct(ref);
+    if (!found) throw missing(ref);
     return found;
   }
 
@@ -2758,6 +2775,43 @@ export function createService({
     if (target.ownerId === null || target.ownerId === actor.id) return;
     const owner = actorRefs(tx, [target.ownerId]).get(target.ownerId);
     throw new ForbiddenError(refusal(owner?.name ?? "its owner", target.key));
+  }
+
+  /**
+   * The admin action changes any field of a product. Without it, only the
+   * product's owner may, with the issues action and only `OWNER_EDITS`; one
+   * other field sent with them refuses the whole patch.
+   */
+  function requireProductEdit(
+    tx: Tx,
+    actor: ActingActor,
+    current: Product,
+    patch: ProductPatch,
+  ): void {
+    const actions = actor.scope?.actions;
+    if (actions == null || actions.includes("admin")) return;
+    const { key, ownerId } = current;
+    const may = andList(OWNER_EDITS);
+    if (ownerId === null) {
+      throw new ForbiddenActionError(
+        `this key may not update ${key}: ${key} has no owner, so that needs the admin action. Ask whoever minted the key for one with the admin action, or ask the operator to make a bot its owner with \`trail products set-owner ${key} <bot>\`, who may then change its ${may}.`,
+      );
+    }
+    if (ownerId !== actor.id) {
+      const owner = actorRefs(tx, [ownerId]).get(ownerId)?.name ?? "its owner";
+      throw new ForbiddenActionError(
+        `this key may not update ${key}: only ${owner}, its owner, may change its ${may}, and anyone else needs the admin action. Ask ${owner} to change those, or whoever minted the key for one with the admin action.`,
+      );
+    }
+    const adminOnly = (Object.keys(patch) as (keyof ProductPatch)[]).filter(
+      (field) => patch[field] !== undefined && !OWNER_EDITS.includes(field),
+    );
+    if (adminOnly.length > 0) {
+      throw new ForbiddenActionError(
+        `this key may not change ${key}'s ${andList(adminOnly)}: that needs the admin action, so nothing was saved. As its owner you may change its ${may}; send only those, or ask whoever minted the key for one with the admin action.`,
+      );
+    }
+    requireAction(actor, "issues", `update ${key}`);
   }
 
   function productView(tx: Tx | Db, row: Product): ProductView {
@@ -3974,7 +4028,7 @@ export function createService({
       const named =
         input.product === undefined
           ? undefined
-          : resolveProduct(tx, input.product, actor);
+          : resolveProduct(tx, input.product, actor, noProductToFileOn);
       return {
         product: named,
         place: (settled) => ({
@@ -3998,7 +4052,9 @@ export function createService({
     item: "issue" | "note" = "issue",
   ): Placement {
     const named =
-      ref === undefined ? undefined : resolveNamedProduct(tx, ref, actor);
+      ref === undefined
+        ? undefined
+        : resolveNamedProduct(tx, ref, actor, noProductToFileOn);
     if (named !== undefined) requireFilingGrant(tx, actor, named, item);
     const into =
       slug === undefined ? undefined : resolveProject(tx, slug, actor);
@@ -4393,6 +4449,25 @@ export function createService({
     }
   }
 
+  /**
+   * Adds the team `keyId` just created to that key when it lists projects, so
+   * a key limited only to projects works in it at once. A key that lists
+   * neither projects nor products reaches everything, and a row would narrow it.
+   */
+  function extendProjectKey(tx: Tx, keyId: string, productId: string) {
+    const listed = tx
+      .select({ id: apiKeyProject.apiKeyId })
+      .from(apiKeyProject)
+      .where(eq(apiKeyProject.apiKeyId, keyId))
+      .limit(1)
+      .get();
+    if (!listed) return;
+    tx.insert(apiKeyProduct)
+      .values({ apiKeyId: keyId, productId })
+      .onConflictDoNothing()
+      .run();
+  }
+
   /** Adds `productId` to every live key of the bot whose product list is limited, so those keys reach it at once. */
   function extendLimitedKeys(tx: Tx, actorId: string, productId: string) {
     const limited = tx
@@ -4485,8 +4560,8 @@ export function createService({
 
     /**
      * A bot that owns no product and no team creates its one team, owned by
-     * itself, with the issues action and a key with a product list or no
-     * product limit.
+     * itself, with the issues action. Its keys with a product list reach the
+     * team at once, and so does the calling key when it lists only projects.
      */
     createTeam(
       actor: ActingActor,
@@ -4495,13 +4570,6 @@ export function createService({
     ): ProductView {
       requireBot(actor, "create a team");
       requireAction(actor, "issues", "create a team");
-      // only keys with a product list are widened to the new team; one limited to projects would 404 on it
-      const scope = actor.scope;
-      if (scope?.products?.length === 0) {
-        throw new ForbiddenScopeError(
-          `this key may not create a team: it reaches only ${reachOf(scope)}, so it could not work in a team. Ask whoever minted the key for one with a product list, or with no product limit, and create the team with that.`,
-        );
-      }
       const fields = {
         name: nonBlank(input.name, "name"),
         key: validProductKey(input.key),
@@ -4519,6 +4587,9 @@ export function createService({
             ownerId: actor.id,
           });
           extendLimitedKeys(tx, actor.id, written.result.id);
+          if (actor.keyId !== undefined) {
+            extendProjectKey(tx, actor.keyId, written.result.id);
+          }
           return written;
         },
       }));
@@ -4526,8 +4597,10 @@ export function createService({
     },
 
     /**
-     * A patch that changes nothing writes nothing and emits no event. A
-     * product's owner changes only when it has none or the caller is it.
+     * A patch that changes nothing writes nothing and emits no event. The
+     * owner changes `OWNER_EDITS` without the admin action, which everything
+     * else needs. A product's owner changes only when it has none or the
+     * caller is it.
      */
     updateProduct(
       actor: ActingActor,
@@ -4535,15 +4608,16 @@ export function createService({
       patch: ProductPatch,
     ): ProductView {
       requireBot(actor, "update a product");
-      requireAction(actor, "admin", "update a product", () =>
-        resolveProduct(db, ref, actor),
-      );
-      const name =
-        patch.name === undefined ? undefined : nonBlank(patch.name, "name");
+      // an inbox-only key reaches no product: say so, not that this one is missing
+      if (actor.scope?.inboxOnly) {
+        requireAction(actor, "issues", "update a product");
+      }
       return commit((tx) => {
         const current = resolveProduct(tx, ref, actor);
+        requireProductEdit(tx, actor, current, patch);
         const next = {
-          name,
+          name:
+            patch.name === undefined ? undefined : nonBlank(patch.name, "name"),
           description: patch.description,
           kind: patch.kind,
           ...productFields(tx, patch),
@@ -4666,7 +4740,7 @@ export function createService({
       requireAction(actor, "issues", "add a todo", () =>
         input.product === undefined
           ? undefined
-          : resolveProduct(db, input.product, actor),
+          : resolveProduct(db, input.product, actor, noProductToFileOn),
       );
       return createItem(actor, input, options, {
         asked: "todo",
@@ -4696,7 +4770,7 @@ export function createService({
             `this key reaches product ${named.key} only through projects, and adding a plan to it needs a key that lists ${named.key}`,
           );
         }
-        return resolveProduct(tx, input.product, actor);
+        return resolveProduct(tx, input.product, actor, noProductToFileOn);
       };
       requireAction(actor, "issues", "add a plan", () => productNamed(db));
       const takes = "add_plan (POST /plans)";
@@ -4827,7 +4901,7 @@ export function createService({
       }
       requireAction(actor, "issues", "file an issue", () =>
         slug === undefined
-          ? resolveNamedProduct(db, ref as string, actor)
+          ? resolveNamedProduct(db, ref as string, actor, noProductToFileOn)
           : resolveProject(db, slug, actor),
       );
       return createItem(actor, input, options, {
@@ -4857,7 +4931,7 @@ export function createService({
       }
       requireAction(actor, "issues", "add a note", () =>
         slug === undefined
-          ? resolveNamedProduct(db, ref as string, actor)
+          ? resolveNamedProduct(db, ref as string, actor, noProductToFileOn)
           : resolveProject(db, slug, actor),
       );
       return createItem(
@@ -4887,7 +4961,7 @@ export function createService({
         );
       }
       requireAction(actor, "issues", "create an issue", () =>
-        resolveProduct(db, ref, actor),
+        resolveProduct(db, ref, actor, noProductToFileOn),
       );
       return createItem(
         actor,

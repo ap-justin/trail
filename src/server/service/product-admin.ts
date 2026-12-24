@@ -1,8 +1,8 @@
 import { asc, eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { actor, product } from "../db/schema.js";
-import { NotFoundError } from "./errors.js";
-import { botByRef } from "./keys.js";
+import { ConflictError, NotFoundError } from "./errors.js";
+import { type Actor, botByRef } from "./keys.js";
 import type { Tx } from "./tx.js";
 import { validRepoUrl } from "./validate.js";
 
@@ -56,6 +56,41 @@ export function setProductOwner(
         from: before ? botLabel(before) : null,
         to: botLabel(bot),
       };
+    },
+    { behavior: "immediate" },
+  );
+}
+
+/**
+ * Runs `mint` (`createBotTx` or `createKeyTx`) and makes its bot the owner of
+ * the ownerless product `key`, all in one transaction: a product that doesn't
+ * exist or has an owner, or a refused mint, leaves no bot, key or owner behind.
+ * An operator write: no activity event, as `setProductOwner` has none.
+ */
+export function mintOwnerOf<T extends { actor: Actor }>(
+  db: Db,
+  key: string,
+  mint: (tx: Tx) => T,
+): T & { product: string } {
+  return db.transaction(
+    (tx) => {
+      const target = productByKey(tx, key);
+      if (target.ownerId !== null) {
+        const owner = tx
+          .select()
+          .from(actor)
+          .where(eq(actor.id, target.ownerId))
+          .get();
+        throw new ConflictError(
+          `${target.key} is already owned by ${owner ? botLabel(owner) : target.ownerId}, so nothing was created: run this again without --owner-of, then \`trail products set-owner ${target.key} <bot>\` if the new owner should replace it`,
+        );
+      }
+      const minted = mint(tx);
+      tx.update(product)
+        .set({ ownerId: minted.actor.id, updatedAt: new Date() })
+        .where(eq(product.id, target.id))
+        .run();
+      return { ...minted, product: target.key };
     },
     { behavior: "immediate" },
   );

@@ -810,33 +810,39 @@ export function clearHandlersOfInvite(
     .run();
 }
 
+/** Transactional core of `createKey` for callers already inside an immediate write transaction. */
+export function createKeyTx(
+  tx: Tx,
+  botRef: string,
+  scope: KeyScopeInput = {},
+): { actor: Actor; key: string } {
+  const bot = tx
+    .select()
+    .from(actor)
+    .where(
+      and(
+        eq(actor.kind, "bot"),
+        or(eq(actor.id, botRef), eq(actor.label, botRef)),
+      ),
+    )
+    .get();
+  if (!bot) {
+    throw new NotFoundError(
+      `no bot with id or label ${botRef}: \`trail key list\` shows each bot's id and label`,
+    );
+  }
+  return { actor: bot, key: mintKey(tx, bot.id, scope) };
+}
+
 /** Mints another key, scoped to `scope`, for the bot with this actor id or label. */
 export function createKey(
   db: Db,
   botRef: string,
   scope: KeyScopeInput = {},
 ): { actor: Actor; key: string } {
-  return db.transaction(
-    (tx) => {
-      const bot = tx
-        .select()
-        .from(actor)
-        .where(
-          and(
-            eq(actor.kind, "bot"),
-            or(eq(actor.id, botRef), eq(actor.label, botRef)),
-          ),
-        )
-        .get();
-      if (!bot) {
-        throw new NotFoundError(
-          `no bot with id or label ${botRef}: \`trail key list\` shows each bot's id and label`,
-        );
-      }
-      return { actor: bot, key: mintKey(tx, bot.id, scope) };
-    },
-    { behavior: "immediate" },
-  );
+  return db.transaction((tx) => createKeyTx(tx, botRef, scope), {
+    behavior: "immediate",
+  });
 }
 
 export type KeyListing = {

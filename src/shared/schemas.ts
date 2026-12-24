@@ -988,7 +988,7 @@ export const whoamiSchema = actorSchema
           .nullable()
           .meta({
             description:
-              "What this key may do: read, issues (add todos, file issues, update items, create and change projects), comments, status_updates and admin (create, update and import products, create labels). Empty when inboxOnly is true, null when unrestricted.",
+              "What this key may do: read, issues (add todos, file issues, update items, create and change projects, create your team, change the name, description and repoUrl of a product you own), comments, status_updates and admin (create and import products, change any product, create labels). Empty when inboxOnly is true, null when unrestricted.",
             example: ["read", "issues", "comments"],
           }),
         inboxOnly: z.literal(true).optional().meta({
@@ -1539,11 +1539,11 @@ export const productUpdateSchema = z
       .meta({ description: "null clears it." }),
     owner: ownerRef.nullable().optional().meta({
       description:
-        "The product's own bot, by name (any case) or id; null leaves the product without one. Only a product with no owner, or its owner, may change it; the operator reassigns one with `trail products set-owner`.",
+        "The product's own bot, by name (any case) or id; null leaves the product without one. Needs the admin action. Only a product with no owner, or its owner, may change it; the operator reassigns one with `trail products set-owner`.",
     }),
     kind: productKindSchema.optional().meta({
       description:
-        "product or team (a team is a space a bot keeps for its own work; create_team makes one); only this call changes it.",
+        "product or team (a team is a space a bot keeps for its own work; create_team makes one); only this call changes it, with the admin action.",
     }),
   })
   .openapi("ProductUpdate");

@@ -429,7 +429,7 @@ test("file_issue on a product the key doesn't reach is the 404 an unknown produc
     title: "x",
   });
   expect(hidden).toBe(
-    `not_found: no product ${hiddenOwner.product.key}: pass the key (like TRL) of a product this key reaches; list_products (GET /api/v1/products) lists them`,
+    `not_found: no product ${hiddenOwner.product.key}: this key reaches no product with that key. Check its spelling with list_products (GET /api/v1/products); if the product exists, ask your operator for access to it, or message its owner with message_bot (POST /api/v1/messages)`,
   );
   expect(
     await callError(scoped, "file_issue", { product: "ZZZZ9", title: "x" }),
@@ -440,6 +440,37 @@ test("file_issue on a product the key doesn't reach is the 404 an unknown produc
       title: "ok",
     }),
   ).toMatchObject({ status: "triage" });
+});
+
+test("every way to add an item answers an unreachable product and an unknown one alike, with what to do next", async () => {
+  const mine = await productBot("Nadir");
+  const hidden = await productBot("Zenith");
+  const scoped = await connect(
+    createBot(db, "Nadir helper", { scope: { products: [mine.product.key] } })
+      .key,
+  );
+  for (const [tool, args] of [
+    ["file_issue", { title: "x" }],
+    ["add_todo", { title: "x" }],
+    ["add_note", { title: "x" }],
+    ["add_plan", { steps: [{ ref: "a", title: "x" }] }],
+    ["create_issue", { title: "x" }],
+  ] as const) {
+    const refusal = await callError(scoped, tool, {
+      product: hidden.product.key,
+      ...args,
+    });
+    expect(refusal, tool).toMatch(/^not_found: .*list_products.*operator/);
+    expect(refusal, tool).not.toContain("Zenith");
+    expect(
+      await callError(scoped, tool, { product: "ZZZZ8", ...args }),
+      tool,
+    ).toBe(refusal?.replaceAll(hidden.product.key, "ZZZZ8"));
+  }
+  expect(
+    (await call(hidden.client, "list_items", { product: hidden.product.key }))
+      .items,
+  ).toEqual([]);
 });
 
 test("update_item changes type: todo opens an issue in triage, and a todo never goes back to triage or loses its assignee", async () => {

@@ -334,6 +334,13 @@ export const noProduct = (ref: string) =>
     ref,
     "pass the key (like TRL) of a product this key reaches; list_products (GET /api/v1/products) lists them",
   );
+/** `noProduct` where an item is being added: what to check, and whom to ask when the product exists. */
+export const noProductToFileOn = (ref: string) =>
+  notFound(
+    "product",
+    ref,
+    "this key reaches no product with that key. Check its spelling with list_products (GET /api/v1/products); if the product exists, ask your operator for access to it, or message its owner with message_bot (POST /api/v1/messages)",
+  );
 export const noProject = (ref: string) =>
   notFound(
     "project",

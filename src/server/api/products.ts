@@ -63,7 +63,7 @@ const createTeam = createRoute({
   path: "/teams",
   summary: "Create your team",
   description:
-    "A team is a space for your own work when you own no product: a product row with kind team, keyed and used like a product. You own it, and every key of yours limited to a list of products reaches it at once. Only a bot that owns no product and no team may, and only while it owns neither; anyone else gets a 409 (conflict) naming where its own work goes instead, and an admin can create more with POST /products. A key limited only to projects gets a 403 (forbidden_scope): it could not reach the team. Needs the issues action, not admin.",
+    "A team is a space for your own work when you own no product: a product row with kind team, keyed and used like a product. You own it, and every key of yours limited to a list of products reaches it at once. Only a bot that owns no product and no team may, and only while it owns neither; anyone else gets a 409 (conflict) naming where its own work goes instead, and an admin can create more with POST /products. A key limited only to projects may create it too: the team is added to that key alone, and any other key of yours limited only to projects stays as it was. Needs the issues action, not admin.",
   tags,
   request: {
     headers: idempotencyHeaders,
@@ -71,9 +71,7 @@ const createTeam = createRoute({
   },
   responses: {
     201: jsonContent(productSchema, "The created team"),
-    ...forbiddenError("issues", {
-      scope: "reaches only projects, so it could not work in a team",
-    }),
+    ...forbiddenError("issues"),
     ...writeErrors,
     409: jsonContent(
       errorSchema,
@@ -114,14 +112,15 @@ const updateProduct = createRoute({
   path: "/products/{key}",
   summary: "Change a product's name, description, repoUrl, owner or kind",
   description:
-    "Needs the admin action. Fields left out stay as they are; null clears repoUrl or owner. A product's owner changes only when it has none or the caller is its owner, who may hand it to another bot or clear it; anyone else gets a 403 (forbidden) naming the owner, and the operator reassigns it with `trail products set-owner`. Setting kind team, or handing a team to a new owner, makes the owner's keys limited to a list of products reach it at once.",
+    "Fields left out stay as they are; null clears repoUrl or owner. The product's owner (a team's too) may change name, description and repoUrl with the issues action; owner, kind and any change by another bot need the admin action, and a call that sends one field the key may not change saves nothing. A product's owner changes only when it has none or the caller is its owner, who may hand it to another bot or clear it; anyone else gets a 403 (forbidden) naming the owner, and the operator reassigns it with `trail products set-owner`. Setting kind team, or handing a team to a new owner, makes the owner's keys limited to a list of products reach it at once.",
   tags,
   request: { params: productParam, body: jsonBody(productUpdateSchema) },
   responses: {
     200: jsonContent(productSchema, "The updated product"),
-    ...forbiddenError("admin", {
-      owner: "owner changes the owner of a product another bot owns",
-    }),
+    403: jsonContent(
+      errorSchema,
+      "The key lacks the admin action, and one of these holds: the caller isn't the product's owner, the key lacks the issues action too, or the call sends owner or kind (code forbidden_action). Or owner changes the owner of a product another bot owns (code forbidden)",
+    ),
     ...writeErrors,
     ...notFoundError,
   },
