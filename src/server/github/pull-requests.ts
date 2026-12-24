@@ -1,15 +1,4 @@
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  gt,
-  inArray,
-  isNull,
-  lt,
-  or,
-  sql,
-} from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
 import {
@@ -36,6 +25,8 @@ const FETCHES_PER_MINUTE = { token: 20, anonymous: 1 } as const;
  * them take most of the one fetch a minute.
  */
 const BACKOFF_CAP_MINUTES = 24 * 60;
+/** More failures in a row than this is no hiccup: the pull request makes way for the others. */
+const HICCUP_FAILURES = 3;
 const FETCH_TIMEOUT_MS = 10_000;
 /** GitHub's wait after a rate-limit answer that names no time. */
 const RATE_LIMIT_FALLBACK_MS = MINUTE;
@@ -168,6 +159,8 @@ export function createPullRequests(options: PullRequestOptions) {
   /**
    * Up to `limit` unmerged urls read in the last day, stale, and past their backoff. The one tried
    * longest ago goes first, so that with more due than the limit allows each still gets its turn.
+   * One that keeps failing, like a private repo's without a token, goes in as if tried a day later:
+   * dozens of them would otherwise hold up the states people see for hours, yet each gets its turn.
    */
   function due(at: number, limit: number): string[] {
     const backoffMinutes = sql`min(1 << min(${githubPullRequest.failures}, 11), ${BACKOFF_CAP_MINUTES})`;
@@ -197,7 +190,7 @@ export function createPullRequests(options: PullRequestOptions) {
       )
       .orderBy(
         // null, never tried, sorts first
-        asc(githubPullRequest.attemptedAt),
+        sql`${githubPullRequest.attemptedAt} + (${githubPullRequest.failures} > ${HICCUP_FAILURES}) * ${BACKOFF_CAP_MINUTES * MINUTE}`,
         desc(githubPullRequest.lastReadAt),
       )
       .limit(limit)
