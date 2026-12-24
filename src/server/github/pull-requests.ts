@@ -30,8 +30,12 @@ const READ_STAMP_MS = 60 * MINUTE;
 // GitHub allows 5000 requests an hour with a token (about 83 a minute), and 60 an hour per IP
 // without: 20 a minute leaves the token's quota room for its other use, and 1 a minute is exactly the 60 an hour
 const FETCHES_PER_MINUTE = { token: 20, anonymous: 1 } as const;
-/** After n failed fetches in a row, the next waits min(2^n, 60) minutes from the last. */
-const BACKOFF_CAP_MINUTES = 60;
+/**
+ * After n failed fetches in a row, the next waits 2^n minutes from the last, at most a day. Without
+ * a token a private repo's pull requests always answer 404: a short cap would let a few dozen of
+ * them take most of the one fetch a minute.
+ */
+const BACKOFF_CAP_MINUTES = 24 * 60;
 const FETCH_TIMEOUT_MS = 10_000;
 /** GitHub's wait after a rate-limit answer that names no time. */
 const RATE_LIMIT_FALLBACK_MS = MINUTE;
@@ -166,7 +170,7 @@ export function createPullRequests(options: PullRequestOptions) {
    * longest ago goes first, so that with more due than the limit allows each still gets its turn.
    */
   function due(at: number, limit: number): string[] {
-    const backoffMinutes = sql`case when ${githubPullRequest.failures} >= 6 then ${BACKOFF_CAP_MINUTES} else 1 << ${githubPullRequest.failures} end`;
+    const backoffMinutes = sql`min(1 << min(${githubPullRequest.failures}, 11), ${BACKOFF_CAP_MINUTES})`;
     return db
       .select({ url: githubPullRequest.url })
       .from(githubPullRequest)
