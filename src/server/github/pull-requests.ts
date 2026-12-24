@@ -38,7 +38,7 @@ const FETCHES_PER_MINUTE = { token: 20, anonymous: 1 } as const;
 const BACKOFF_CAP_MINUTES = 24 * 60;
 /** A pull request with more failures in a row than this and no state yet makes way for the others. */
 const HICCUP_FAILURES = 3;
-/** One pass in this many keeps those in line too, so that each still gets a turn. */
+/** One pass in this many ignores that rule and goes by the last try alone, so each still gets a turn. */
 const PLAIN_ORDER_EVERY = 10;
 const FETCH_TIMEOUT_MS = 10_000;
 /** GitHub's wait after a rate-limit answer that names no time. */
