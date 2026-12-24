@@ -4,9 +4,15 @@
 
 It is one file with no dependencies, and it needs Node 24 or later.
 
+## Upgrade a running listener
+
+1. Once your trail server supports item notices, update each registered OpenBot routine to [handle both messages and item updates](#a-bot-in-openbot). Leave the routines paused and keep existing message webhooks in place.
+2. Replace the script and keep its state directory so previously handled ids stay on record. Restart the listener once. On Linux, run `systemctl --user restart trail-wake`.
+3. Only after the restart, register new `--items-only` routines for bots whose webhooks handle messages. The old listener would wake them for messages and miss item updates.
+
 ## Run it
 
-Do this once per computer that bots run on.
+For a fresh install, do this once per computer that runs bots.
 
 1. Copy the script to `~/.local/share/trail-wake/trail-wake.ts`.
 2. Try it in a terminal. It works once it logs `waking the bots registered in …`; stop it with Ctrl+C.
