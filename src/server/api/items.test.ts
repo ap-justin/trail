@@ -403,10 +403,14 @@ test("GET /items filters by product, type, status and assignee", async () => {
   expect(await titles(`assignee=${bot.actor.id}`)).toEqual(["f-todo"]);
 });
 
-test("GET /items?status=closed is a 422", async () => {
-  const res = await request("GET", "/api/v1/items?status=closed");
+test("GET /items with an unknown status among several is a 422 naming it and both ways to send several", async () => {
+  const res = await request("GET", "/api/v1/items?status=open,closed");
   expect(res.status).toBe(422);
-  expect(((await res.json()) as Body).error.message).toMatch(/^status: /);
+  expect(((await res.json()) as Body).error).toEqual({
+    code: "validation_failed",
+    message:
+      'status takes any of triage, open, in_progress, done, canceled, current, archived: one, or several as an array or "open,in_progress"; got "closed"',
+  });
 });
 
 type ItemPage = { items: Body[]; nextCursor: string | null };

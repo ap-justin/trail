@@ -18,7 +18,7 @@ const listActivity = createRoute({
   method: "get",
   path: "/activity",
   summary:
-    "List activity events newest first (cursor), or resume oldest first (after), filtered by product, project or actor",
+    "List activity events newest first (cursor), or resume oldest first (after), filtered by since, product, project or actor",
   description:
     "product and project filter by a product's key and a project's slug; projectId is the deprecated alias of product. A project's own events show for a key reaching any of its products.",
   tags: ["activity"],

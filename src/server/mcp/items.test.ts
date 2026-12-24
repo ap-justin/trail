@@ -57,11 +57,7 @@ test("the triage flow: another bot files an issue, the product's bot finds it in
     status: "open",
     assignee: "gamma",
   });
-  expect(accepted).toMatchObject({
-    type: "issue",
-    status: "open",
-    assignee: { id: alpha.actor.id, name: "Gamma", kind: "bot" },
-  });
+  expect(accepted).toMatchObject({ status: "open", assignee: "Gamma" });
   expect(
     (
       await call(alpha.client, "list_items", {
@@ -92,7 +88,7 @@ test("Alpha, who owns TRL, accepts a TRL issue from triage and adds a TRL todo, 
       status: "open",
       assignee: "Alpha",
     }),
-  ).toMatchObject({ status: "open", assignee: { name: "Alpha" } });
+  ).toMatchObject({ status: "open", assignee: "Alpha" });
   expect(await call(tc, "add_todo", { title: "fix the feed" })).toMatchObject({
     type: "todo",
     product: trl.key,
@@ -204,7 +200,11 @@ test("anyone reopens a canceled todo, even one another bot filed as an issue; a 
   await call(owner.client, "update_item", { item: filed.key, type: "todo" });
   await call(filer, "update_item", { item: filed.key, status: "canceled" });
   expect(
-    await call(outsider, "update_item", { item: filed.key, status: "open" }),
+    await call(outsider, "update_item", {
+      item: filed.key,
+      status: "open",
+      full: true,
+    }),
   ).toMatchObject({ type: "todo", status: "open" });
 
   const issue = await call(filer, "file_issue", { product: key, title: "b" });
@@ -361,13 +361,9 @@ test("accepting an issue from triage with status open and no assignee leaves it 
     item: filed.key,
     status: "open",
   });
-  expect(accepted).toMatchObject({
-    type: "issue",
-    status: "open",
-    assignee: null,
-  });
+  expect(accepted).toMatchObject({ status: "open", assignee: null });
   const read = await call(alpha.client, "get_item", { item: filed.key });
-  expect(read).toMatchObject({ status: "open", assignee: null });
+  expect(read).toMatchObject({ type: "issue", status: "open", assignee: null });
 });
 
 test("an issue in triage can be canceled by the product's bot", async () => {
@@ -379,6 +375,7 @@ test("an issue in triage can be canceled by the product's bot", async () => {
   const canceled = await call(alpha.client, "update_item", {
     item: filed.key,
     status: "canceled",
+    full: true,
   });
   expect(canceled).toMatchObject({
     status: "canceled",
@@ -455,6 +452,7 @@ test("update_item changes type: todo opens an issue in triage, and a todo never 
   const todo = await call(eta.client, "update_item", {
     item: filed.key,
     type: "todo",
+    full: true,
   });
   expect(todo).toMatchObject({
     type: "todo",

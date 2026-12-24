@@ -25,7 +25,7 @@ function descriptionOf(field: Field): string {
 const aliasTarget = (field: Field) =>
   ALIAS_DESCRIPTION.exec(descriptionOf(field))?.[1];
 
-/** Optional in the schema only because an alias or another field may stand in: its description starts "Required unless …" or "Required, unless …". */
+/** Optional in the schema only because an alias or another field may stand in: its description starts "Required". */
 const isRequired = (field: Field) =>
   !field.isOptional() || descriptionOf(field).startsWith("Required");
 

@@ -1,19 +1,16 @@
 import { createRoute } from "@hono/zod-openapi";
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  inArray,
-  or,
-  type SQLWrapper,
-  sql,
-} from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
 import { searchQuerySchema, searchSchema } from "../../shared/schemas.js";
 import { jsonContent } from "../api/routes.js";
 import type { Db } from "../db/client.js";
 import { issue, product, project } from "../db/schema.js";
 import { waitingOnIs } from "../service/index.js";
+import {
+  contains,
+  exactRank,
+  itemKey,
+  itemMatches,
+} from "../service/item-search.js";
 import { amongProducts } from "../service/visible.js";
 import { createWebRouter } from "./env.js";
 import { projectIdsAmong, visibleIds } from "./visible.js";
@@ -32,19 +29,13 @@ const search = createRoute({
   },
 });
 
-/** `column` contains `text`, ignoring the case of A-Z, with % and _ in `text` matched as themselves. */
-const contains = (column: SQLWrapper, text: string) =>
-  sql`${column} like ${`%${text.replace(/[\\%_]/g, "\\$&")}%`} escape '\\'`;
-
 export function searchRoutes(db: Db) {
   return createWebRouter().openapi(search, (c) => {
     const { q, waitingOn } = c.req.valid("query");
     const ids = visibleIds(c.var.member);
-    const itemKey = sql`${product.key} || '-' || ${issue.number}`;
-    const exact = q.trim().toUpperCase();
     const items = db
       .select({
-        key: sql<string>`${itemKey}`,
+        key: itemKey,
         sourceKey: issue.sourceKey,
         title: issue.title,
         type: issue.type,
@@ -61,19 +52,10 @@ export function searchRoutes(db: Db) {
         and(
           amongProducts(issue.productId, ids),
           waitingOn === undefined ? undefined : waitingOnIs(waitingOn),
-          or(
-            contains(issue.title, q),
-            contains(itemKey, q),
-            contains(issue.sourceKey, q),
-          ),
+          itemMatches(q),
         ),
       )
-      // an item the query names exactly first, so newer items whose keys merely contain it can't crowd it out
-      .orderBy(
-        sql`case when upper(${itemKey}) = ${exact} or ${issue.sourceKey} = ${exact} then 0 else 1 end`,
-        desc(issue.createdAt),
-        desc(issue.id),
-      )
+      .orderBy(exactRank(q), desc(issue.createdAt), desc(issue.id))
       .limit(SEARCH_LIMIT)
       .all();
     const products = db

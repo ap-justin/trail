@@ -5,6 +5,7 @@ import {
   eq,
   getTableColumns,
   gt,
+  gte,
   inArray,
   isNotNull,
   isNull,
@@ -90,6 +91,7 @@ import {
   zeroCounts,
 } from "./import.js";
 import { enqueueItemNotices } from "./item-notices.js";
+import { exactRank, itemMatches } from "./item-search.js";
 import {
   type Actor,
   andList,
@@ -138,7 +140,9 @@ import {
   validRepoUrl,
   validSlug,
   validStatus,
+  validStatusFilter,
   validTargetDate,
+  validTime,
   validWaitingOn,
   withinIssueCap,
 } from "./validate.js";
@@ -541,8 +545,8 @@ export type ItemQuery = PageQuery & {
   /** a project's slug */
   project?: string;
   type?: IssueType;
-  /** one status, or any of several */
-  status?: IssueStatus | readonly IssueStatus[];
+  /** one status, or any of several, as an array or set apart by commas */
+  status?: string | readonly string[];
   /** a bot's id or name, or a person's id */
   assignee?: string;
   /** an item's key: the notes about it */
@@ -553,13 +557,19 @@ export type ItemQuery = PageQuery & {
   ready?: boolean;
   /** filter by derived active workflow state */
   workflowState?: ActiveWorkflowState;
+  /** text in an item's title, key or sourceKey, matched trimmed and ignoring the case of A-Z; an item it names exactly comes first */
+  query?: string;
 };
+/** `order` newest turns the thread round, so its first page is the last comments. */
+export type CommentQuery = PageQuery & { order?: "oldest" | "newest" };
 /**
  * `cursor` pages newest first; `after` resumes oldest first from a cursor ("" is
  * the start of the feed), and its page always carries a cursor to resume from.
  */
 export type ActivityQuery = PageQuery & {
   after?: string;
+  /** an ISO time with its offset: only events from then on, whichever way the feed is read */
+  since?: string;
   /** a product's key or id */
   product?: string;
   /** a project's slug */
@@ -571,6 +581,11 @@ export type ActivityQuery = PageQuery & {
 export type ActivityEntry = ActivityEvent & {
   productKey: string | null;
   projectSlug: string | null;
+};
+/** An event naming who acted and, on an item or its comment, that item as it stands now; null when the caller no longer reaches it. */
+export type NamedActivityEntry = ActivityEntry & {
+  actor: { name: string } | null;
+  item: { key: string; title: string } | null;
 };
 
 /** What whoami reports beside the actor: its own products and every product the key reaches, A to Z by key. */
@@ -5726,8 +5741,9 @@ export function createService({
 
     /**
      * Newest first, filtered by any of product, project, type, status,
-     * assignee and the item notes are about. Without `type`, issues and todos
-     * only: notes need type note or `about`.
+     * assignee, the item notes are about and `query`, which lists an item it
+     * names exactly ahead of the rest. Without `type`, issues and todos only:
+     * notes need type note or `about`.
      */
     listItems(actor: ActingActor, query: ItemQuery = {}): Page<Issue> {
       requireAction(actor, "read", "list items", () => {
@@ -5747,11 +5763,7 @@ export function createService({
       }
       const type = query.about === undefined ? query.type : "note";
       const statuses =
-        query.status === undefined
-          ? []
-          : typeof query.status === "string"
-            ? [validStatus(query.status)]
-            : query.status.map(validStatus);
+        query.status === undefined ? [] : validStatusFilter(query.status);
       for (const status of statuses) {
         if (type === "note" && !isNoteStatus(status)) {
           throw new ValidationError(
@@ -5780,6 +5792,12 @@ export function createService({
       if (waitingOn === "") {
         throw new ValidationError(
           "waiting_on is blank: send the name of a person items wait on, like Justin",
+        );
+      }
+      const text = query.query?.trim();
+      if (text === "") {
+        throw new ValidationError(
+          "query is blank: send part of an item's title or its key, like TRL-12, or leave query out",
         );
       }
       if (query.workflowState !== undefined) {
@@ -5874,7 +5892,9 @@ export function createService({
         query.workflowState === undefined
           ? undefined
           : workflowFilterOf(query.workflowState),
+        text === undefined ? undefined : itemMatches(text),
       ];
+      const rank = text === undefined ? undefined : exactRank(text);
       const rows = page(
         issue,
         "desc",
@@ -5882,12 +5902,13 @@ export function createService({
         filters,
         (where, orderBy, limit) =>
           db
-            .select()
+            .select({ ...getTableColumns(issue), ...(rank && { rank }) })
             .from(issue)
             .where(where)
             .orderBy(...orderBy)
             .limit(limit)
             .all(),
+        { rank },
       );
       return {
         items: withPullRequests(hydrate(db, rows.items, actor)),
@@ -5895,19 +5916,20 @@ export function createService({
       };
     },
 
-    /** Oldest first, the order an item's thread reads in. */
+    /** Oldest first, the order an item's thread reads in, unless `order` is newest. */
     listComments(
       actor: ActingActor,
       issueRef: string,
-      query: PageQuery = {},
+      query: CommentQuery = {},
     ): Page<Comment> {
       requireAction(actor, "read", "list comments", () =>
         resolveIssueRow(db, issueRef, actor),
       );
       const target = resolveIssueRow(db, issueRef, actor);
+      const newest = query.order === "newest";
       return page(
         comment,
-        "asc",
+        newest ? "desc" : "asc",
         query,
         [eq(comment.issueId, target.id)],
         (where, orderBy, limit) =>
@@ -5918,6 +5940,7 @@ export function createService({
             .orderBy(...orderBy)
             .limit(limit)
             .all(),
+        { newest },
       );
     },
 
@@ -6130,7 +6153,7 @@ export function createService({
     /**
      * In commit order (`seq`): newest first with `cursor`, oldest first after
      * `after`. Either cursor is bound to the filters and the parameter it was
-     * issued under.
+     * issued under, but not to `since`, which a reader may move or drop.
      */
     listActivity(
       actor: ActingActor,
@@ -6175,6 +6198,9 @@ export function createService({
         filters.actorId === null
           ? undefined
           : eq(activityEvent.actorId, filters.actorId),
+        query.since === undefined
+          ? undefined
+          : gte(activityEvent.createdAt, validTime(query.since, "since")),
       ];
       const select = (order: SQL, max: number, afterSeq?: number) =>
         db
@@ -6237,6 +6263,48 @@ export function createService({
             ? encodeFeedCursor({ ...filters, seq: last.seq, param: "cursor" })
             : null,
       };
+    },
+
+    /** These events, read by `actor`, each naming who acted and the item it is about. */
+    nameActivity(
+      actor: ActingActor,
+      events: ActivityEntry[],
+    ): NamedActivityEntry[] {
+      const actors = actorRefs(
+        db,
+        events.map((e) => e.actorId),
+      );
+      const idsOf = (type: ActivityEvent["subjectType"]) =>
+        events.filter((e) => e.subjectType === type).map((e) => e.subjectId);
+      const commented = new Map(
+        db
+          .select({ id: comment.id, issueId: comment.issueId })
+          .from(comment)
+          .where(inArray(comment.id, idsOf("comment")))
+          .all()
+          .map((c) => [c.id, c.issueId]),
+      );
+      // an event can outlast the reach of its item, as when the item leaves a project
+      const items = new Map(
+        db
+          .select({ id: issue.id, key: itemRefColumns.key, title: issue.title })
+          .from(issue)
+          .innerJoin(product, eq(product.id, issue.productId))
+          .where(
+            and(
+              inArray(issue.id, [...idsOf("issue"), ...commented.values()]),
+              itemsSeenBy(actor),
+            ),
+          )
+          .all()
+          .map(({ id, ...ref }) => [id, ref]),
+      );
+      return events.map((event) => ({
+        ...event,
+        actor: nameOf(actors, event.actorId),
+        item:
+          items.get(commented.get(event.subjectId) ?? event.subjectId) ?? null,
+      }));
     },
 
     // Webhooks. A subscription belongs to the bot, so every call below names only the

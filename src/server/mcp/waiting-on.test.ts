@@ -27,6 +27,7 @@ test("update_item with waiting_on and ask makes the item wait on that person, st
     item: alpha.todo.key,
     waiting_on: "Justin",
     ask: "Which region should the bucket live in?",
+    full: true,
   });
   expect(waiting).toMatchObject({
     key: alpha.todo.key,
@@ -43,7 +44,10 @@ async function updatesOf(
   client: Awaited<ReturnType<typeof connect>>,
   id: string,
 ) {
-  const page = await call(client, "list_activity", { limit: 200 });
+  const page = await call(client, "list_activity", {
+    limit: 200,
+    full: true,
+  });
   return page.items
     .filter((e: Body) => e.subjectId === id && e.action === "issue.updated")
     .reverse();
@@ -66,11 +70,13 @@ test("ask alone on a waiting item replaces the ask, stamps it again and records 
           item: alpha.todo.key,
           waiting_on: "Justin",
           ask: "Pick a region",
+          full: true,
         }),
       () =>
         call(alpha.client, "update_item", {
           item: alpha.todo.key,
           ask: "Pick a region in the EU",
+          full: true,
         }),
     ],
     60_000,
@@ -101,10 +107,12 @@ test("the same name and ask sent again change nothing and record nothing", async
   const first = await call(alpha.client, "update_item", {
     item: alpha.todo.key,
     ...ask,
+    full: true,
   });
   const again = await call(alpha.client, "update_item", {
     item: alpha.todo.key,
     ...ask,
+    full: true,
   });
   expect(waitOf(again)).toEqual(waitOf(first));
   expect(again.updatedAt).toBe(first.updatedAt);
@@ -117,10 +125,12 @@ test("waiting_on null stops the wait and clears all four fields", async () => {
     item: alpha.todo.key,
     waiting_on: "Justin",
     ask: "Pick a region",
+    full: true,
   });
   const cleared = await call(alpha.client, "update_item", {
     item: alpha.todo.key,
     waiting_on: null,
+    full: true,
   });
   expect(waitOf(cleared)).toEqual({
     waitingOn: null,
@@ -256,6 +266,7 @@ test("status open with waiting_on and ask reopens a done item waiting, in one ca
     status: "open",
     waiting_on: "Justin",
     ask: "Pick a region",
+    full: true,
   });
   expect(reopened).toMatchObject({
     status: "open",
@@ -304,6 +315,7 @@ test("waiting_on null on an item that waits on nobody changes nothing and record
   const after = await call(alpha.client, "update_item", {
     item: alpha.todo.key,
     waiting_on: null,
+    full: true,
   });
   expect(waitOf(after)).toEqual(noWait);
   expect(after.updatedAt).toBe(before.updatedAt);
@@ -320,6 +332,7 @@ test("turning a waiting item into a note clears the wait in the same write", asy
   const note = await call(alpha.client, "update_item", {
     item: alpha.todo.key,
     type: "note",
+    full: true,
   });
   expect(note.type).toBe("note");
   expect(waitOf(note).waitingOn).toBeNull();
@@ -345,13 +358,14 @@ test.each(["done", "canceled"])(
       item: filed.key,
       waiting_on: "Justin",
       ask: "Pick a region",
+      full: true,
     });
     // the filer cancels its own issue; the owner finishes it
     const closer = status === "canceled" ? filer.actor : owner.actor;
     const closed = await call(
       status === "canceled" ? filerClient : owner.client,
       "update_item",
-      { item: filed.key, status },
+      { item: filed.key, status, full: true },
     );
     expect(waitOf(closed)).toEqual({
       waitingOn: null,
@@ -414,7 +428,10 @@ test("list_items with waiting_on and no product lists every item waiting on that
     waiting_on: "Kestrels",
     ask: "Not this one",
   });
-  const page = await call(lister, "list_items", { waiting_on: " KESTREL " });
+  const page = await call(lister, "list_items", {
+    waiting_on: " KESTREL ",
+    full: true,
+  });
   expect(
     page.items.map((i: Body) => [i.key, i.waitingOn, i.ask, i.product]),
   ).toEqual([
@@ -473,9 +490,7 @@ test("a client that knows only tools/list sets a wait, finds it by name and clea
     // NOCASE folds A-Z only: "Émile" and "émile" are two names
     expect(description).toContain("matched ignoring the case of A-Z");
   }
-  expect(list.description).toContain(
-    "Each row carries waitingOn, ask, waitingSince and waitingSetBy",
-  );
+  expect(list.description).toMatch(/Each row is short:[^.]*waitingOn, ask/);
   // only the names asserted above
   const set = await call(alpha.client, "update_item", {
     item: alpha.todo.key,

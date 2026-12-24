@@ -195,6 +195,37 @@ export function validStatus(status: string): IssueStatus {
   return status as IssueStatus;
 }
 
+/** Both ways to send several statuses, as the refusal of an unknown one shows them. */
+export const STATUS_FILTER_HELP = `status takes any of ${issueStatuses.join(", ")}: one, or several as an array or "open,in_progress"`;
+
+/** The statuses a list is filtered by: one, an array of them, or several in one string set apart by commas. */
+export function validStatusFilter(
+  status: string | readonly string[],
+): IssueStatus[] {
+  const sent = typeof status === "string" ? status.split(",") : status;
+  return sent.map((one) => {
+    const name = one.trim();
+    if (!(issueStatuses as readonly string[]).includes(name)) {
+      throw new ValidationError(`${STATUS_FILTER_HELP}; got "${name}"`);
+    }
+    return name as IssueStatus;
+  });
+}
+
+const timePattern =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/** A moment as an ISO time with its offset: without one it would read as the server's own zone. */
+export function validTime(raw: string, name: string): Date {
+  const time = new Date(raw.trim());
+  if (!timePattern.test(raw.trim()) || Number.isNaN(time.getTime())) {
+    throw new ValidationError(
+      `${name} must be an ISO time with Z or an offset, like 2026-12-01T09:00:00Z; got "${raw}"`,
+    );
+  }
+  return time;
+}
+
 export function validHealth(health: string): ProjectHealth {
   if (!(projectHealths as readonly string[]).includes(health)) {
     throw new ValidationError(

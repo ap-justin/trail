@@ -11,6 +11,7 @@ import {
   activityListQuerySchema,
   botAccessScopeEditRequestSchema,
   commentCreateSchema,
+  commentListQuerySchema,
   ITEM_EVENT_DEPENDS_ON,
   importSchema,
   issueCreateSchema,
@@ -37,7 +38,6 @@ import {
   statusUpdateCreateSchema,
   teamCreateSchema,
   todoCreateSchema,
-  unfollowItemSchema,
   WEBHOOK_SKIP_INBOX,
   webhookCreateSchema,
   webhookSecretUpdateSchema,
@@ -115,6 +115,13 @@ import {
   WEBHOOK_SETUP,
 } from "../webhooks/docs.js";
 import { withArgumentHelp } from "./arguments.js";
+import {
+  toCompactBot,
+  toCompactEvent,
+  toCompactItem,
+  toCompactProduct,
+  toUpdateConfirmation,
+} from "./compact.js";
 
 const idempotencyKey = {
   idempotency_key: z
@@ -138,6 +145,16 @@ const page = {
     .optional()
     .describe("Default 50, at most 200."),
 };
+/** On a tool that answers compact: how to read everything instead. */
+const full = {
+  full: z
+    .boolean()
+    .optional()
+    .describe("true answers in full; left out, the short form."),
+};
+const itemAlias = z.string().min(1).optional().describe("Alias of item.");
+/** The names bots send for `item`, on every tool that takes it and gives them no meaning of their own. */
+const itemAliases = { key: itemAlias, id: itemAlias, issue: itemAlias };
 
 const read: ToolAnnotations = { readOnlyHint: true, openWorldHint: false };
 const create: ToolAnnotations = {
@@ -274,15 +291,38 @@ function eitherOf(
   };
 }
 
-/** The item an `item` argument or its `issueId` alias names; one is required. */
-function itemArg(item: string | undefined, issueId: string | undefined) {
-  const ref = eitherOf(item, issueId, ["item", "issueId"]);
-  if (ref.value === undefined) {
+const itemNames = ["item", "key", "id", "issue", "issueId"] as const;
+type ItemNames = { [name in (typeof itemNames)[number]]?: string | undefined };
+
+/**
+ * The item `args` names, by `item` or an alias of it, the note to carry when
+ * the deprecated `issueId` was sent, and the other arguments. One name is
+ * required, and two that differ are refused.
+ */
+function itemArg<Args extends ItemNames>(args: Args) {
+  const { item, key, id, issue, issueId, ...rest } = args;
+  const sent = itemNames.filter((name) => args[name] !== undefined);
+  const ref = item ?? key ?? id ?? issue ?? issueId;
+  if (ref === undefined) {
     throw new ValidationError(
       "item is required: send the item's key, like TRL-12; list_items finds them",
     );
   }
-  return ref as { value: string; note: string | undefined };
+  const folded = (name: (typeof itemNames)[number]) =>
+    args[name]?.trim().toUpperCase();
+  if (sent.some((name) => folded(name) !== ref.trim().toUpperCase())) {
+    throw new ValidationError(
+      `send item alone: ${sent.map((name) => `${name} "${args[name]}"`).join(" and ")} differ`,
+    );
+  }
+  return {
+    ref,
+    note:
+      issueId === undefined
+        ? undefined
+        : "issueId is deprecated: send item instead",
+    rest,
+  };
 }
 
 /** `view` with a `deprecated` note when there is one. */
@@ -376,6 +416,14 @@ export function registerTools(
         "The item's key, like TRL-12 (or its id, or the key it had in the system it was imported from, like ABC-187).",
       ),
     );
+  /** `item` where key, id or issue may stand in: optional in the schema, so `itemArg` asks for the one missing. */
+  const requiredItem = z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Required. The item's key, like TRL-12 (or its id, or the key it had in the system it was imported from, like ABC-187).",
+    );
   const aliasedProduct = z
     .string()
     .min(1)
@@ -438,36 +486,47 @@ export function registerTools(
     "get_item",
     {
       description: `Get an item (a todo, an issue or a note) by its key, like TRL-12: type, product, status, assignee, labels, links, the projects it is in, notes (the ${ITEM_NOTES_MAX} newest current notes about it, newest first), notesCount (every note about it this key reaches, as {current, archived}; when it counts more than notes holds, list_items with about set to the item's key pages through all of them, archived ones too), on a note about (the items it is about), and access, why this key reaches it: product (its products cover it), project (a project the key lists holds it) or via_project (a project drawing from one of the key's products holds it: read it and comment with add_comment, and any change is refused until the key lists its product or project).`,
-      inputSchema: () => z.strictObject({ item }),
+      inputSchema: () => z.strictObject({ item: requiredItem, ...itemAliases }),
       annotations: read,
     },
-    ({ item }) => run("get_item", () => toIssue(service.getItem(actor, item))),
+    (args) =>
+      run("get_item", () => toIssue(service.getItem(actor, itemArg(args).ref))),
   );
 
   register(
     "update_item",
     {
-      description: `Change an item: type, status, assignee, priority, labels, title, description, estimate, links, or a note's about. ${TODO_OR_ISSUE} ${NOTE_EDITS} To accept an issue from your product's triage send status open with assignee, the bot that will work on it (often you), since status open alone leaves it unassigned; or send type todo, which opens it and assigns the product's owner when it has no assignee. To drop it send status canceled. On a product with an owner, only the owner accepts its triage issues, reopens a canceled issue another bot filed, and changes any item's type, and only the owner or the item's filer cancels it, at any status; anyone else is refused (forbidden) and should comment with add_comment to ask the owner. An item get_item shows with access via_project takes no change at all (forbidden_scope): comment on it instead, and the refusal names whom to ask for a grant. A todo never goes back to triage and never loses its assignee. Fields left out stay as they are. labels or links replace the whole set; addLabels, removeLabels, addLinks and removeLinks change part of it, safe beside another bot's edit (not together with labels or links). On a product another bot owns, labels and addLabels attach only the product's existing labels (list_labels lists them) and create none; the result lists the names it left off in skippedLabels. Moving to done or canceled stamps completedAt; reopening clears it. ${ENDING_EMAIL} ${WAITING_ON}`,
-      inputSchema: () => itemUpdateSchema.extend({ item }),
+      description: `Change an item: type, status, assignee, priority, labels, title, description, estimate, links, or a note's about. ${TODO_OR_ISSUE} ${NOTE_EDITS} To accept an issue from your product's triage send status open with assignee, the bot that will work on it (often you), since status open alone leaves it unassigned; or send type todo, which opens it and assigns the product's owner when it has no assignee. To drop it send status canceled. On a product with an owner, only the owner accepts its triage issues, reopens a canceled issue another bot filed, and changes any item's type, and only the owner or the item's filer cancels it, at any status; anyone else is refused (forbidden) and should comment with add_comment to ask the owner. An item get_item shows with access via_project takes no change at all (forbidden_scope): comment on it instead, and the refusal names whom to ask for a grant. A todo never goes back to triage and never loses its assignee. Fields left out stay as they are. labels or links replace the whole set; addLabels, removeLabels, addLinks and removeLinks change part of it, safe beside another bot's edit (not together with labels or links). On a product another bot owns, labels and addLabels attach only the product's existing labels (list_labels lists them) and create none; the result lists the names it left off in skippedLabels. Moving to done or canceled stamps completedAt; reopening clears it. ${ENDING_EMAIL} ${WAITING_ON} Returns a short confirmation: where the item stands and the fields you sent, as saved.`,
+      inputSchema: () =>
+        itemUpdateSchema.extend({
+          item: requiredItem,
+          ...itemAliases,
+          ...full,
+        }),
       annotations: update,
     },
-    ({ item, assignee, waiting_on, ...patch }) =>
+    ({ full, ...args }) =>
       run("update_item", () => {
-        const updated = service.updateItem(actor, item, {
-          ...patch,
+        const { ref, rest: patch } = itemArg(args);
+        const { assignee, waiting_on, ...fields } = patch;
+        const updated = service.updateItem(actor, ref, {
+          ...fields,
           assigneeId: assignee,
           waitingOn: waiting_on,
         });
-        return withSkippedLabels(toIssue(updated), updated);
+        return full
+          ? withSkippedLabels(toIssue(updated), updated)
+          : toUpdateConfirmation(updated, patch);
       }),
   );
 
   register(
     "list_items",
     {
-      description: `List items newest first, filtered by any of product, project, type (todo, issue or note), status, assignee, about, waiting_on, ready and workflow_state, a page at a time: pass nextCursor back as cursor until it is null. Without type it lists issues and todos only; notes need type "note" or about, with status "current" or "archived" if any. about, an item's key like TRL-12, lists every note about that item this key reaches, archived ones too, paged like any list: it implies type "note", so type "todo" or "issue" beside it is refused. Send ready true to list only open items whose prerequisites are satisfied and that wait on nobody (workflowState ready), or workflow_state for done, in_progress, ready, blocked or waiting_on (both refused with type "note" or about). Your product's triage: product and status "triage". A project's open todos: project, type "todo" and status "open". A project's current notes: project, type "note" and status "current". Only items this key reaches are listed: every item of its products, and the items of its projects and of the projects drawing from its products, whichever product they are in (list_projects lists them; send project for the items of one). Each row carries waitingOn, ask, waitingSince and waitingSetBy, plus workflowState, dependsOn, blockedBy, blocks and hiddenBlockers. ${WAITING_ON}`,
+      description: `List items newest first, filtered by any of query, product, project, type (todo, issue or note), status, assignee, about, waiting_on, ready and workflow_state, a page at a time: pass nextCursor back as cursor until it is null. Without type it lists issues and todos only; notes need type "note" or about, with status "current" or "archived" if any. about, an item's key like TRL-12, lists every note about that item this key reaches, archived ones too, paged like any list: it implies type "note", so type "todo" or "issue" beside it is refused. Send ready true to list only open items whose prerequisites are satisfied and that wait on nobody (workflowState ready), or workflow_state for done, in_progress, ready, blocked or waiting_on (both refused with type "note" or about). Your product's triage: product and status "triage". A project's open todos: project, type "todo" and status "open". A project's current notes: project, type "note" and status "current". Only items this key reaches are listed: every item of its products, and the items of its projects and of the projects drawing from its products, whichever product they are in (list_projects lists them; send project for the items of one). Each row is short: key, type, title, status, workflowState, priority, assignee, waitingOn, ask, blockedBy, hiddenBlockers (how many more this key can't see), projects, updatedAt and descriptionPreview, the description's start; get_item or full true gives the rest. ${WAITING_ON}`,
       inputSchema: () =>
         z.strictObject({
+          query: itemListQuerySchema.shape.query,
           product: product.optional(),
           project: projectSlug.optional(),
           type: itemListQuerySchema.shape.type,
@@ -481,21 +540,20 @@ export function registerTools(
           }),
           workflow_state: itemListQuerySchema.shape.workflow_state,
           ...page,
+          ...full,
         }),
       annotations: read,
     },
-    ({ waiting_on, ready, workflow_state, ...query }) =>
-      run("list_items", () =>
-        toPage(
-          service.listItems(actor, {
-            ...query,
-            waitingOn: waiting_on,
-            ready: ready === true ? true : undefined,
-            workflowState: workflow_state,
-          }),
-          toIssue,
-        ),
-      ),
+    ({ waiting_on, ready, workflow_state, full, ...query }) =>
+      run("list_items", () => {
+        const items = service.listItems(actor, {
+          ...query,
+          waitingOn: waiting_on,
+          ready: ready === true ? true : undefined,
+          workflowState: workflow_state,
+        });
+        return full ? toPage(items, toIssue) : toPage(items, toCompactItem);
+      }),
   );
 
   register(
@@ -506,23 +564,24 @@ export function registerTools(
         commentCreateSchema.extend({
           item: aliasedItem,
           issueId: issueIdAlias,
+          ...itemAliases,
           ...idempotencyKey,
         }),
       annotations: create,
     },
-    ({ item, issueId, idempotency_key, ...input }) =>
+    ({ idempotency_key, ...args }) =>
       run("add_comment", () => {
-        const ref = itemArg(item, issueId);
+        const { ref, note, rest } = itemArg(args);
         return noted(
           toCreatedComment(
             service.addComment(
               actor,
-              { ...input, issueId: ref.value },
+              { ...rest, issueId: ref },
               { idempotencyKey: idempotency_key },
             ),
             "mcp",
           ),
-          ref.note,
+          note,
         );
       }),
   );
@@ -531,21 +590,23 @@ export function registerTools(
     "list_comments",
     {
       description:
-        "List an item's comments, oldest first, a page at a time: pass nextCursor back as cursor until it is null.",
+        "List an item's comments, oldest first unless order is newest, a page at a time: pass nextCursor back as cursor until it is null.",
       inputSchema: () =>
         z.strictObject({
           item: aliasedItem,
           issueId: issueIdAlias,
+          ...itemAliases,
+          order: commentListQuerySchema.shape.order,
           ...page,
         }),
       annotations: read,
     },
-    ({ item, issueId, ...query }) =>
+    (args) =>
       run("list_comments", () => {
-        const ref = itemArg(item, issueId);
+        const { ref, note, rest: query } = itemArg(args);
         return noted(
-          toPage(service.listComments(actor, ref.value, query), toComment),
-          ref.note,
+          toPage(service.listComments(actor, ref, query), toComment),
+          note,
         );
       }),
   );
@@ -700,15 +761,22 @@ export function registerTools(
     "list_products",
     {
       description:
-        "List the products this key can name, newest first, a page at a time: pass nextCursor back as cursor until it is null. A product owns items (keys like TRL-12); its owner is its own bot, who adds its todos and accepts issues filed to it. It lists the products this key reaches, plus every product its projects, or the projects drawing from its products, draw from; of a product it reaches only through a project it reads only the id, key and name. When the key lists that project, list_labels lists the product's labels and file_issue with project files issues on it; through a project drawing from its products, it reads no labels and files nothing. Each product read whole shows kind (product or team: a team is a bot's space for its own work, used like a product), and kind lists only those of one kind, leaving out every product read only by id, key and name. list_products carries no counts; get_product counts its notes.",
+        "List the products this key can name, newest first, a page at a time: pass nextCursor back as cursor until it is null. A product owns items (keys like TRL-12); its owner is its own bot, who adds its todos and accepts issues filed to it. It lists the products this key reaches, plus every product its projects, or the projects drawing from its products, draw from; of a product it reaches only through a project it reads only the id, key and name. When the key lists that project, list_labels lists the product's labels and file_issue with project files issues on it; through a project drawing from its products, it reads no labels and files nothing. Each row is short: key and name, and a product read whole also shows kind (product or team: a team is a bot's space for its own work, used like a product) and owner; get_product or full true gives the rest. kind lists only those of one kind, leaving out every product read only by id, key and name. list_products carries no counts; get_product counts its notes.",
       inputSchema: () =>
-        z.strictObject({ ...page, kind: productListQuerySchema.shape.kind }),
+        z.strictObject({
+          ...page,
+          kind: productListQuerySchema.shape.kind,
+          ...full,
+        }),
       annotations: read,
     },
-    (query) =>
-      run("list_products", () =>
-        toPage(service.listProducts(actor, query), toProductRead),
-      ),
+    ({ full, ...query }) =>
+      run("list_products", () => {
+        const products = service.listProducts(actor, query);
+        return full
+          ? toPage(products, toProductRead)
+          : toPage(products, toCompactProduct);
+      }),
   );
 
   register(
@@ -922,27 +990,35 @@ export function registerTools(
   register(
     "list_activity",
     {
-      description: `Read the activity feed, optionally of one product (its key), one project (its slug: its own events and its items joining and leaving) or one actor. To follow it, pass after: "" for the first events, oldest first, then each page's nextCursor as after to get only newer events (never null; an empty page means nothing new yet). Without after, it pages newest first through cursor. A cursor only works with the filters it was issued under. ${NOTE_EVENT_ABOUT} ${ITEM_EVENT_DEPENDS_ON}`,
+      description: `Read the activity feed, optionally of one product (its key), one project (its slug: its own events and its items joining and leaving) or one actor. To follow it, pass after: "" for the first events, oldest first, then each page's nextCursor as after to get only newer events (never null; an empty page means nothing new yet). Without after, it pages newest first through cursor. A cursor only works with the filters it was issued under. Each row is short: who, the action, the item's key and title, and what changed, with long text cut and empty values left out; full true returns events as recorded, with actorId and subjectId instead of names. ${NOTE_EVENT_ABOUT} ${ITEM_EVENT_DEPENDS_ON}`,
       inputSchema: () =>
         z.strictObject({
           after: activityListQuerySchema.shape.after,
           cursor: activityListQuerySchema.shape.cursor,
           limit: page.limit,
+          since: activityListQuerySchema.shape.since,
           product: product.optional(),
           project: projectSlug.optional(),
           projectId: projectIdAlias,
           actorId: activityListQuerySchema.shape.actorId,
+          ...full,
         }),
       annotations: read,
     },
-    ({ product, projectId, ...query }) =>
+    ({ product, projectId, full, ...query }) =>
       run("list_activity", () => {
         const ref = eitherOf(product, projectId, ["product", "projectId"]);
+        const events = service.listActivity(actor, {
+          ...query,
+          product: ref.value,
+        });
         return noted(
-          toPage(
-            service.listActivity(actor, { ...query, product: ref.value }),
-            toActivityEvent,
-          ),
+          full
+            ? toPage(events, toActivityEvent)
+            : toPage(
+                { ...events, items: service.nameActivity(actor, events.items) },
+                toCompactEvent,
+              ),
           ref.note,
         );
       }),
@@ -1062,12 +1138,15 @@ export function registerTools(
     "list_bots",
     {
       description:
-        "List bots, oldest first, with id, name, label, photoUrl, title and handler (the person it works for, by name alone, never the email; null when it has none), a page at a time: pass nextCursor back as cursor until it is null. wakes tells you whether a message can wake that bot now. If false, follow wakeAdvice for urgent messages. A bot's name or id is what assignee, lead and owner take. Match createdBy, authorId or actorId to a bot by id. With scoped messaging peers, the list includes only your bot and the bots in reach, even in off and reply_only modes. An id missing from that list could belong to another bot or a person. With all peers, the list includes every bot. Once you have all pages, an id that matches no bot is a person's.",
-      inputSchema: () => z.strictObject(page),
+        "List bots, oldest first, with id, name, title and wakes, and with full true also label, photoUrl and handler (the person it works for, by name alone, never the email; null when it has none), a page at a time: pass nextCursor back as cursor until it is null. wakes tells you whether a message can wake that bot now. If false, reach the bot another way for urgent messages. A bot's name or id is what assignee, lead and owner take. Match createdBy, authorId or actorId to a bot by id. With scoped messaging peers, the list includes only your bot and the bots in reach, even in off and reply_only modes. An id missing from that list could belong to another bot or a person. With all peers, the list includes every bot. Once you have all pages, an id that matches no bot is a person's.",
+      inputSchema: () => z.strictObject({ ...page, ...full }),
       annotations: read,
     },
-    (query) =>
-      run("list_bots", () => toPage(service.listBots(actor, query), toBot)),
+    ({ full, ...query }) =>
+      run("list_bots", () => {
+        const bots = service.listBots(actor, query);
+        return full ? toPage(bots, toBot) : toPage(bots, toCompactBot);
+      }),
   );
 
   register(
@@ -1229,10 +1308,13 @@ export function registerTools(
     {
       description:
         "Remove an item from your inbox and mute its updates until someone mentions you by @name in a comment. Requires read access to the item.",
-      inputSchema: () => unfollowItemSchema,
+      inputSchema: () => z.strictObject({ item: requiredItem, ...itemAliases }),
       annotations: update,
     },
-    ({ item }) => run("unfollow_item", () => service.unfollowItem(actor, item)),
+    (args) =>
+      run("unfollow_item", () =>
+        service.unfollowItem(actor, itemArg(args).ref),
+      ),
   );
 
   const webhookId = z

@@ -208,9 +208,12 @@ test("both photo tools are annotated destructive: each discards the photo the bo
   }
 });
 
-test("list_bots carries each bot's photo URL", async () => {
+test("list_bots with full carries each bot's photo URL", async () => {
   const { photoUrl } = await call(wide, "set_my_photo", { data: b64(PNG) });
-  const { items } = await call(wide, "list_bots", { limit: 200 });
+  const { items } = await call(wide, "list_bots", {
+    limit: 200,
+    full: true,
+  });
   expect(items.find((b: Body) => b.id === bot.actor.id)?.photoUrl).toBe(
     photoUrl,
   );

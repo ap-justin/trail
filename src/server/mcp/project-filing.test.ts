@@ -220,7 +220,10 @@ describe("reads from a key scoped to project recon", () => {
   });
 
   test("list_activity shows the project's items and none outside it", async () => {
-    const feed = await call(alpha, "list_activity", { limit: 200 });
+    const feed = await call(alpha, "list_activity", {
+      limit: 200,
+      full: true,
+    });
     expect(feed.items.map((e: Body) => e.action)).toContain(
       "project.item_added",
     );
@@ -228,7 +231,9 @@ describe("reads from a key scoped to project recon", () => {
       events.items.some((e: Body) => JSON.stringify(e).includes(btaOutId));
     expect(seen(feed)).toBe(false);
     // the same read finds them for a key that reaches them
-    expect(seen(await call(wide, "list_activity", { limit: 200 }))).toBe(true);
+    expect(
+      seen(await call(wide, "list_activity", { limit: 200, full: true })),
+    ).toBe(true);
     expect(
       await callError(alpha, "list_activity", { product: "CTX" }),
     ).toContain("not_found");

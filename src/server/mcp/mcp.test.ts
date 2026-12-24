@@ -199,8 +199,8 @@ test("product tools create, get, list and update as the key's bot; a retried cre
   });
   const listed = await call(client, "list_products", { limit: 200 });
   expect(
-    listed.items.filter((p: Body) => p.key === "MCP").map((p: Body) => p.id),
-  ).toEqual([created.id]);
+    listed.items.filter((p: Body) => p.key === "MCP").map((p: Body) => p.name),
+  ).toEqual([created.name]);
   expect(
     await call(client, "update_product", {
       product: "MCP",
@@ -272,6 +272,7 @@ test("issue tools file, read, list and update an issue with its fields, labels a
     item: "mci-1",
     status: "done",
     labels: ["api", "shipped"],
+    full: true,
   });
   expect(done).toMatchObject({
     status: "done",
@@ -350,7 +351,7 @@ test("list_activity resumes after a cursor and refuses it under other filters", 
     after: start.nextCursor,
     product: project.id,
   });
-  expect(resumed.items.map((e: Body) => e.payload.title)).toEqual(["two"]);
+  expect(resumed.items.map((e: Body) => e.item.title)).toEqual(["two"]);
 
   expect(
     await callError(client, "list_activity", { after: start.nextCursor }),
@@ -395,7 +396,12 @@ test("a retried create on the other create tools returns the first and writes no
     idempotency_key: id,
   });
   const creates: [string, Body, string, Body][] = [
-    ["add_todo", issues("r-issue"), "list_items", { product: "MCR" }],
+    [
+      "add_todo",
+      issues("r-issue"),
+      "list_items",
+      { product: "MCR", full: true },
+    ],
     [
       "create_label",
       { product: "MCR", name: "Retry", idempotency_key: "r-label" },
@@ -592,7 +598,11 @@ test("whoami answers the key's bot and list_bots pages every bot with id, name, 
   const items: Body[] = [];
   let cursor: string | undefined;
   do {
-    const page = await call(client, "list_bots", { cursor, limit: 2 });
+    const page = await call(client, "list_bots", {
+      cursor,
+      limit: 2,
+      full: true,
+    });
     items.push(...page.items);
     cursor = page.nextCursor ?? undefined;
   } while (cursor);
@@ -832,7 +842,11 @@ test("update_item on an imported item, status change included, leaves sourceStat
     issues: [reviewIssue],
   });
   expect(
-    await call(client, "update_item", { item: "MSE-1", status: "done" }),
+    await call(client, "update_item", {
+      item: "MSE-1",
+      status: "done",
+      full: true,
+    }),
   ).toMatchObject({ status: "done", sourceStatus: "In Review" });
   expect(await call(client, "get_item", { item: "MSE-1" })).toMatchObject({
     status: "done",
@@ -856,8 +870,13 @@ test("update_item and import_project are attributed in the feed to the bot whose
   });
 
   const feed = async (product: string) =>
-    (await call(editorClient, "list_activity", { product, limit: 200 }))
-      .items as Body[];
+    (
+      await call(editorClient, "list_activity", {
+        product,
+        limit: 200,
+        full: true,
+      })
+    ).items as Body[];
   const actorsOf = (items: Body[], action: string) =>
     items.filter((e) => e.action === action).map((e) => e.actorId);
   expect(actorsOf(await feed("MCT"), "issue.created")).toEqual([
@@ -894,9 +913,9 @@ test("a create sent over REST and retried over MCP with the same idempotency key
   expect(retried.id).toBe(first.id);
   expect(
     (await call(client, "list_items", { product: "MXT" })).items.map(
-      (i: Body) => i.id,
+      (i: Body) => i.key,
     ),
-  ).toEqual([first.id]);
+  ).toEqual([first.key]);
 });
 
 test("update_item edits part of the label and link sets over MCP, and refuses a full replace beside an add or remove", async () => {

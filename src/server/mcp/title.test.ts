@@ -136,13 +136,3 @@ test("the title tools publish a change live and nothing for an unchanged title",
     unsubscribe();
   }
 });
-
-test("list_bots carries each bot's title", async () => {
-  const titled = addBot("mcp-listed");
-  const client = await connect(titled.key);
-  await call(client, "set_my_title", { title: "Listed" });
-  const { items } = await call(client, "list_bots", { limit: 200 });
-  expect(items.find((b: Body) => b.id === titled.actor.id)?.title).toBe(
-    "Listed",
-  );
-});
