@@ -25,6 +25,7 @@ export const activeWorkflowStates = [
   "ready",
   "blocked",
   "waiting_on",
+  "parked",
 ] as const;
 export type ActiveWorkflowState = (typeof activeWorkflowStates)[number];
 
@@ -42,6 +43,7 @@ export type WorkflowCounts = {
   ready: number;
   blocked: number;
   waitingOn: number;
+  parked: number;
 };
 
 export type DependencyRef = {
@@ -92,6 +94,8 @@ export type ProjectWorkflowStep = {
   ask: string | null;
   waitingSince: string | null;
   choices: string[] | null;
+  parkedUntil: string | null;
+  parkedReason: string | null;
   dependsOn: string[];
   blockedBy: WorkflowBlockerRef[];
   hiddenBlockers: number;
@@ -125,18 +129,21 @@ export const emptyWorkflowCounts = (): WorkflowCounts => ({
   ready: 0,
   blocked: 0,
   waitingOn: 0,
+  parked: 0,
 });
 
 /**
- * Derives an item's live workflow state from its status, human wait, and
- * unfinished blocker count. Notes are not executable work and return `null`.
- * Across in-scope items (`open`, `in_progress`, `done`), the five active states
- * form an exact partition (`done + inProgress + ready + blocked + waitingOn === inScope`).
+ * Derives an item's live workflow state from its status, human wait, parked
+ * date and unfinished blocker count. Notes are not executable work and return
+ * `null`. Across in-scope items (`open`, `in_progress`, `done`), the six active
+ * states form an exact partition
+ * (`done + inProgress + ready + blocked + waitingOn + parked === inScope`).
  */
 export function deriveWorkflowState(input: {
   type: IssueType;
   status: IssueStatus;
   waitingOn: string | null;
+  parkedUntil: Date | null;
   unfinishedBlockerCount: number;
 }): ItemWorkflowState | null {
   if (input.type === "note") return null;
@@ -144,6 +151,7 @@ export function deriveWorkflowState(input: {
   if (input.status === "canceled") return "canceled";
   if (input.status === "triage") return "triage";
   if (input.waitingOn !== null) return "waiting_on";
+  if (input.parkedUntil !== null) return "parked";
   if (input.unfinishedBlockerCount > 0) return "blocked";
   if (input.status === "in_progress") return "in_progress";
   return "ready";
@@ -212,6 +220,8 @@ export type WorkflowNodeInput = {
   ask: string | null;
   waitingSince: Date | null;
   choices: string[] | null;
+  parkedUntil: Date | null;
+  parkedReason: string | null;
   position: number | null;
   joinedAt: Date;
 };
@@ -340,6 +350,7 @@ export function buildProjectWorkflow(
       type: n.type,
       status: n.status,
       waitingOn: n.waitingOn,
+      parkedUntil: n.parkedUntil,
       unfinishedBlockerCount: unfinished.length,
     }) as ActiveWorkflowState;
 
@@ -347,6 +358,7 @@ export function buildProjectWorkflow(
     else if (workflowState === "in_progress") counts.inProgress += 1;
     else if (workflowState === "ready") counts.ready += 1;
     else if (workflowState === "blocked") counts.blocked += 1;
+    else if (workflowState === "parked") counts.parked += 1;
     else counts.waitingOn += 1;
 
     return {
@@ -366,6 +378,8 @@ export function buildProjectWorkflow(
       ask: n.ask,
       waitingSince: n.waitingSince?.toISOString() ?? null,
       choices: n.choices,
+      parkedUntil: n.parkedUntil?.toISOString() ?? null,
+      parkedReason: n.parkedReason,
       dependsOn,
       blockedBy,
       hiddenBlockers,
@@ -378,8 +392,8 @@ export function buildProjectWorkflow(
 
 /**
  * The ids of these items with an unfinished prerequisite, whether or not the
- * caller sees it, in one query. An item whose status or wait decides its
- * workflow state alone is left out.
+ * caller sees it, in one query. An item whose status, wait or parked date
+ * decides its workflow state alone is left out.
  */
 export function blockedAmong(
   db: Tx | Db,
@@ -387,6 +401,7 @@ export function blockedAmong(
     id: string;
     status: IssueStatus;
     waitingOn: string | null;
+    parkedUntil: Date | null;
   }[],
 ): Set<string> {
   const ids = new Set(
@@ -394,7 +409,8 @@ export function blockedAmong(
       .filter(
         (i) =>
           (i.status === "open" || i.status === "in_progress") &&
-          i.waitingOn === null,
+          i.waitingOn === null &&
+          i.parkedUntil === null,
       )
       .map((i) => i.id),
   );
@@ -434,6 +450,7 @@ export function projectWorkflowCounts(
       type: issue.type,
       status: issue.status,
       waitingOn: issue.waitingOn,
+      parkedUntil: issue.parkedUntil,
     })
     .from(projectItem)
     .innerJoin(issue, eq(issue.id, projectItem.issueId))
@@ -459,6 +476,7 @@ export function projectWorkflowCounts(
       type: r.type,
       status: r.status,
       waitingOn: r.waitingOn,
+      parkedUntil: r.parkedUntil,
       unfinishedBlockerCount: blockedIds.has(r.issueId) ? 1 : 0,
     });
     if (state === "done") counts.done += 1;
@@ -466,6 +484,7 @@ export function projectWorkflowCounts(
     else if (state === "ready") counts.ready += 1;
     else if (state === "blocked") counts.blocked += 1;
     else if (state === "waiting_on") counts.waitingOn += 1;
+    else if (state === "parked") counts.parked += 1;
     result.set(r.projectId, counts);
   }
   return result;
@@ -478,6 +497,7 @@ const refColumns = {
   type: issue.type,
   status: issue.status,
   waitingOn: issue.waitingOn,
+  parkedUntil: issue.parkedUntil,
   product: product.key,
 };
 
@@ -552,6 +572,7 @@ export function dependenciesOf(
       type: r.type,
       status: r.status,
       waitingOn: r.waitingOn,
+      parkedUntil: r.parkedUntil,
       unfinishedBlockerCount: blocked.has(id) ? 1 : 0,
     }) as ItemWorkflowState,
   });
@@ -593,6 +614,8 @@ export function projectWorkflow(
       ask: issue.ask,
       waitingSince: issue.waitingSince,
       choices: issue.choices,
+      parkedUntil: issue.parkedUntil,
+      parkedReason: issue.parkedReason,
       position: projectItem.position,
       joinedAt: projectItem.createdAt,
     })

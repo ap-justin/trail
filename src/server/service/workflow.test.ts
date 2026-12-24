@@ -14,6 +14,7 @@ describe("deriveWorkflowState", () => {
         type: "note",
         status: "current",
         waitingOn: null,
+        parkedUntil: null,
         unfinishedBlockerCount: 0,
       }),
     ).toBeNull();
@@ -22,6 +23,7 @@ describe("deriveWorkflowState", () => {
         type: "note",
         status: "archived",
         waitingOn: null,
+        parkedUntil: null,
         unfinishedBlockerCount: 2,
       }),
     ).toBeNull();
@@ -33,6 +35,7 @@ describe("deriveWorkflowState", () => {
         type: "todo",
         status: "done",
         waitingOn: null,
+        parkedUntil: null,
         unfinishedBlockerCount: 1,
       }),
     ).toBe("done");
@@ -41,6 +44,7 @@ describe("deriveWorkflowState", () => {
         type: "issue",
         status: "canceled",
         waitingOn: null,
+        parkedUntil: null,
         unfinishedBlockerCount: 1,
       }),
     ).toBe("canceled");
@@ -49,6 +53,7 @@ describe("deriveWorkflowState", () => {
         type: "issue",
         status: "triage",
         waitingOn: "Justin",
+        parkedUntil: null,
         unfinishedBlockerCount: 1,
       }),
     ).toBe("triage");
@@ -60,6 +65,7 @@ describe("deriveWorkflowState", () => {
         type: "todo",
         status: "in_progress",
         waitingOn: "Justin",
+        parkedUntil: null,
         unfinishedBlockerCount: 1,
       }),
     ).toBe("waiting_on");
@@ -68,6 +74,7 @@ describe("deriveWorkflowState", () => {
         type: "todo",
         status: "open",
         waitingOn: "Justin",
+        parkedUntil: null,
         unfinishedBlockerCount: 0,
       }),
     ).toBe("waiting_on");
@@ -76,6 +83,7 @@ describe("deriveWorkflowState", () => {
         type: "todo",
         status: "open",
         waitingOn: null,
+        parkedUntil: null,
         unfinishedBlockerCount: 1,
       }),
     ).toBe("blocked");
@@ -84,6 +92,7 @@ describe("deriveWorkflowState", () => {
         type: "todo",
         status: "in_progress",
         waitingOn: null,
+        parkedUntil: null,
         unfinishedBlockerCount: 1,
       }),
     ).toBe("blocked");
@@ -92,6 +101,7 @@ describe("deriveWorkflowState", () => {
         type: "todo",
         status: "in_progress",
         waitingOn: null,
+        parkedUntil: null,
         unfinishedBlockerCount: 0,
       }),
     ).toBe("in_progress");
@@ -100,9 +110,30 @@ describe("deriveWorkflowState", () => {
         type: "todo",
         status: "open",
         waitingOn: null,
+        parkedUntil: null,
         unfinishedBlockerCount: 0,
       }),
     ).toBe("ready");
+  });
+
+  test("puts parked after waiting_on, and before blocked, in_progress and ready", () => {
+    const parked = {
+      type: "todo",
+      status: "open",
+      waitingOn: null,
+      parkedUntil: new Date("2026-12-26T09:00:00.000Z"),
+      unfinishedBlockerCount: 0,
+    } as const;
+    expect(deriveWorkflowState(parked)).toBe("parked");
+    expect(deriveWorkflowState({ ...parked, unfinishedBlockerCount: 1 })).toBe(
+      "parked",
+    );
+    expect(deriveWorkflowState({ ...parked, status: "in_progress" })).toBe(
+      "parked",
+    );
+    expect(deriveWorkflowState({ ...parked, waitingOn: "Justin" })).toBe(
+      "waiting_on",
+    );
   });
 });
 
@@ -169,6 +200,8 @@ describe("buildProjectWorkflow", () => {
     ask: null,
     waitingSince: null,
     choices: null,
+    parkedUntil: null,
+    parkedReason: null,
     position: Number(id),
     joinedAt: new Date(1000 * Number(id)),
     ...overrides,
@@ -235,6 +268,7 @@ describe("buildProjectWorkflow", () => {
       inProgress: 1,
       ready: 1,
       blocked: 1,
+      parked: 0,
       waitingOn: 1,
     });
     expect(
@@ -315,6 +349,7 @@ describe("buildProjectWorkflow", () => {
       inProgress: 0,
       ready: 1,
       blocked: 1,
+      parked: 0,
       waitingOn: 0,
     });
     expect(wf.steps[0]?.workflowState).toBe("blocked");

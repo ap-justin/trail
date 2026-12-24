@@ -1,6 +1,7 @@
 import {
   ChevronDownIcon,
   ChevronUpIcon,
+  CirclePauseIcon,
   FolderIcon,
   GitMergeIcon,
   GitPullRequestClosedIcon,
@@ -52,6 +53,7 @@ import {
   dayKey,
   formatAbsolute,
   formatDay,
+  formatUntil,
   formatWaitedLong,
 } from "@/lib/time";
 import { type Answers, noticesOf } from "@/lib/use-answer-ask";
@@ -245,7 +247,7 @@ function WaitingCallout({
         <AnswerNotice
           ref={noticeRef}
           notices={notices}
-          className="mx-3 mt-1.5 lg:-mx-1 lg:mt-4"
+          className="mx-3 mt-1.5 max-lg:mb-2 lg:-mx-1 lg:mt-4"
         />
       )}
     </>
@@ -330,6 +332,44 @@ function Result({ issue }: { issue: WebItemView }) {
       </p>
       <p className="wrap-anywhere whitespace-pre-wrap">
         <LinkedText>{issue.result}</LinkedText>
+      </p>
+    </section>
+  );
+}
+
+/**
+ * When a parked item comes back, under the title: the time, the full reason, then the bot
+ * that parked it. It stays while the item also waits on someone, below that ask.
+ */
+function ParkedCallout({ issue }: { issue: WebItemView }) {
+  const untilId = useId();
+  const { parkedUntil, parkedReason, parkedBy } = issue;
+  if (!parkedUntil || !parkedReason || !parkedBy) return null;
+  return (
+    <section
+      aria-labelledby={untilId}
+      className={cn(
+        "mx-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 rounded-xl bg-muted px-3 py-2.5 lg:mx-0 lg:mt-4",
+        // apart from the waiting callout above it
+        issue.waitingOn !== null && "mt-2",
+      )}
+    >
+      <span className="row-span-3 flex h-lh items-center self-start">
+        <CirclePauseIcon
+          aria-hidden="true"
+          className="size-4 text-muted-foreground"
+        />
+      </span>
+      <p id={untilId} className="font-medium break-words">
+        Parked until{" "}
+        <time dateTime={parkedUntil}>
+          {formatUntil(parkedUntil, new Date())}
+        </time>
+      </p>
+      <p className="break-words">{parkedReason}</p>
+      <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+        <ActorAvatar actor={parkedBy} size="xs" />
+        <span className="min-w-0 wrap-anywhere">Parked by {parkedBy.name}</span>
       </p>
     </section>
   );
@@ -1306,17 +1346,18 @@ export function IssueView(props: IssueViewProps) {
   }
   const data = issue.data;
   return (
-    <div className="flex flex-col lg:grid lg:grid-cols-[minmax(0,--spacing(190))_--spacing(70)] lg:grid-rows-[auto_auto_auto_auto_auto_1fr] lg:gap-x-12 lg:px-8 lg:py-6">
+    <div className="flex flex-col lg:grid lg:grid-cols-[minmax(0,--spacing(190))_--spacing(70)] lg:grid-rows-[auto_auto_auto_auto_auto_auto_1fr] lg:gap-x-12 lg:px-8 lg:py-6">
       <Header issue={data} />
       <WaitingCallout issue={data} answers={props.answers} />
       <Result issue={data} />
+      <ParkedCallout issue={data} />
       {data.description.trim() !== "" && (
         <Markdown className="px-4 py-3.5 lg:mt-4 lg:p-0">
           {data.description}
         </Markdown>
       )}
       <ItemDependencies item={data} className="px-4 py-3.5 lg:mt-5.5 lg:p-0" />
-      <aside className="lg:col-start-2 lg:row-span-6 lg:row-start-1">
+      <aside className="lg:col-start-2 lg:row-span-7 lg:row-start-1">
         <Properties issue={data} />
         <Links links={data.links} />
         <ItemRefs heading="About" items={data.about} />

@@ -10,6 +10,7 @@ import {
   isNotNull,
   isNull,
   lt,
+  lte,
   notInArray,
   type SQL,
   sql,
@@ -119,6 +120,7 @@ import {
 } from "./progress.js";
 import type { Tx } from "./tx.js";
 import {
+  checkParkedUntil,
   completedAtOf,
   foldAscii,
   ITEM_NOTES_MAX,
@@ -139,6 +141,7 @@ import {
   validHealth,
   validLabelNames,
   validLinks,
+  validParkedReason,
   validPriority,
   validProductKey,
   validRepoUrl,
@@ -527,6 +530,10 @@ export type IssuePatch = {
   choices?: string[];
   /** how the item ended, on one that is or becomes done or canceled; null clears it */
   result?: string | null;
+  /** an ISO time: the item can't go on before it; set with `parkedReason`, and null unparks it */
+  parkedUntil?: string | null;
+  /** why it can't; alone, it replaces the reason of an item already parked */
+  parkedReason?: string;
 };
 export type CommentInput = {
   issueId: string;
@@ -594,7 +601,7 @@ export type ItemQuery = PageQuery & {
   about?: string;
   /** a name: the items waiting on it, matched trimmed and ignoring the case of A-Z */
   waitingOn?: string;
-  /** when true, only items in workflowState ready (open, unblocked, not waiting_on) */
+  /** when true, only items in workflowState ready (open, unblocked, not waiting_on, not parked) */
   ready?: boolean;
   /** filter by derived active workflow state */
   workflowState?: ActiveWorkflowState;
@@ -691,6 +698,8 @@ type Write<T> = {
   event: NewEvent | NewEvent[] | null;
   /** The product whose workflow the write moved, for one its events may not show. */
   workflow?: WorkflowNotice;
+  /** The bot whose ask the write's comment answers: by then the item's row no longer names it. */
+  askedBy?: string | null;
 };
 
 // a product key, a dash and the issue's number: TRL-12
@@ -976,6 +985,103 @@ const waitChanges = (row: Wait, wait: Wait): Record<string, Change> => ({
   ...((row.choices ?? wait.choices) !== null && {
     choices: { from: row.choices, to: wait.choices },
   }),
+});
+
+/** When an item can go on, why not before, and the bot that parked it: all three, or all null. */
+type Park = Pick<IssueRow, "parkedUntil" | "parkedReason" | "parkedBy">;
+type ParkSent = { parkedUntil?: Date | null; parkedReason?: string };
+
+const NOT_PARKED: Park = {
+  parkedUntil: null,
+  parkedReason: null,
+  parkedBy: null,
+};
+
+/** Only work still to do is parked; the issue_parked_status_check CHECK holds the same. */
+const canPark = (type: IssueType, status: IssueStatus) =>
+  type !== "note" && (status === "open" || status === "in_progress");
+
+/** parked_until and parked_reason as sent, checked before any item is read: a time needs a reason, and a null goes alone. */
+function parkRequested(
+  patch: Pick<IssuePatch, "parkedUntil" | "parkedReason">,
+): ParkSent {
+  if (patch.parkedUntil === null && patch.parkedReason !== undefined) {
+    throw new ValidationError(
+      "parked_until null unparks the item and clears the reason, so send it alone: leave parked_reason out to unpark, or send parked_until with a time to park it",
+    );
+  }
+  if (
+    typeof patch.parkedUntil === "string" &&
+    patch.parkedReason === undefined
+  ) {
+    throw new ValidationError(
+      "parked_until needs a parked_reason: send parked_reason with it, one line on why the item can't go on before then, like The price check runs on Jan 5",
+    );
+  }
+  return {
+    parkedUntil:
+      typeof patch.parkedUntil === "string"
+        ? validTime(patch.parkedUntil, "parked_until")
+        : patch.parkedUntil,
+    parkedReason:
+      patch.parkedReason === undefined
+        ? undefined
+        : validParkedReason(patch.parkedReason),
+  };
+}
+
+/**
+ * The park an update leaves on `row`, undefined when it stays as it is. A time
+ * or a reason sets it, by `setBy`; null, and any type or status that can't be
+ * parked, clear it. The time is checked against `now` here, not as it is
+ * parsed, so a retry sent after it passed still replays.
+ */
+function parkAfter(
+  row: IssueRow,
+  sent: ParkSent,
+  next: {
+    key: string;
+    type: IssueType;
+    status: IssueStatus;
+    setBy: string;
+    now: Date;
+  },
+): Park | undefined {
+  const parkable = canPark(next.type, next.status);
+  if (sent.parkedReason === undefined) {
+    const ends = sent.parkedUntil === null || !parkable;
+    return ends && row.parkedUntil !== null ? NOT_PARKED : undefined;
+  }
+  if (!parkable) {
+    throw new ValidationError(
+      next.type === "note"
+        ? `${next.key} ${row.type === "note" ? "is" : "becomes"} a note, and a note is never parked: leave parked_until and parked_reason out`
+        : `${next.key} ${row.status === next.status ? "is" : "becomes"} ${next.status}, and only an open or in_progress item can be parked: ${next.status === "triage" ? "accept it with status open to park it" : "send status open with parked_until and parked_reason to reopen it parked"}`,
+    );
+  }
+  const parkedUntil = sent.parkedUntil ?? row.parkedUntil;
+  if (parkedUntil === null) {
+    throw new ValidationError(
+      `${next.key} isn't parked, so a reason alone has no date to go with: send parked_until with it, like 2027-01-05T09:00:00Z`,
+    );
+  }
+  if (sent.parkedUntil) checkParkedUntil(sent.parkedUntil, next.now);
+  if (
+    parkedUntil.getTime() === row.parkedUntil?.getTime() &&
+    sent.parkedReason === row.parkedReason
+  ) {
+    return undefined;
+  }
+  return { parkedUntil, parkedReason: sent.parkedReason, parkedBy: next.setBy };
+}
+
+/** A park's change entries: until and reason, both, so an event reads what it set or ended. */
+const parkChanges = (row: Park, park: Park): Record<string, Change> => ({
+  parkedUntil: {
+    from: row.parkedUntil?.toISOString() ?? null,
+    to: park.parkedUntil?.toISOString() ?? null,
+  },
+  parkedReason: { from: row.parkedReason, to: park.parkedReason },
 });
 
 /** The fields of `next` whose value differs from `current`, Dates compared by instant. */
@@ -1352,16 +1458,18 @@ export function createService({
   function commit<T>(write: (tx: Tx) => Write<T>): T {
     const { result, events, workflow, notices } = db.transaction(
       (tx) => {
-        const { result, event, workflow } = write(tx);
+        const { result, event, workflow, askedBy } = write(tx);
         const events = event === null ? [] : [event].flat();
         // the inbox holds one entry per bot and item, under its latest notice's id
         const notices = new Map<string, ItemNotice>();
         const told: Told[] = [];
-        const previousAssigneeId = takenFrom(events);
+        const alsoTell = [takenFrom(events), askedBy].filter(
+          (id) => id != null,
+        );
         // one insert per event: each reads max(seq) for its own
         const committed = events.map((e) => {
           const row = tx.insert(activityEvent).values(e).returning().get();
-          const queued = enqueueItemNotices(tx, row, told, previousAssigneeId);
+          const queued = enqueueItemNotices(tx, row, told, alsoTell);
           enqueueDeliveries(tx, row, webhooks.now(), queued.sameItemRecipients);
           for (const { id, recipientId, issueId } of queued.notices) {
             notices.set(`${recipientId} ${issueId}`, { id, recipientId });
@@ -1849,6 +1957,7 @@ export function createService({
           type: row.type,
           status: row.status,
           waitingOn: row.waitingOn,
+          parkedUntil: row.parkedUntil,
           unfinishedBlockerCount: dep.blockedBy.length + dep.hiddenBlockers,
         }),
         ...dep,
@@ -3256,12 +3365,17 @@ export function createService({
       changed.status !== undefined &&
       isClosed(changed.status) &&
       current.waitingOn !== null;
+    const unparks =
+      changed.status !== undefined &&
+      !canPark(current.type, changed.status) &&
+      current.parkedUntil !== null;
     tx.update(issue)
       .set({
         ...changed,
         ...(endsWait && NOT_WAITING),
         // a result tells of the ending it was sent for
         ...(changed.status !== undefined && { result: null }),
+        ...(unparks && NOT_PARKED),
         updatedAt: now,
       })
       .where(eq(issue.id, current.id))
@@ -3548,7 +3662,8 @@ export function createService({
    * note's about, are those the caller reaches, since a replay may come from
    * another key of the bot or after a scope edit; a stored replay from before
    * items carried their product key and projects, or before migration 0023 gave
-   * them filedFor, 0032 choices or 0034 result, is brought to today's shape.
+   * them filedFor, 0032 choices, 0034 result or 0035 the parked fields, is brought to
+   * today's shape.
    */
   function currentShape(
     item: WrittenItem | LegacyStoredItem,
@@ -3570,10 +3685,14 @@ export function createService({
         filedFor: item.filedFor ?? null,
         choices: item.choices ?? null,
         result: item.result ?? null,
+        parkedUntil: item.parkedUntil ?? null,
+        parkedReason: item.parkedReason ?? null,
+        parkedBy: item.parkedBy ?? null,
         workflowState: deriveWorkflowState({
           type: item.type,
           status: item.status,
           waitingOn: item.waitingOn ?? null,
+          parkedUntil: item.parkedUntil ?? null,
           unfinishedBlockerCount: dep.blockedBy.length + dep.hiddenBlockers,
         }),
         ...dep,
@@ -3589,7 +3708,11 @@ export function createService({
       .from(issue)
       .where(eq(issue.id, item.id))
       .get() as { type: IssueType };
-    return hydrateOne(db, { ...stored, productId: projectId, type }, actor);
+    return hydrateOne(
+      db,
+      { ...NOT_WAITING, ...NOT_PARKED, ...stored, productId: projectId, type },
+      actor,
+    );
   }
 
   /** The calling bot's handler, refused when the operator has set none. */
@@ -4900,6 +5023,7 @@ export function createService({
       const waitSent = waitRequested(patch);
       const resultSent =
         patch.result == null ? patch.result : validResult(patch.result);
+      const parkSent = parkRequested(patch);
       const change = (tx: Tx, row: IssueRow): Write<WrittenItem> => {
         const current = hydrateOne(tx, row, actor);
         const type = patch.type ?? row.type;
@@ -5069,6 +5193,13 @@ export function createService({
           setBy: actor.id,
           now,
         });
+        const park = parkAfter(row, parkSent, {
+          key: current.key,
+          type,
+          status: nextStatus,
+          setBy: actor.id,
+          now,
+        });
         const fields = {
           ...next,
           ...(type === "note" && { priority: 0, estimate: null }),
@@ -5085,6 +5216,7 @@ export function createService({
         const changes = {
           ...changesOf<IssueRow>(row, fields),
           ...(wait && waitChanges(row, wait)),
+          ...(park && parkChanges(row, park)),
         };
         // the add and remove forms edit the set read here, under the write lock this transaction holds
         const wantedLabels =
@@ -5161,6 +5293,7 @@ export function createService({
           .set({
             ...fields,
             ...wait,
+            ...park,
             completedAt: completedAtOf(nextStatus, row.completedAt, now),
             updatedAt: now,
           })
@@ -5354,6 +5487,50 @@ export function createService({
               payload: waitChanges(row, NOT_WAITING),
             },
           ],
+          askedBy: row.waitingSetBy,
+        };
+      });
+    },
+
+    /** The ids of the items whose parked time has come by `now`, earliest first. */
+    parksDue(now: Date): string[] {
+      return db
+        .select({ id: issue.id })
+        .from(issue)
+        .where(lte(issue.parkedUntil, now))
+        .orderBy(asc(issue.parkedUntil), asc(issue.id))
+        .all()
+        .map((r) => r.id);
+    },
+
+    /**
+     * Unparks an item whose time has come and tells its assignee, in one write,
+     * so it happens once whatever stops the server around it. Nothing when it was
+     * unparked or parked again since `parksDue` listed it.
+     */
+    endPark(issueId: string, now: Date): void {
+      commit((tx) => {
+        const row = tx
+          .select()
+          .from(issue)
+          .where(and(eq(issue.id, issueId), lte(issue.parkedUntil, now)))
+          .get();
+        if (!row) return { result: undefined, event: null };
+        tx.update(issue)
+          .set({ ...NOT_PARKED, updatedAt: now })
+          .where(eq(issue.id, row.id))
+          .run();
+        return {
+          result: undefined,
+          event: {
+            // set with parkedUntil, by the issue_parked_set_check CHECK
+            actorId: row.parkedBy as string,
+            subjectType: "issue",
+            subjectId: row.id,
+            productId: row.productId,
+            action: "issue.updated",
+            payload: { ...parkChanges(row, NOT_PARKED), due: true },
+          },
         };
       });
     },
@@ -6276,22 +6453,31 @@ export function createService({
               inArray(issue.status, ["open", "in_progress"]),
               isNotNull(issue.waitingOn),
             ) as SQL;
+          case "parked":
+            return and(
+              inArray(issue.status, ["open", "in_progress"]),
+              isNull(issue.waitingOn),
+              isNotNull(issue.parkedUntil),
+            ) as SQL;
           case "blocked":
             return and(
               inArray(issue.status, ["open", "in_progress"]),
               isNull(issue.waitingOn),
+              isNull(issue.parkedUntil),
               hasUnfinishedBlocker,
             ) as SQL;
           case "in_progress":
             return and(
               eq(issue.status, "in_progress"),
               isNull(issue.waitingOn),
+              isNull(issue.parkedUntil),
               sql`not (${hasUnfinishedBlocker})`,
             ) as SQL;
           case "ready":
             return and(
               eq(issue.status, "open"),
               isNull(issue.waitingOn),
+              isNull(issue.parkedUntil),
               sql`not (${hasUnfinishedBlocker})`,
             ) as SQL;
         }

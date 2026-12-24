@@ -54,6 +54,7 @@ const dateFields = new Set([
   "completedAt",
   "readAt",
   "waitingSince",
+  "parkedUntil",
 ]);
 const revive = (key: string, value: unknown) =>
   dateFields.has(key) && typeof value === "string" ? new Date(value) : value;

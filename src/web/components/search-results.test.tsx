@@ -15,6 +15,7 @@ const results = {
       status: "in_progress" as const,
       product: { key: "TRL", name: "trail" },
       waitingOn: null,
+      parkedUntil: null,
       ask: null,
       waitingSince: null,
       choices: null,
@@ -74,6 +75,7 @@ describe("SearchResults", () => {
               status: "open",
               product: { key: "TRL", name: "trail" },
               waitingOn: null,
+              parkedUntil: null,
               ask: null,
               waitingSince: null,
               choices: null,
@@ -96,6 +98,7 @@ describe("SearchResults", () => {
       type: "note" as const,
       product: { key: "TRL", name: "trail" },
       waitingOn: null,
+      parkedUntil: null,
       ask: null,
       waitingSince: null,
       choices: null,
@@ -274,6 +277,7 @@ describe("an item waiting on someone", () => {
       {
         ...base,
         waitingOn: "Justin",
+        parkedUntil: null,
         ask,
         waitingSince: "2026-11-10T12:00:00.000Z",
         choices: null,
@@ -294,6 +298,17 @@ describe("an item waiting on someone", () => {
     expect(within(link).getByText(ask)).toHaveClass("line-clamp-2");
   });
 
+  test("a parked item says so in its row, and until when in the link's name", () => {
+    const year = new Date().getFullYear();
+    const parkedUntil = new Date(year, 11, 26, 9).toISOString();
+    renderItems([{ ...base, parkedUntil }]);
+    const link = itemLink();
+    expect(link).toHaveTextContent("Parked");
+    expect(link).toHaveAccessibleName(
+      "Issue TRL-14 Team access: invite people OLD-187, parked until Dec 26, 09:00",
+    );
+  });
+
   test("a note never shows the marker or an ask, whatever it carries", () => {
     renderItems([
       {
@@ -301,6 +316,7 @@ describe("an item waiting on someone", () => {
         type: "note",
         status: "current",
         waitingOn: "Justin",
+        parkedUntil: null,
         ask,
         waitingSince: "2026-11-10T12:00:00.000Z",
         choices: null,

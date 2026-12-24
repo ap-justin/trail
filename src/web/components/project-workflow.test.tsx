@@ -49,6 +49,7 @@ const waiting = workflowStep({
   title: "Pick the launch day",
   workflowState: "waiting_on",
   waitingOn: "Sam",
+  parkedUntil: null,
   ask: "Choose between the 4th and the 11th",
   waitingSince: "2026-11-27T09:00:00.000Z",
   choices: null,
@@ -115,6 +116,7 @@ function projectOf(
     inProgress: of("in_progress"),
     ready: of("ready"),
     blocked: of("blocked"),
+    parked: of("parked"),
     waitingOn: of("waiting_on"),
   };
   return projectDetail({
@@ -272,6 +274,29 @@ describe("the workflow", () => {
       "Waiting on Sam" + "Choose between the 4th and the 11th",
     );
     expect(row).toHaveTextContent("Unlocks DOC-9, TRL-5");
+  });
+
+  test("a parked step says until when and why, and the state filter finds it", async () => {
+    const parkedUntil = new Date(new Date().getFullYear(), 11, 26, 9);
+    const parked = workflowStep({
+      step: 7,
+      stage: 3,
+      key: "TRL-7",
+      title: "Check the price",
+      workflowState: "parked",
+      parkedUntil: parkedUntil.toISOString(),
+      parkedReason: "The price check runs then",
+    });
+    const user = renderPage(projectOf([...steps, parked]));
+    const row = rowOf("TRL-7 Check the price");
+    expect(within(row).getByText("Parked")).toBeVisible();
+    expect(row).toHaveTextContent(
+      "Parked until Dec 26, 09:00: The price check runs then",
+    );
+    await user.click(
+      within(stateFilter()).getByRole("button", { name: "Parked 1" }),
+    );
+    expect(shownKeys()).toEqual(["TRL-7"]);
   });
 
   test("a blocked step links each blocker, says which is outside the project, and counts the hidden ones", () => {

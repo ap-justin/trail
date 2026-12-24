@@ -185,6 +185,7 @@ export function itemView(
     row.assigneeId,
     row.filedForId,
     row.waitingSetBy,
+    row.parkedBy,
   ]);
   const dependencies =
     dependenciesOf(
@@ -216,10 +217,14 @@ export function itemView(
     ...waitOf(row),
     waitingSetBy: row.waitingSetBy === null ? null : actorOf(row.waitingSetBy),
     waitingOnYou: waitsOnAny(row.waitingOn, namesOf(member)),
+    parkedUntil: row.parkedUntil?.toISOString() ?? null,
+    parkedReason: row.parkedReason,
+    parkedBy: row.parkedBy === null ? null : actorOf(row.parkedBy),
     workflowState: deriveWorkflowState({
       type: row.type,
       status: row.status,
       waitingOn: row.waitingOn,
+      parkedUntil: row.parkedUntil,
       unfinishedBlockerCount:
         dependencies.blockedBy.length + dependencies.hiddenBlockers,
     }),
@@ -342,6 +347,7 @@ export function itemRows(
     filedFor: nameOf(actorOf, r.filedForId),
     updatedAt: r.updatedAt.toISOString(),
     ...waitOf(r),
+    parkedUntil: r.parkedUntil?.toISOString() ?? null,
   }));
 }
 

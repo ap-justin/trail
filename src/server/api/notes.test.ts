@@ -320,6 +320,9 @@ test("the OpenAPI spec documents notes on the items routes", async () => {
     "waitingSince",
     "choices",
     "result",
+    "parkedUntil",
+    "parkedReason",
+    "due",
   ]);
   // other actions' fields pass through unchecked
   expect(payload.additionalProperties).toEqual({});

@@ -133,6 +133,7 @@ describe("GET /products/:key", () => {
           inProgress: 0,
           ready: 0,
           blocked: 0,
+          parked: 0,
           waitingOn: 0,
         },
         updatedAt: expect.any(String),
@@ -245,6 +246,7 @@ describe("GET /products/:key/items", () => {
       ask: null,
       waitingSince: null,
       choices: null,
+      parkedUntil: null,
     });
     expect(body.items[4]).toMatchObject({ assignee: null });
     expect(body.nextCursor).toBeNull();

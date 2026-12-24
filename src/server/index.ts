@@ -10,7 +10,9 @@ import { createEventBus } from "./events/bus.js";
 import { createPullRequests } from "./github/pull-requests.js";
 import { deriveUnsubscribeKey } from "./issue-end-mail/unsubscribe.js";
 import { createIssueEndMailWorker } from "./issue-end-mail/worker.js";
+import { createParkedWorker } from "./parked/worker.js";
 import { seedPreview } from "./preview/seed.js";
+import { createService } from "./service/index.js";
 import { webhookSettings } from "./service/webhooks.js";
 import { onShutdownSignal } from "./shutdown.js";
 import { createSlackAutoLink } from "./slack/index.js";
@@ -82,6 +84,10 @@ const issueEndMail = createIssueEndMailWorker({
           transport: resendTransport(config.email.resendApiKey),
         },
 });
+const parked = createParkedWorker({
+  // the app keeps its own service to itself; this one shares its database and bus
+  service: createService({ db, bus, webhooks, pullRequests }),
+});
 const slack =
   "missing" in config.slack
     ? undefined
@@ -114,6 +120,7 @@ const server = serve(
     // after the first listen: a restart sends what the outbox still holds
     webhookWorker.start();
     issueEndMail.start();
+    parked.start();
     pullRequests.start();
   },
 );
@@ -132,6 +139,7 @@ onShutdownSignal({
     await Promise.all([
       webhookWorker.stop(),
       issueEndMail.stop(),
+      parked.stop(),
       slack?.stop(),
     ]);
     await pullRequests.stop();

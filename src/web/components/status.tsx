@@ -5,6 +5,7 @@ import {
   CircleCheckIcon,
   CircleDotIcon,
   CircleIcon,
+  CirclePauseIcon,
   CircleXIcon,
   HourglassIcon,
   InboxIcon,
@@ -21,6 +22,7 @@ import type {
   WebItemType,
   WebProductView,
 } from "@/lib/api-types";
+import { formatUntil } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
 export type IssueStatus = WebItemRowView["status"];
@@ -289,6 +291,41 @@ export function WaitingMark({
       />
       <span className="shrink-0">Waiting on</span>{" "}
       <span className="min-w-0 truncate">{name}</span>
+    </span>
+  );
+}
+
+/**
+ * "Parked until Dec 26, 09:00" on a grey pill. Nothing on an item that isn't parked, or
+ * while it waits on someone, whose marker comes first. `short` is "Parked" alone, for a
+ * narrow row that says until when in its name.
+ */
+export function ParkedMark({
+  item,
+  short = false,
+  className,
+}: {
+  item: Waitable & { parkedUntil: string | null };
+  short?: boolean;
+  className?: string;
+}) {
+  if (item.parkedUntil === null || waitingOnOf(item) !== null) return null;
+  return (
+    <span
+      className={cn(
+        "inline-flex h-5 max-w-full min-w-0 items-center gap-1 rounded-sm bg-muted px-1.5 text-2xs font-medium whitespace-nowrap text-foreground",
+        className,
+      )}
+    >
+      <CirclePauseIcon
+        aria-hidden="true"
+        className="size-3 shrink-0 text-muted-foreground"
+      />
+      <span className="min-w-0 truncate">
+        {short
+          ? "Parked"
+          : `Parked until ${formatUntil(item.parkedUntil, new Date())}`}
+      </span>
     </span>
   );
 }

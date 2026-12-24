@@ -46,6 +46,7 @@ export function searchRoutes(db: Db) {
         ask: issue.ask,
         waitingSince: issue.waitingSince,
         choices: issue.choices,
+        parkedUntil: issue.parkedUntil,
       })
       .from(issue)
       .innerJoin(product, eq(product.id, issue.productId))
@@ -86,10 +87,17 @@ export function searchRoutes(db: Db) {
     return c.json(
       {
         items: items.map(
-          ({ productKey, productName, waitingSince, ...rest }) => ({
+          ({
+            productKey,
+            productName,
+            waitingSince,
+            parkedUntil,
+            ...rest
+          }) => ({
             ...rest,
             product: { key: productKey, name: productName },
             waitingSince: waitingSince?.toISOString() ?? null,
+            parkedUntil: parkedUntil?.toISOString() ?? null,
           }),
         ),
         products,

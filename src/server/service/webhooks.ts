@@ -39,6 +39,7 @@ import {
   type Transport,
 } from "../webhooks/send.js";
 import { ValidationError } from "./errors.js";
+import { isDue, notDue } from "./item-notices.js";
 import { canRead, liveKeyScope } from "./keys.js";
 import type { Tx } from "./tx.js";
 import {
@@ -395,8 +396,8 @@ export function setFollows(
 
 /**
  * Deletes the subscription's pending deliveries for events authored by its
- * own bot: called when includeOwnEvents is turned off, while sent and failed
- * deliveries stay as history.
+ * own bot, except a parked item coming back: called when includeOwnEvents is
+ * turned off, while sent and failed deliveries stay as history.
  */
 export function dropOwnPendingDeliveries(
   tx: Tx,
@@ -419,6 +420,7 @@ export function dropOwnPendingDeliveries(
               eq(webhookDelivery.subscriptionId, subscriptionId),
               isPending,
               eq(activityEvent.actorId, actorId),
+              notDue,
             ),
           ),
       ),
@@ -641,7 +643,8 @@ export function resume(tx: Tx, subscriptionId: string, now: number) {
  * product, any of the project's products now) and every subscription
  * following a project the event belongs to now: the outbox row exists exactly
  * when the event does. Subscriptions owned by the event's author are skipped
- * unless they opted in with includeOwnEvents. With skipInbox, a notice for
+ * unless they opted in with includeOwnEvents, or the event is a parked item
+ * coming back, which its author didn't just do. With skipInbox, a notice for
  * the same bot and item takes this event's place. A dependent becoming ready
  * still leaves the prerequisite's update to deliver. A subscription matching
  * both ways is queued once. A paused subscription is queued too; its deliveries wait.
@@ -653,10 +656,12 @@ export function enqueueDeliveries(
   sameItemRecipients: string[],
 ) {
   const wantsEvent = and(
-    or(
-      eq(webhookSubscription.includeOwnEvents, true),
-      ne(webhookSubscription.actorId, event.actorId),
-    ),
+    isDue(event.payload)
+      ? undefined
+      : or(
+          eq(webhookSubscription.includeOwnEvents, true),
+          ne(webhookSubscription.actorId, event.actorId),
+        ),
     sameItemRecipients.length === 0
       ? undefined
       : or(

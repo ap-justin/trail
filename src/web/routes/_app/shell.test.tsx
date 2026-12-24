@@ -39,6 +39,7 @@ describe("search", () => {
           status: "open",
           product: trail,
           waitingOn: null,
+          parkedUntil: null,
           ask: null,
           waitingSince: null,
           choices: null,

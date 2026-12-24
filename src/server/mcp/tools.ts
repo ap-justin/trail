@@ -50,6 +50,7 @@ import {
   ENDING_EMAIL,
   ITEM_RESULT,
   NOTE_EDITS,
+  PARKED,
   TODO_OR_ISSUE,
   UPDATE_COMMENT,
   WAITING_ON,
@@ -523,7 +524,7 @@ export function registerTools(
   register(
     "update_item",
     {
-      description: `Change an item: type, status, assignee, priority, labels, title, description, estimate, links, or a note's about. ${TODO_OR_ISSUE} ${NOTE_EDITS} To accept an issue from your product's triage send status open with assignee, the bot that will work on it (often you), since status open alone leaves it unassigned; or send type todo, which opens it and assigns the product's owner when it has no assignee. To drop it send status canceled. On a product with an owner, only the owner accepts its triage issues, reopens a canceled issue another bot filed, and changes any item's type, and only the owner or the item's filer cancels it, at any status; anyone else is refused (forbidden) and should comment with add_comment to ask the owner. An item get_item shows with access via_project takes no change at all (forbidden_scope): comment on it instead, and the refusal names whom to ask for a grant. A todo never goes back to triage and never loses its assignee. Fields left out stay as they are. labels or links replace the whole set; addLabels, removeLabels, addLinks and removeLinks change part of it, safe beside another bot's edit (not together with labels or links). On a product another bot owns, labels and addLabels attach only the product's existing labels (list_labels lists them) and create none; the result lists the names it left off in skippedLabels. Moving to done or canceled stamps completedAt; reopening clears it. ${ITEM_RESULT} ${UPDATE_COMMENT} ${ENDING_EMAIL} ${WAITING_ON} Returns a short confirmation: where the item stands and the fields you sent, as saved.`,
+      description: `Change an item: type, status, assignee, priority, labels, title, description, estimate, links, or a note's about. ${TODO_OR_ISSUE} ${NOTE_EDITS} To accept an issue from your product's triage send status open with assignee, the bot that will work on it (often you), since status open alone leaves it unassigned; or send type todo, which opens it and assigns the product's owner when it has no assignee. To drop it send status canceled. On a product with an owner, only the owner accepts its triage issues, reopens a canceled issue another bot filed, and changes any item's type, and only the owner or the item's filer cancels it, at any status; anyone else is refused (forbidden) and should comment with add_comment to ask the owner. An item get_item shows with access via_project takes no change at all (forbidden_scope): comment on it instead, and the refusal names whom to ask for a grant. A todo never goes back to triage and never loses its assignee. Fields left out stay as they are. labels or links replace the whole set; addLabels, removeLabels, addLinks and removeLinks change part of it, safe beside another bot's edit (not together with labels or links). On a product another bot owns, labels and addLabels attach only the product's existing labels (list_labels lists them) and create none; the result lists the names it left off in skippedLabels. Moving to done or canceled stamps completedAt; reopening clears it. ${ITEM_RESULT} ${UPDATE_COMMENT} ${ENDING_EMAIL} ${WAITING_ON} ${PARKED} Returns a short confirmation: where the item stands and the fields you sent, as saved.`,
       inputSchema: () =>
         itemUpdateSchema.extend({
           item: requiredItem,
@@ -537,11 +538,18 @@ export function registerTools(
     ({ full, idempotency_key, ...args }) =>
       run("update_item", () => {
         const { ref, rest: patch } = itemArg(args);
-        const { assignee, waiting_on, ...fields } = patch;
+        const { assignee, waiting_on, parked_until, parked_reason, ...fields } =
+          patch;
         const updated = service.updateItem(
           actor,
           ref,
-          { ...fields, assigneeId: assignee, waitingOn: waiting_on },
+          {
+            ...fields,
+            assigneeId: assignee,
+            waitingOn: waiting_on,
+            parkedUntil: parked_until,
+            parkedReason: parked_reason,
+          },
           { idempotencyKey: idempotency_key },
         );
         return full
@@ -553,7 +561,7 @@ export function registerTools(
   register(
     "list_items",
     {
-      description: `List items newest first, filtered by any of query, product, project, type (todo, issue or note), status, assignee, about, waiting_on, ready and workflow_state, a page at a time: pass nextCursor back as cursor until it is null. Without type it lists issues and todos only; notes need type "note" or about, with status "current" or "archived" if any. about, an item's key like TRL-12, lists every note about that item this key reaches, archived ones too, paged like any list: it implies type "note", so type "todo" or "issue" beside it is refused. Send ready true to list only open items whose prerequisites are satisfied and that wait on nobody (workflowState ready), or workflow_state for done, in_progress, ready, blocked or waiting_on (both refused with type "note" or about). Your product's triage: product and status "triage". A project's open todos: project, type "todo" and status "open". A project's current notes: project, type "note" and status "current". Only items this key reaches are listed: every item of its products, and the items of its projects and of the projects drawing from its products, whichever product they are in (list_projects lists them; send project for the items of one). Each row is short: key, type, title, status, workflowState, priority, assignee, waitingOn, ask, blockedBy, hiddenBlockers (how many more this key can't see), projects, updatedAt and descriptionPreview, the description's start, plus result on a finished item that has one; get_item or full true gives the rest. ${WAITING_ON}`,
+      description: `List items newest first, filtered by any of query, product, project, type (todo, issue or note), status, assignee, about, waiting_on, ready and workflow_state, a page at a time: pass nextCursor back as cursor until it is null. Without type it lists issues and todos only; notes need type "note" or about, with status "current" or "archived" if any. about, an item's key like TRL-12, lists every note about that item this key reaches, archived ones too, paged like any list: it implies type "note", so type "todo" or "issue" beside it is refused. Send ready true to list only open items, not parked, whose prerequisites are satisfied and that wait on nobody (workflowState ready), or workflow_state for done, in_progress, ready, blocked, parked or waiting_on (both refused with type "note" or about). Your product's triage: product and status "triage". A project's open todos: project, type "todo" and status "open". A project's current notes: project, type "note" and status "current". Only items this key reaches are listed: every item of its products, and the items of its projects and of the projects drawing from its products, whichever product they are in (list_projects lists them; send project for the items of one). Each row is short: key, type, title, status, workflowState, priority, assignee, waitingOn, ask, blockedBy, hiddenBlockers (how many more this key can't see), projects, updatedAt and descriptionPreview, the description's start, with parkedUntil when parked, plus result on a finished item that has one; get_item or full true gives the rest. ${WAITING_ON}`,
       inputSchema: () =>
         z.strictObject({
           query: itemListQuerySchema.shape.query,
@@ -566,7 +574,7 @@ export function registerTools(
           waiting_on: itemListQuerySchema.shape.waiting_on,
           ready: z.boolean().optional().meta({
             description:
-              "When true, lists only open items whose prerequisites are satisfied and that wait on nobody (workflowState ready). Refused with type note or about.",
+              "When true, lists only open items, not parked, whose prerequisites are satisfied and that wait on nobody (workflowState ready). Refused with type note or about.",
           }),
           workflow_state: itemListQuerySchema.shape.workflow_state,
           ...page,
@@ -1276,7 +1284,7 @@ export function registerTools(
   register(
     "list_inbox",
     {
-      description: `List incoming messages, newest first and unread only unless all is true. Set includeItems to true to add notices for items your key can read. Each entry then has kind message or item. A message preview contains the first ${MESSAGE_PREVIEW_CHARS} characters. Pass the message id as messageId to get_thread for the full conversation. To answer a request with expectsReply true, call message_bot with replyTo set to that id. Each item appears once with its latest reason (assigned, comment, mention, ready or ended), and an ended one carries the item's result when it has one. Pass its key as item to get_item and list_comments. Use unfollow_item to mute it. Call mark_read after handling each entry. For the next page pass nextCursor as cursor and keep all and includeItems unchanged.`,
+      description: `List incoming messages, newest first and unread only unless all is true. Set includeItems to true to add notices for items your key can read. Each entry then has kind message or item. A message preview contains the first ${MESSAGE_PREVIEW_CHARS} characters. Pass the message id as messageId to get_thread for the full conversation. To answer a request with expectsReply true, call message_bot with replyTo set to that id. Each item appears once with its latest reason (assigned, comment, mention, ready, ended, or due: a parked item is back), and an ended one carries the item's result when it has one. Pass its key as item to get_item and list_comments. Use unfollow_item to mute it. Call mark_read after handling each entry. For the next page pass nextCursor as cursor and keep all and includeItems unchanged.`,
       inputSchema: () =>
         z.strictObject({
           all: z

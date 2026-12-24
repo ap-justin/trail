@@ -181,6 +181,22 @@ describe("waiting items in the lists", () => {
     expect(screen.queryByText("Read this")).toBeNull();
   });
 
+  test("a parked row says until when, and one that also waits on someone names the person instead", () => {
+    const year = new Date().getFullYear();
+    const parkedUntil = new Date(year, 11, 26, 9).toISOString();
+    renderLists([
+      issueRow({ key: "TRL-68", title: "Check the price", parkedUntil }),
+      { ...waiting, parkedUntil },
+    ]);
+    expect(tableRow("TRL-68")).toHaveTextContent("Parked until Dec 26, 09:00");
+    expect(phoneLink("TRL-68")).toHaveAccessibleDescription(
+      /Parked until Dec 26, 09:00/,
+    );
+    expect(tableRow("TRL-67")).toHaveTextContent("Waiting on Justin");
+    expect(tableRow("TRL-67")).not.toHaveTextContent("Parked");
+    expect(phoneLink("TRL-67")).not.toHaveAccessibleDescription(/Parked/);
+  });
+
   test("a row waiting on nobody has no marker", () => {
     renderLists([issueRow()]);
     expect(document.querySelector("[data-waiting-mark]")).toBeNull();

@@ -9,6 +9,7 @@ import { EmptyState, SkeletonBlock } from "@/components/states";
 import {
   type IssueStatus,
   type ItemType,
+  ParkedMark,
   StatusIcon,
   statusLabel,
   TypeIcon,
@@ -20,6 +21,7 @@ import {
 import { KeyPill, KeyText } from "@/components/text";
 import type { SearchView } from "@/lib/api-types";
 import { paths } from "@/lib/paths";
+import { formatUntil } from "@/lib/time";
 
 export type SearchResultsProps = {
   /** What the search box holds now. */
@@ -176,6 +178,7 @@ function SearchResultsBody({ results }: { results: Results }) {
             <KeyText>{issue.key}</KeyText>
             <span className="min-w-0 flex-1 truncate">{issue.title}</span>
             <WaitingMark item={issue} className="max-w-1/2 shrink-0" />
+            <ParkedMark item={issue} short className="shrink-0" />
             {issue.sourceKey && (
               <KeyText className="font-normal">{issue.sourceKey}</KeyText>
             )}
@@ -188,7 +191,7 @@ function SearchResultsBody({ results }: { results: Results }) {
   );
 }
 
-/** The row's name: type, key, title and old key, then whom it waits on and the ask. */
+/** The row's name: type, key, title and old key, then whom it waits on and the ask, or until when it is parked. */
 function itemName(issue: SearchView["items"][number]): string {
   const name = [
     typeName(issue.type, issue.status),
@@ -199,7 +202,11 @@ function itemName(issue: SearchView["items"][number]): string {
     .filter(Boolean)
     .join(" ");
   const waitingOn = waitingOnOf(issue);
-  if (waitingOn === null) return name;
+  if (waitingOn === null) {
+    return issue.parkedUntil === null
+      ? name
+      : `${name}, parked until ${formatUntil(issue.parkedUntil, new Date())}`;
+  }
   return issue.ask
     ? `${name}, waiting on ${waitingOn}: ${issue.ask}`
     : `${name}, waiting on ${waitingOn}`;

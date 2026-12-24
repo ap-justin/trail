@@ -2,6 +2,7 @@ import {
   BanIcon,
   CircleCheckIcon,
   CircleDotIcon,
+  CirclePauseIcon,
   CirclePlayIcon,
   HourglassIcon,
   type LucideIcon,
@@ -19,7 +20,7 @@ export type WorkflowStep = WebProjectDetailView["workflow"]["steps"][number];
 /** Where a step of a project stands. */
 export type WorkflowState = WorkflowStep["workflowState"];
 
-/** Those five, plus an item that is no step: in triage or canceled, drawn as its status. */
+/** Those six, plus an item that is no step: in triage or canceled, drawn as its status. */
 export type ItemWorkflowState = NonNullable<WebItemView["workflowState"]>;
 
 const states: Record<
@@ -75,6 +76,15 @@ const states: Record<
     ink: "text-foreground",
     bar: "bg-accent",
   },
+  parked: {
+    label: "Parked",
+    word: "parked",
+    count: "parked",
+    icon: CirclePauseIcon,
+    ink: "text-muted-foreground",
+    // outlined, so it holds beside the ready segment
+    bar: "border border-muted-foreground bg-muted",
+  },
 };
 
 /** The states with work left, in the order that puts what is stuck first. */
@@ -83,6 +93,7 @@ export const unfinishedStates = [
   "blocked",
   "in_progress",
   "ready",
+  "parked",
 ] as const satisfies WorkflowState[];
 
 export type UnfinishedState = (typeof unfinishedStates)[number];
@@ -94,6 +105,7 @@ const barOrder: WorkflowState[] = [
   "waiting_on",
   "blocked",
   "ready",
+  "parked",
 ];
 
 export const workflowStateLabel = (state: WorkflowState) => states[state].label;

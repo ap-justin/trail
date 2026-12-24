@@ -52,6 +52,9 @@ type Subject = {
   waitingSince?: string | null;
   choices?: string[] | null;
   result?: string | null;
+  /** when a parked item comes back (ISO) and why it is parked, both null when it isn't */
+  parkedUntil?: string | null;
+  parkedReason?: string | null;
 };
 
 function issueSubject(db: Db, issueId: string) {
@@ -66,6 +69,8 @@ function issueSubject(db: Db, issueId: string) {
       waitingSince: issue.waitingSince,
       choices: issue.choices,
       result: issue.result,
+      parkedUntil: issue.parkedUntil,
+      parkedReason: issue.parkedReason,
     })
     .from(issue)
     .innerJoin(product, eq(product.id, issue.productId))
@@ -105,6 +110,8 @@ function subjectOf(
         waitingSince: row.waitingSince?.toISOString() ?? null,
         choices: row.choices,
         result: row.result,
+        parkedUntil: row.parkedUntil?.toISOString() ?? null,
+        parkedReason: row.parkedReason,
       },
       path: `/issues/${key}`,
     };

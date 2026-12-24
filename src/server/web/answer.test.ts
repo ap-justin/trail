@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test } from "vitest";
 import { activityEvent, webhookDelivery } from "../db/schema.js";
 import { createService } from "../service/index.js";
 import { atFakeTimeAsync, setupTestApp } from "../test-app.js";
@@ -131,6 +131,50 @@ test("the assigned bot hears of an answer once, though the answer also leaves it
   stop();
   expect(woken.filter((id) => id === worker.id)).toHaveLength(1);
   expect(inbox()).toMatchObject([{ reason: "ready", key }]);
+});
+
+test("the bot that set the ask hears of its answer once, with no other tie to the item or with several", async () => {
+  const asker = addBot("asks only");
+  const inbox = (actor: typeof asker.actor) =>
+    service
+      .listUnifiedInbox(actor)
+      .items.filter((entry) => entry.kind === "item");
+  const askAs = async (key: string, apiKey: string) => {
+    const res = await request("PATCH", `/api/v1/items/${key}`, {
+      key: apiKey,
+      json: { waiting_on: "Hana", ask: "Merge it?" },
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+    return ((await res.json()) as Body).waitingSince as string;
+  };
+  const woken: string[] = [];
+  const stop = bus.subscribeItems(({ recipientId }) => woken.push(recipientId));
+  onTestFinished(stop);
+  const wakes = ({ id }: { id: string }) =>
+    woken.filter((recipient) => recipient === id).length;
+
+  // created by and assigned to another bot
+  const key = await seed.item(product.key, "todo");
+  const waitingSince = await askAs(key, asker.key);
+  expect(inbox(asker.actor)).toEqual([]);
+  await answer(key, { waitingSince, body: "Merge it" });
+  expect(inbox(asker.actor)).toMatchObject([{ reason: "comment", key }]);
+  expect(wakes(asker.actor)).toBe(1);
+
+  // the asker is also the assignee and an earlier commenter
+  const worker = addBot("asks and works");
+  const own = await seed.item(product.key, "todo", {
+    assignee: worker.actor.id,
+  });
+  await request("POST", `/api/v1/items/${own}/comments`, {
+    key: worker.key,
+    json: { body: "Ready for a look" },
+  });
+  const since = await askAs(own, worker.key);
+  woken.length = 0;
+  await answer(own, { waitingSince: since, body: "Merge it" });
+  expect(inbox(worker.actor)).toMatchObject([{ key: own }]);
+  expect(wakes(worker.actor)).toBe(1);
 });
 
 test("a comment, a new ask and its choices sent in one update, then answered, leave both comments in order and the wait over", async () => {

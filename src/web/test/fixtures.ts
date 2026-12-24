@@ -212,6 +212,7 @@ export function issueRow(
     ask: null,
     waitingSince: null,
     choices: null,
+    parkedUntil: null,
     ...overrides,
   };
 }
@@ -286,6 +287,9 @@ export function issue(overrides: Partial<WebItemView> = {}): WebItemView {
     ask: null,
     waitingSince: null,
     choices: null,
+    parkedUntil: null,
+    parkedReason: null,
+    parkedBy: null,
     waitingSetBy: null,
     waitingOnYou: false,
     workflowState: "in_progress",
@@ -724,6 +728,7 @@ export function projectRow(
       inProgress: 3,
       ready: 6,
       blocked: 3,
+      parked: 0,
       waitingOn: 1,
     },
     updatedAt: "2026-11-11T09:12:00.000Z",
@@ -754,6 +759,8 @@ export function workflowStep(
     ask: null,
     waitingSince: null,
     choices: null,
+    parkedUntil: null,
+    parkedReason: null,
     dependsOn: [],
     blockedBy: [],
     hiddenBlockers: 0,
@@ -895,6 +902,7 @@ export const teamAccessRow = (): WebProjectView =>
       inProgress: 1,
       ready: 2,
       blocked: 1,
+      parked: 0,
       waitingOn: 0,
     },
   });
