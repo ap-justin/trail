@@ -223,16 +223,16 @@ test("the lists stop at 100 of each status while the totals count them all", asy
   const [big, small] = [addProject("big"), addProject("small")];
   const cookie = await visitor("capped", [big, small]);
   await seed.item(small.key, "todo", { status: "done" });
-  for (let i = 0; i < 100; i++)
+  for (let i = 0; i < 101; i++)
     await seed.item(big.key, "todo", { status: "done" });
   const started = await seed.item(small.key, "todo", { status: "in_progress" });
   const view = await sinceLastVisit(cookie);
-  expect(view).toMatchObject({ finished: 101, started: 1 });
-  expect(view.groups.map((g: Body) => [g.product.key, g.items.length])).toEqual(
-    [
-      [big.key, 100],
-      [small.key, 1],
-    ],
-  );
+  expect(view).toMatchObject({ finished: 102, started: 1 });
+  expect(
+    view.groups.map((g: Body) => [g.product.key, g.total, g.items.length]),
+  ).toEqual([
+    [big.key, 101, 100],
+    [small.key, 1, 1],
+  ]);
   expect(shownIn(view).at(-1)).toEqual(["in_progress", small.key, started]);
 });

@@ -258,9 +258,8 @@ test("the access filter counts every bot, narrows the list and lives in the URL"
   const { router } = renderApp("/people/bots?q=alp");
   await row("Alpha");
   await user.click(await accessField());
-  expect(
-    screen.getAllByRole("option").map((option) => option.textContent),
-  ).toEqual([
+  const options = await screen.findAllByRole("option");
+  expect(options.map((option) => option.textContent)).toEqual([
     "Any access",
     "All access 1",
     "Scoped 1",
@@ -385,7 +384,7 @@ test("the list can be retried, offline included, and focus goes to the page's he
   answer();
   await row("Alpha");
   expect(await searchField()).toBeEnabled();
-  expect(document.activeElement?.tagName).toBe("H1");
+  await waitFor(() => expect(document.activeElement?.tagName).toBe("H1"));
   expect(document.activeElement).toHaveTextContent("People");
 
   // back online, the list is read again by itself
@@ -404,9 +403,16 @@ test("a row opens the bot's page, and Back returns to the same search", async ()
   expect(router.state.location.pathname).toBe("/people/bots/a-beta");
   expect(await rowLink("Back to Bots")).toHaveAttribute("href", "/people/bots");
 
+  server.use(
+    http.get("/api/web/people", () =>
+      HttpResponse.json({ items: people.slice(1) }),
+    ),
+  );
   router.history.back();
   await waitFor(() => expect(listed()).toEqual(["Beta"]));
   expect(await searchField()).toHaveValue("bet");
+  // Back reads the counts again; the test ending first would leave that read unanswered
+  await rowLink(`People ${people.length - 1}`);
 });
 
 test("a bot's page lists what its keys allow together", async () => {
@@ -713,9 +719,11 @@ test("a bot's page can be retried, offline included, and says when there is no s
 
   serveBot(botPage());
   await user.click(screen.getByRole("button", { name: "Try again" }));
-  expect(
-    await screen.findByRole("heading", { level: 1, name: "Alpha" }),
-  ).toHaveFocus();
+  await waitFor(() =>
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Alpha" }),
+    ).toHaveFocus(),
+  );
 
   // back online, the page is read again by itself
   serveBot(botPage({ worksWith: [botContact()] }));
