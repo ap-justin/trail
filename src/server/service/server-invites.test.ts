@@ -1469,20 +1469,22 @@ describe("linking a key to its bot's invite", () => {
     });
   });
 
-  test("the bot's own team doesn't count as beyond the ceiling, but a product it owns does, and asking for the team later still waits for the owner", () => {
+  test("the bot's own team doesn't count as beyond the ceiling, but a product it owns or another bot's team does, and asking for the team later still waits for the owner", () => {
     const invite = mintInvite(ceiling, { name: "Link owner" });
     const { caller } = joinKey(invite.token, "Link team bot");
-    for (const [key, kind] of [
-      ["LTB", "team"],
-      ["LTP", "product"],
+    const other = createBot(db, "Link other team bot").actor;
+    for (const [key, kind, bot] of [
+      ["LTB", "team", caller.id],
+      ["LTP", "product", caller.id],
+      ["LTO", "team", other.id],
     ] as const) {
       db.insert(product)
         .values({
           key,
           name: key,
           kind,
-          ownerId: caller.id,
-          createdBy: caller.id,
+          ownerId: bot,
+          createdBy: bot,
         })
         .run();
     }
@@ -1499,8 +1501,8 @@ describe("linking a key to its bot's invite", () => {
         options,
       ).status,
     ).toBe("pending");
-    expect(() => linkKeyInvite(db, make("TRL", "LTB", "LTP"))).toThrow(
-      /allows: product LTP\./,
+    expect(() => linkKeyInvite(db, make("TRL", "LTB", "LTO", "LTP"))).toThrow(
+      /allows: products LTO and LTP\./,
     );
   });
 
