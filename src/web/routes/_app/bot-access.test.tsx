@@ -216,7 +216,9 @@ test.each(["pending", "denied"])(
     if (status === "pending") {
       await screen.findByText(/code does not match/i);
       expect(screen.getByLabelText("Bot display name")).toHaveValue("Pip 2");
-      expect(screen.getByLabelText("Verification code")).toHaveFocus();
+      await vi.waitFor(() =>
+        expect(screen.getByLabelText("Verification code")).toHaveFocus(),
+      );
       return;
     }
     await screen.findByRole("heading", {
@@ -256,7 +258,8 @@ test("renaming fixes a display name conflict but not a duplicate agent label", a
   const submit = screen.getByRole("button", { name: "Approve signup" });
   await user.click(submit);
   await screen.findByText("already taken by another bot");
-  expect(name).toHaveFocus();
+  // focus moves in an effect, which can run after the error text shows
+  await vi.waitFor(() => expect(name).toHaveFocus());
   await user.type(name, " 2");
   await user.click(submit);
   await screen.findByText(/label "pip" is already on bot/);
@@ -381,7 +384,7 @@ test("a recoverable code mismatch preserves edits on this request only", async (
   await userEvent.type(code, "BBBB-CCCC");
   await userEvent.click(screen.getByRole("button", { name: "Approve signup" }));
   await screen.findByText(/code does not match/i);
-  expect(code).toHaveFocus();
+  await vi.waitFor(() => expect(code).toHaveFocus());
   expect(screen.getByLabelText("Bot display name")).toHaveValue("Pip 2");
   await act(async () => {
     await router.navigate({

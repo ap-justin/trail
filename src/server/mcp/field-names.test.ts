@@ -144,6 +144,7 @@ const pairs: {
       "dependsOn",
       "waiting_on",
       "ask",
+      "choices",
     ],
   },
   { tool: "add_plan", rest: "post /plans", toolOnly: ["idempotency_key"] },
