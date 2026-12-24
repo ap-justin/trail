@@ -44,7 +44,7 @@ export function createApp({
   unsubscribeKey: UnsubscribeKey;
   /** Slack Events API auto-link handler; omitted when Slack env vars are unset */
   slack?: SlackAutoLinkHandle;
-  /** whom the MCP texts tell bots to ask; they name nobody without it */
+  /** whom the MCP texts tell bots to ask; without it they leave that out */
   askPerson?: string;
   /** the built SPA (dist/web); without it only the API answers */
   webDir?: string;
