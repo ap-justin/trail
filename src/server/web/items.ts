@@ -212,6 +212,7 @@ export function itemView(
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     completedAt: row.completedAt?.toISOString() ?? null,
+    result: row.result,
     ...waitOf(row),
     waitingSetBy: row.waitingSetBy === null ? null : actorOf(row.waitingSetBy),
     waitingOnYou: waitsOnAny(row.waitingOn, namesOf(member)),

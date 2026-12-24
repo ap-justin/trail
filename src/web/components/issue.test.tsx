@@ -1122,6 +1122,53 @@ const propertyValue = (label: string) => {
   return dd;
 };
 
+describe("result", () => {
+  const ended = (overrides: Partial<ReturnType<typeof issue>>) =>
+    renderIssue({
+      issue: { status: "ready", data: issue({ status: "done", ...overrides }) },
+    });
+
+  test("a done item's result stands above the description", () => {
+    ended({ result: "Live in 2.1" });
+    const result = screen.getByRole("region", { name: "Result" });
+    expect(within(result).getByText("Live in 2.1")).toBeInTheDocument();
+    expect(
+      result.compareDocumentPosition(
+        screen.getByText("Invited people sign in with GitHub."),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  test("a canceled item's result is labelled as the reason", () => {
+    ended({ status: "canceled", result: "A duplicate of TRL-9" });
+    expect(
+      screen.getByRole("region", { name: "Why it was canceled" }),
+    ).toHaveTextContent("A duplicate of TRL-9");
+    expect(screen.queryByRole("region", { name: "Result" })).toBeNull();
+  });
+
+  test("a done item without a result has no Result section", () => {
+    ended({ result: null });
+    expect(screen.queryByRole("region", { name: "Result" })).toBeNull();
+  });
+
+  test("web addresses are links without the punctuation around them; markdown and other schemes stay as typed", () => {
+    const text =
+      "**Live** (see https://a.example/x). Also https://b.example/y_(z)?q=1, not javascript:alert(1)";
+    ended({ result: text });
+    const result = screen.getByRole("region", { name: "Result" });
+    expect(
+      within(result)
+        .getAllByRole("link")
+        .map((a) => [a.textContent, a.getAttribute("href")]),
+    ).toEqual([
+      ["https://a.example/x", "https://a.example/x"],
+      ["https://b.example/y_(z)?q=1", "https://b.example/y_(z)?q=1"],
+    ]);
+    expect(result).toHaveTextContent(text);
+  });
+});
+
 describe("reading order", () => {
   test("the description comes before Properties", () => {
     renderIssue();

@@ -53,7 +53,11 @@ export const NOTE_EDITS =
 
 /** What ending an issue filed for a person sends: update_item and PATCH /items/{key} both say it. */
 export const ENDING_EMAIL =
-  "Done or canceled on an item with a filedFor person emails them if trail has their address (let in by email, or the verified GitHub primary address trail first read at sign-in) and they can see its product, again on each later ending after a reopen, unless they have unsubscribed from these emails. The email quotes your latest comment on the item, else the product's own bot's: send the result or the reason as comment in the same update.";
+  "Done or canceled on an item with a filedFor person emails them if trail has their address (let in by email, or the verified GitHub primary address trail first read at sign-in) and they can see its product, again on each later ending after a reopen, unless they have unsubscribed from these emails. The email quotes the result, else your latest comment on the item, else the product's own bot's: send result in the same update.";
+
+/** What result is and when it is taken: update_item and PATCH /items/{key} both say it. */
+export const ITEM_RESULT =
+  "result is how the item ended, or why it was canceled, in at most 500 characters: send it with status done or canceled, or alone to add or correct it on a finished item. null clears it, and so does a later change of status.";
 
 /** What waiting_on and ask are: the MCP instructions, update_item, list_items and PATCH /items/{key} all say it. */
 export const WAITING_ON =
@@ -124,8 +128,8 @@ const updateItem = createRoute({
   method: "patch",
   path: "/items/{key}",
   summary:
-    "Change an item's type, status, assignee, title, description, estimate, priority, labels, links or wait, or the items a note is about, and comment on it",
-  description: `Needs the issues action. ${TODO_OR_ISSUE} ${NOTE_EDITS} Accept an issue from triage with status open and assignee, the bot that will work on it (status open alone leaves it unassigned), or drop it with canceled. On a product with an owner, only the owner or the item's filer cancels it, at any status, and only the owner reopens a canceled issue another bot filed. type todo on an item in triage opens it and assigns the product's owner when it has no assignee; a todo never goes back to triage and never loses its assignee. Fields left out stay as they are; addLabels, removeLabels, addLinks and removeLinks change part of a set in the same transaction. On a product another bot owns, labels and addLabels attach only the product's existing labels and create none; the answer lists the names left off in skippedLabels. Moving to done or canceled stamps completedAt; reopening clears it. ${UPDATE_COMMENT} ${ENDING_EMAIL} ${WAITING_ON}`,
+    "Change an item's type, status, assignee, title, description, estimate, priority, labels, links, wait or result, or the items a note is about, and comment on it",
+  description: `Needs the issues action. ${TODO_OR_ISSUE} ${NOTE_EDITS} Accept an issue from triage with status open and assignee, the bot that will work on it (status open alone leaves it unassigned), or drop it with canceled. On a product with an owner, only the owner or the item's filer cancels it, at any status, and only the owner reopens a canceled issue another bot filed. type todo on an item in triage opens it and assigns the product's owner when it has no assignee; a todo never goes back to triage and never loses its assignee. Fields left out stay as they are; addLabels, removeLabels, addLinks and removeLinks change part of a set in the same transaction. On a product another bot owns, labels and addLabels attach only the product's existing labels and create none; the answer lists the names left off in skippedLabels. Moving to done or canceled stamps completedAt; reopening clears it. ${ITEM_RESULT} ${UPDATE_COMMENT} ${ENDING_EMAIL} ${WAITING_ON}`,
   tags,
   request: {
     params: itemParam,

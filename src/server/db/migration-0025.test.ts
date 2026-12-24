@@ -63,7 +63,7 @@ beforeAll(() => {
   for (const table of ["issue", "note_about", "comment"]) {
     before[table] = rows(db, `select * from ${table} order by 1`);
   }
-  migrate(db);
+  migrate(db, through(25));
   return () => db.$client.close();
 });
 
@@ -81,8 +81,6 @@ test("existing issues and notes are kept as they were, waiting on nobody", () =>
       ask: null,
       waiting_since: null,
       waiting_set_by: null,
-      // 0032 adds it; its own test holds its rules
-      choices: null,
     })),
   );
 });

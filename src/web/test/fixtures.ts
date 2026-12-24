@@ -281,6 +281,7 @@ export function issue(overrides: Partial<WebItemView> = {}): WebItemView {
     createdAt: "2026-11-09T14:02:00.000Z",
     updatedAt: "2026-11-11T09:44:00.000Z",
     completedAt: null,
+    result: null,
     waitingOn: null,
     ask: null,
     waitingSince: null,

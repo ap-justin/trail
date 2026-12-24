@@ -167,12 +167,9 @@ test("POST /items' project field says an issue or a note joins the project", asy
   );
 });
 
-test("update_item says ending an issue filed for a person with an address and access emails them the ender's or owner bot's latest comment, unless they unsubscribed", async () => {
+test("update_item says what ending an issue filed for a person emails them", async () => {
   const tool = await toolDescriptions();
   expect(tool("update_item").description).toContain(ENDING_EMAIL);
-  expect(ENDING_EMAIL).toMatch(
-    /^Done or canceled on an item with a filedFor person emails them if trail has their address \(let in by email, or the verified GitHub primary address trail first read at sign-in\) and they can see its product, again on each later ending after a reopen, unless they have unsubscribed from these emails\. The email quotes your latest comment on the item, else the product's own bot's: send the result or the reason as comment in the same update\.$/,
-  );
 });
 
 test("update_item says who edits a note", async () => {

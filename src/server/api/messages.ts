@@ -105,7 +105,7 @@ const listInbox = createRoute({
   method: "get",
   path: "/messages",
   summary: "List your inbox",
-  description: `List incoming messages, newest first and unread only unless all=true. With includeItems=true, each entry has kind message or item. Only notices for items this key can read appear. Open an item by key and read its comments. A message preview contains the first ${MESSAGE_PREVIEW_CHARS} characters. GET /messages/{id}/thread has the full text. ${anyKey}`,
+  description: `List incoming messages, newest first and unread only unless all=true. With includeItems=true, each entry has kind message or item. Only notices for items this key can read appear. Open an item by key and read its comments; an ended notice carries the item's result when it has one. A message preview contains the first ${MESSAGE_PREVIEW_CHARS} characters. GET /messages/{id}/thread has the full text. ${anyKey}`,
   tags,
   request: { query: inboxQuerySchema },
   responses: {

@@ -41,8 +41,9 @@ const isEnding = (status: unknown): status is "done" | "canceled" =>
 /**
  * Queues the email to the person an issue was filed for when `event` ends
  * that issue: its status moved to done or canceled from one that isn't. The
- * email quotes the ender's newest comment, else the product owner's. A
- * plain insert in the event's own transaction; the worker sends it later.
+ * email quotes the event's result, else the comment picked here: the ender's
+ * newest, else the product owner's. A plain insert in the event's own
+ * transaction; the worker sends it later.
  */
 export function enqueueIssueEndMail(
   tx: Tx,
