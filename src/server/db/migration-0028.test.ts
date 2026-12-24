@@ -110,7 +110,7 @@ const insertInvite = (id: string, overrides: Record<string, unknown> = {}) => {
   );
 };
 
-test("keys, their grants and webhooks, and every access request survive; the new columns start null", () => {
+test("keys, grants, webhooks and access requests survive with null invite fields and skip_inbox set to 0", () => {
   expect(rows(db, "select * from api_key order by 1")).toEqual(
     (before.api_key as object[]).map((r) => ({ ...r, invite_id: null })),
   );
@@ -118,7 +118,10 @@ test("keys, their grants and webhooks, and every access request survive; the new
     before.api_key_product,
   );
   expect(rows(db, "select * from webhook_subscription order by 1")).toEqual(
-    before.webhook_subscription,
+    (before.webhook_subscription as object[]).map((r) => ({
+      ...r,
+      skip_inbox: 0,
+    })),
   );
   expect(rows(db, "select * from bot_access_request order by 1")).toEqual(
     (before.bot_access_request as object[]).map((r) => ({
