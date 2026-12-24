@@ -198,6 +198,8 @@ describe("marking it seen", () => {
     serveMark({ finished: 1, groups: [group("done", trail, [8])] });
     await user.click(markButton());
     await waitFor(() => expect(linkNames(region)).toEqual(["TRL-8 Title 8"]));
+    // let the effects run: one of them would move the focus
+    await act(async () => {});
     expect(markButton()).toHaveFocus();
   });
 
@@ -276,7 +278,7 @@ describe("New on what waits on you", () => {
       ) as HTMLElement,
     ).queryByText("New") !== null;
 
-  test("only an ask made after askedAfter carries it, not one made right at it, until it is marked seen", async () => {
+  test("only an ask made after askedAfter carries New, not one made at that exact time, until it is marked seen", async () => {
     const user = userEvent.setup();
     await openHome(
       { ...oneFinished, askedAfter: "2026-11-10T10:00:00.000Z" },

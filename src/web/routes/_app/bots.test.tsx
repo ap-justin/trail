@@ -397,7 +397,7 @@ test("a row opens the bot's page, and Back returns to the same search", async ()
   const user = userEvent.setup();
   serveBot(botPage({ bot: beta }));
   serveTabs([botRow(), botRow({ bot: beta })]);
-  const { router } = renderApp("/people/bots?q=bet");
+  const { router, queryClient } = renderApp("/people/bots?q=bet");
   await user.click(await rowLink("Beta"));
   await screen.findByRole("heading", { level: 1, name: "Beta" });
   expect(router.state.location.pathname).toBe("/people/bots/a-beta");
@@ -411,8 +411,9 @@ test("a row opens the bot's page, and Back returns to the same search", async ()
   router.history.back();
   await waitFor(() => expect(listed()).toEqual(["Beta"]));
   expect(await searchField()).toHaveValue("bet");
-  // Back reads the counts again; the test ending first would leave that read unanswered
+  // Back reads the tab counts again; the test ending first would leave a read unanswered
   await rowLink(`People ${people.length - 1}`);
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
 });
 
 test("a bot's page lists what its keys allow together", async () => {
