@@ -98,6 +98,8 @@ export type UnifiedEntry =
       key: string;
       title: string;
       reason: InboxReason;
+      /** how the item ended, on an ended notice; left out when it has none */
+      result?: string;
       createdAt: Date;
       readAt: Date | null;
     };
@@ -754,6 +756,7 @@ export function createMessaging({
           number: issue.number,
           title: issue.title,
           reason: itemInbox.reason,
+          result: issue.result,
           createdAt: itemInbox.createdAt,
           readAt: itemInbox.readAt,
         })
@@ -776,6 +779,7 @@ export function createMessaging({
         number,
         title,
         reason,
+        result,
         createdAt,
         readAt,
       } of notices) {
@@ -786,6 +790,7 @@ export function createMessaging({
             key: `${product}-${number}`,
             title,
             reason,
+            ...(reason === "ended" && result !== null && { result }),
             createdAt,
             readAt,
           });

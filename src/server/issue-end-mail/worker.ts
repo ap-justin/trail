@@ -5,7 +5,14 @@ import {
   type MailTransport,
 } from "../auth/mail.js";
 import type { Db } from "../db/client.js";
-import { actor, comment, issue, issueEndMail, product } from "../db/schema.js";
+import {
+  activityEvent,
+  actor,
+  comment,
+  issue,
+  issueEndMail,
+  product,
+} from "../db/schema.js";
 import type { EventBus } from "../events/bus.js";
 import { seesProduct } from "./outbox.js";
 import { type UnsubscribeKey, unsubscribeUrl } from "./unsubscribe.js";
@@ -127,22 +134,35 @@ export function createIssueEndMailWorker(options: IssueEndMailWorkerOptions) {
       .run();
   }
 
-  /** The email for `row` to `to`: `ended` as it reads now, the comment the ending kept. */
+  /** What the email quotes: the result the ending set, credited to who ended it, else the comment queued with it. */
+  function reasonOf(row: Row) {
+    // from the event, so a result corrected since doesn't change the email
+    const ending = db
+      .select({ payload: activityEvent.payload, author: actor.displayName })
+      .from(activityEvent)
+      .innerJoin(actor, eq(actor.id, activityEvent.actorId))
+      .where(eq(activityEvent.id, row.eventId))
+      .get();
+    const result = ending?.payload.result as { to: string | null } | undefined;
+    if (ending && result?.to) return { author: ending.author, body: result.to };
+    if (row.commentId === null) return null;
+    return (
+      db
+        .select({ body: comment.body, author: actor.displayName })
+        .from(comment)
+        .innerJoin(actor, eq(actor.id, comment.authorId))
+        .where(eq(comment.id, row.commentId))
+        .get() ?? null
+    );
+  }
+
+  /** The email for `row` to `to`: `ended` as it reads now, the reason as the ending left it. */
   function messageOf(
     row: Row,
     ended: EndedIssue,
     to: string,
     settings: Extract<IssueEndMailSettings, { from: string }>,
   ) {
-    const reason =
-      row.commentId === null
-        ? undefined
-        : db
-            .select({ body: comment.body, author: actor.displayName })
-            .from(comment)
-            .innerJoin(actor, eq(actor.id, comment.authorId))
-            .where(eq(comment.id, row.commentId))
-            .get();
     const key = `${ended.key}-${ended.number}`;
     const origin = settings.publicUrl.replace(/\/+$/, "");
     const unsubscribe = unsubscribeUrl(
@@ -157,7 +177,7 @@ export function createIssueEndMailWorker(options: IssueEndMailWorkerOptions) {
         key,
         title: ended.title,
         status: row.status,
-        comment: reason ?? null,
+        reason: reasonOf(row),
         url: `${origin}/issues/${key}`,
         unsubscribeUrl: unsubscribe,
       }),

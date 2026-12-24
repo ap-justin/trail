@@ -89,6 +89,7 @@ test("an issue reads with its type, product and fields, its people as actors, an
     waitingSince: null,
     waitingSetBy: null,
     choices: null,
+    result: null,
     waitingOnYou: false,
     workflowState: "in_progress",
     dependsOn: [],
@@ -513,4 +514,11 @@ test("a note has no workflow state and no dependencies", async () => {
     blocks: [],
     hiddenBlockers: 0,
   });
+});
+
+test("a finished item reads with its result", async () => {
+  const p = addProject("Ended");
+  const key = await seed.item(p.key, "todo");
+  await v1("PATCH", `/items/${key}`, { status: "done", result: "Live in 2.1" });
+  expect((await get(`/items/${key}`)).body.result).toBe("Live in 2.1");
 });

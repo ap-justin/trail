@@ -184,6 +184,26 @@ export function validChoices(raw: string[]): string[] {
   return choices;
 }
 
+/** In characters, as the issue_result_check CHECK counts them. */
+export const RESULT_MAX = 500;
+
+/** A result as stored: trimmed, 1 to `RESULT_MAX` characters. */
+export function validResult(raw: string): string {
+  const result = raw.trim();
+  if (result === "") {
+    throw new ValidationError(
+      "result is blank: send how the item ended, like Exports now include archived items, or null to clear it",
+    );
+  }
+  const length = characters(result);
+  if (length > RESULT_MAX) {
+    throw new ValidationError(
+      `result is ${length} characters, and a result holds at most ${RESULT_MAX}: send how the item ended in a sentence or two, and put the detail in a comment (add_comment)`,
+    );
+  }
+  return result;
+}
+
 /** In UTF-16 code units, as zod's `.max` counts, so the API schema and the service agree. */
 export const BOT_TITLE_MAX = 40;
 

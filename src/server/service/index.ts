@@ -142,6 +142,7 @@ import {
   validPriority,
   validProductKey,
   validRepoUrl,
+  validResult,
   validSlug,
   validStatus,
   validStatusFilter,
@@ -524,6 +525,8 @@ export type IssuePatch = {
   comment?: string;
   /** the choices the ask offers; only sent with `ask`, and an ask sent without them offers none */
   choices?: string[];
+  /** how the item ended, on one that is or becomes done or canceled; null clears it */
+  result?: string | null;
 };
 export type CommentInput = {
   issueId: string;
@@ -923,6 +926,34 @@ function waitAfter(
   const ends =
     sent.waitingOn === null || next.type === "note" || isClosed(next.status);
   return ends && row.waitingOn !== null ? NOT_WAITING : undefined;
+}
+
+/**
+ * The result an update leaves on `row`: the one sent, else the one it has
+ * while its status stays, since a result tells of one ending. A note and an
+ * item that isn't done or canceled have none; a null sent there is taken.
+ */
+function resultAfter(
+  row: IssueRow,
+  sent: string | null | undefined,
+  next: {
+    key: string;
+    /** the refusal's opening, as updateItem words it */
+    becomes: string;
+    type: IssueType;
+    status: IssueStatus;
+  },
+): string | null {
+  if (isClosed(next.status)) {
+    if (sent !== undefined) return sent;
+    return next.status === row.status ? row.result : null;
+  }
+  if (sent == null) return null;
+  throw new ValidationError(
+    next.type === "note"
+      ? `${next.becomes}, and a note never ends, so it has no result: leave result out, and put the text in the note's description`
+      : `${next.key} ${row.status === next.status ? "is" : "becomes"} ${next.status}, and only a done or canceled item has a result: send status done or canceled with result, or post it with add_comment`,
+  );
 }
 
 /** Items waiting on `name`, ignoring the case of A-Z: the form issue_waiting_on_idx serves, where lower() would scan. */
@@ -3226,7 +3257,13 @@ export function createService({
       isClosed(changed.status) &&
       current.waitingOn !== null;
     tx.update(issue)
-      .set({ ...changed, ...(endsWait && NOT_WAITING), updatedAt: now })
+      .set({
+        ...changed,
+        ...(endsWait && NOT_WAITING),
+        // a result tells of the ending it was sent for
+        ...(changed.status !== undefined && { result: null }),
+        updatedAt: now,
+      })
       .where(eq(issue.id, current.id))
       .run();
     if (nextLabels && labelsChanged) setLabels(tx, current, nextLabels);
@@ -3511,7 +3548,7 @@ export function createService({
    * note's about, are those the caller reaches, since a replay may come from
    * another key of the bot or after a scope edit; a stored replay from before
    * items carried their product key and projects, or before migration 0023 gave
-   * them filedFor or 0032 choices, is brought to today's shape.
+   * them filedFor, 0032 choices or 0034 result, is brought to today's shape.
    */
   function currentShape(
     item: WrittenItem | LegacyStoredItem,
@@ -3532,6 +3569,7 @@ export function createService({
         projects,
         filedFor: item.filedFor ?? null,
         choices: item.choices ?? null,
+        result: item.result ?? null,
         workflowState: deriveWorkflowState({
           type: item.type,
           status: item.status,
@@ -4740,8 +4778,9 @@ export function createService({
      * never unassigned. On a product with an owner, only the owner moves an
      * item out of triage or changes its type, and only the owner or its filer
      * cancels it. A `comment` is posted in the same transaction, ahead of the
-     * change, so the email about an ending quotes it. `legacy` words the
-     * refusals for update_issue and PATCH /issues, which have no type field.
+     * change, so the email about an ending without a `result` quotes it.
+     * `legacy` words the refusals for update_issue and PATCH /issues, which
+     * have no type field.
      */
     updateItem(
       actor: ActingActor,
@@ -4859,6 +4898,8 @@ export function createService({
       const replacementLinks =
         patch.links === undefined ? undefined : validLinks(patch.links);
       const waitSent = waitRequested(patch);
+      const resultSent =
+        patch.result == null ? patch.result : validResult(patch.result);
       const change = (tx: Tx, row: IssueRow): Write<WrittenItem> => {
         const current = hydrateOne(tx, row, actor);
         const type = patch.type ?? row.type;
@@ -5034,6 +5075,12 @@ export function createService({
           type,
           status: nextStatus,
           assigneeId,
+          result: resultAfter(row, resultSent, {
+            key: current.key,
+            becomes,
+            type,
+            status: nextStatus,
+          }),
         };
         const changes = {
           ...changesOf<IssueRow>(row, fields),

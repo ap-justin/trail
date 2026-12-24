@@ -92,14 +92,14 @@ Didn't ask for it? Ignore this email and nothing happens.
   return { subject: "Your trail sign-in link", html, text };
 }
 
-/** The longest bot comment an issue-ended email quotes, in characters; a longer one is cut with an ellipsis. */
-const QUOTED_COMMENT_MAX = 1000;
+/** The longest reason an issue-ended email quotes, in characters; a longer one is cut with an ellipsis. */
+const QUOTED_REASON_MAX = 1000;
 
 const quoted = (body: string) => {
   const chars = [...body.trim()];
-  return chars.length <= QUOTED_COMMENT_MAX
+  return chars.length <= QUOTED_REASON_MAX
     ? chars.join("")
-    : `${chars.slice(0, QUOTED_COMMENT_MAX).join("").trimEnd()}…`;
+    : `${chars.slice(0, QUOTED_REASON_MAX).join("").trimEnd()}…`;
 };
 
 /** What the issue-ended email reports: the issue, how it ended and why, and its two links. */
@@ -107,32 +107,32 @@ export type IssueEnded = {
   key: string;
   title: string;
   status: "done" | "canceled";
-  /** the ender's newest comment on the issue, else the product owner's, as of the ending */
-  comment: { author: string; body: string } | null;
+  /** the result it ended with, else the ender's newest comment on it, else the product owner's, as of the ending */
+  reason: { author: string; body: string } | null;
   url: string;
   unsubscribeUrl: string;
 };
 
 /**
  * The email telling a person an issue filed for them ended, in the sign-in
- * email's look: no images, no tracking. The bot's comment is markdown, shown
- * as escaped plain text, never rendered.
+ * email's look: no images, no tracking. The reason is a bot's own text, a
+ * comment's markdown included, shown as escaped plain text, never rendered.
  */
 export function issueEndedEmail(
   ended: IssueEnded,
 ): Pick<MailMessage, "subject" | "html" | "text"> {
   const outcome = ended.status === "done" ? "is done" : "was canceled";
-  const comment = ended.comment && {
-    author: ended.comment.author,
-    body: quoted(ended.comment.body),
+  const reason = ended.reason && {
+    author: ended.reason.author,
+    body: quoted(ended.reason.body),
   };
   const href = escapeHtml(ended.url);
   const unsubscribe = escapeHtml(ended.unsubscribeUrl);
   const key = escapeHtml(ended.key);
   const mono = "ui-monospace,Menlo,Consolas,monospace";
-  const commentHtml = comment
-    ? `<div style="font:500 14px/1.5 ${font};color:#0a0a0a;padding-bottom:6px">${escapeHtml(comment.author)} wrote:</div>
-<div style="font:400 15px/1.5 ${font};color:#0a0a0a;white-space:pre-wrap;word-break:break-word;border-left:3px solid #e5e5e5;padding:0 0 0 12px;margin-bottom:24px">${escapeHtml(comment.body)}</div>
+  const reasonHtml = reason
+    ? `<div style="font:500 14px/1.5 ${font};color:#0a0a0a;padding-bottom:6px">${escapeHtml(reason.author)} wrote:</div>
+<div style="font:400 15px/1.5 ${font};color:#0a0a0a;white-space:pre-wrap;word-break:break-word;border-left:3px solid #e5e5e5;padding:0 0 0 12px;margin-bottom:24px">${escapeHtml(reason.body)}</div>
 `
     : "";
   const html = `<!doctype html>
@@ -142,19 +142,19 @@ export function issueEndedEmail(
 <div style="font:600 18px/1.2 ${font};color:#0a0a0a;padding-bottom:24px">trail<span style="color:#006375">.</span></div>
 <div style="font:400 16px/1.5 ${font};color:#0a0a0a;padding-bottom:12px">The issue filed for you ${outcome}.</div>
 <div style="font:600 16px/1.4 ${font};color:#0a0a0a;padding-bottom:24px"><span style="font:500 14px/1.4 ${mono};color:#636363">${key}</span>&nbsp; ${escapeHtml(ended.title)}</div>
-${commentHtml}<div style="padding-bottom:24px"><a href="${href}" style="display:inline-block;background:#171717;color:#fafafa;font:500 15px/1 ${font};padding:13px 20px;border-radius:6px;text-decoration:none">Open ${key}</a></div>
+${reasonHtml}<div style="padding-bottom:24px"><a href="${href}" style="display:inline-block;background:#171717;color:#fafafa;font:500 15px/1 ${font};padding:13px 20px;border-radius:6px;text-decoration:none">Open ${key}</a></div>
 <div style="border-top:1px solid #e5e5e5;padding-top:16px;font:400 12px/1.5 ${font};color:#636363">You get this email each time an issue filed for you is done or canceled. <a href="${unsubscribe}" style="color:#636363">Stop these emails</a></div>
 </div>
 </body></html>
 `;
-  const commentText = comment
-    ? `${comment.author} wrote:\n\n${comment.body}\n\n`
+  const reasonText = reason
+    ? `${reason.author} wrote:\n\n${reason.body}\n\n`
     : "";
   const text = `The issue filed for you ${outcome}.
 
 ${ended.key}  ${ended.title}
 
-${commentText}Open it in trail:
+${reasonText}Open it in trail:
 ${ended.url}
 
 You get this email each time an issue filed for you is done or canceled. Stop these emails:

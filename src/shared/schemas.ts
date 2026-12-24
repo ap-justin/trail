@@ -37,6 +37,7 @@ import {
   ISSUE_LINKS_MAX,
   ITEM_NOTES_MAX,
   NOTE_ABOUT_MAX,
+  RESULT_MAX,
   SLUG_MAX,
   STATUS_FILTER_HELP,
   WAITING_ON_MAX,
@@ -414,6 +415,11 @@ export const issueSchema = z
           "The choices the ask offers, shown to the person as buttons; null when it offers none.",
         example: ["Frankfurt", "Virginia"],
       }),
+    result: z.string().nullable().meta({
+      description:
+        "How a done or canceled item ended, as plain text; null when nobody said, and on any other item.",
+      example: "Exports keep the header row. Live since v2.4.",
+    }),
     workflowState: itemWorkflowStateSchema.nullable().meta({
       description:
         "Derived live workflow state: done, in_progress, ready (open with blockers satisfied and waiting on nobody), blocked, waiting_on, triage or canceled; null on a note.",
@@ -818,6 +824,10 @@ const activityPayload = z
         description:
           "Beside waitingOn, in the same form: the choices, left out when the ask offers none ({from, to} when either ask does).",
       }),
+    result: eventWaitChange.optional().meta({
+      description:
+        "On an issue.updated that set, changed or cleared how the item ended: {from, to}.",
+    }),
   })
   .meta({
     description: `What the event changed or created; its fields depend on action. ${NOTE_EVENT_ABOUT} ${ITEM_EVENT_DEPENDS_ON}`,
@@ -1277,6 +1287,10 @@ export const unifiedEntrySchema = z.union([
       key: z.string(),
       title: z.string(),
       reason: z.enum(inboxReasons),
+      result: z.string().optional().meta({
+        description:
+          "On an ended notice: how the item ended. Left out when nobody said.",
+      }),
       createdAt: timestamp,
       readAt: timestamp.nullable(),
     })
@@ -2054,11 +2068,20 @@ export const itemUpdateSchema = z
       }),
       comment: text.min(1).optional().meta({
         description:
-          "A comment to post on the item with the change: both are saved or neither is, and the comment comes first, so the email about an ending quotes it. The key needs the comments action.",
+          "A comment to post on the item with the change: both are saved or neither is, and the comment comes first. The key needs the comments action.",
       }),
       choices: choiceTexts.optional().meta({
         description: `${CHOICES} An ask sent without choices drops the last ask's.`,
       }),
+      result: z
+        .string()
+        .nullable()
+        .optional()
+        .meta({
+          description: `How the item ended, or why it was canceled: plain text, trimmed, 1 to ${RESULT_MAX} characters. Goes with status done or canceled, or on an item already there; null clears it.`,
+          maxLength: RESULT_MAX,
+          example: "Exports keep the header row. Live since v2.4.",
+        }),
     },
     renamedFields({
       assigneeId: nowNamed("assignee"),
@@ -2940,6 +2963,9 @@ export const webItemSchema = z.object({
   createdAt: timestamp,
   updatedAt: timestamp,
   completedAt: timestamp.nullable(),
+  result: z.string().nullable().meta({
+    description: "How a done or canceled item ended; null when nobody said.",
+  }),
   ...webWaitFields,
   waitingSetBy: webActorSchema.nullable().meta({
     description: "The bot that set the ask; null when it waits on nobody.",

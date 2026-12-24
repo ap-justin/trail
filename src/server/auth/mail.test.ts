@@ -165,7 +165,7 @@ const ended = {
   key: "ATL-7",
   title: "Export drops the last row",
   status: "done" as const,
-  comment: {
+  reason: {
     author: "Atlas",
     body: "Fixed in the CSV writer: the last row was never flushed.",
   },
@@ -215,7 +215,7 @@ test("a canceled issue says so, and one with no owner-bot comment has no comment
   const { subject, html, text } = issueEndedEmail({
     ...ended,
     status: "canceled",
-    comment: null,
+    reason: null,
   });
   expect(subject).toBe("ATL-7 was canceled: Export drops the last row");
   expect(text).toMatch(/^The issue filed for you was canceled\.\n/);
@@ -228,7 +228,7 @@ test("a hostile title and comment arrive escaped, the comment as plain text and 
   const { subject, html, text } = issueEndedEmail({
     ...ended,
     title: `<script>alert("t")</script>`,
-    comment: {
+    reason: {
       author: "<b>Atlas</b>",
       body: `**bold** <img src="https://evil.example/p.png"> [x](https://evil.example) ${"long ".repeat(400)}`,
     },

@@ -170,6 +170,33 @@ test("an ended issue's email goes to the person's address once, with the issue, 
   });
 });
 
+test("the email quotes the result sent with the ending, not the comment beside it or a later correction", async () => {
+  const filed = await api("POST", "/items", handled.key, {
+    type: "issue",
+    product: "WRK",
+    title: "Search misses accents",
+    filed_for: "handler",
+  });
+  await api("PATCH", `/items/${filed.key}`, bot.key, {
+    status: "canceled",
+    result: "The new search in 2.1 covers it.",
+    comment: "Closing after a check with the search team.",
+  });
+  await api("PATCH", `/items/${filed.key}`, bot.key, {
+    result: "Corrected afterwards.",
+  });
+  const sent: MailMessage[] = [];
+  await worker(async (m) => {
+    sent.push(m);
+  }).tick();
+  expect(sent).toHaveLength(1);
+  const text = sent[0]?.text;
+  expect(text).toContain("tester wrote:");
+  expect(text).toContain("The new search in 2.1 covers it.");
+  expect(text).not.toContain("search team");
+  expect(text).not.toContain("Corrected afterwards");
+});
+
 test("the email carries the issue's title as it reads when sent, not when it ended", async () => {
   const key = await ended("done", "Old title");
   await api("PATCH", `/items/${key}`, bot.key, {

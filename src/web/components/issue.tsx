@@ -23,6 +23,7 @@ import { ActorAvatar, ActorName, BotTitle } from "@/components/actor";
 import { AnswerAsk, AnswerNotice, focusIsLost } from "@/components/answer-ask";
 import { AppLink, textLinkFocus, textLinkTap } from "@/components/app-link";
 import { ItemDependencies } from "@/components/item-dependencies";
+import { LinkedText } from "@/components/linked-text";
 import { Markdown } from "@/components/markdown";
 import { IssueError, IssueSkeleton, NotFoundPanel } from "@/components/states";
 import {
@@ -307,6 +308,29 @@ function WaitingAskCallout({
           className="col-start-2 mt-1.5"
         />
       )}
+    </section>
+  );
+}
+
+/**
+ * How a finished item ended, in the waiting callout's place: a wait ends with
+ * the item, so the page never shows both.
+ */
+function Result({ issue }: { issue: WebItemView }) {
+  const labelId = useId();
+  if (issue.result === null) return null;
+  return (
+    <section
+      aria-labelledby={labelId}
+      className="mx-4 rounded-xl bg-muted px-3 py-2.5 lg:mx-0 lg:mt-4"
+    >
+      {/* no heading: the description's own would nest under it */}
+      <p id={labelId} className="mb-0.5 font-medium">
+        {issue.status === "canceled" ? "Why it was canceled" : "Result"}
+      </p>
+      <p className="wrap-anywhere whitespace-pre-wrap">
+        <LinkedText>{issue.result}</LinkedText>
+      </p>
     </section>
   );
 }
@@ -1268,8 +1292,8 @@ function CommentBox({
 /**
  * An item (issue, todo or note) as people see it: everything read-only except the comment box
  * at the end of the timeline. At 1440 a main column beside a 280px rail of Properties, Links, About
- * and Notes; below, one column in the order title, waiting callout, description, properties,
- * links, about, notes, activity, comment box.
+ * and Notes; below, one column in the order title, waiting callout or result, description,
+ * properties, links, about, notes, activity, comment box.
  */
 export function IssueView(props: IssueViewProps) {
   const { issue } = props;
@@ -1285,6 +1309,7 @@ export function IssueView(props: IssueViewProps) {
     <div className="flex flex-col lg:grid lg:grid-cols-[minmax(0,--spacing(190))_--spacing(70)] lg:grid-rows-[auto_auto_auto_auto_auto_1fr] lg:gap-x-12 lg:px-8 lg:py-6">
       <Header issue={data} />
       <WaitingCallout issue={data} answers={props.answers} />
+      <Result issue={data} />
       {data.description.trim() !== "" && (
         <Markdown className="px-4 py-3.5 lg:mt-4 lg:p-0">
           {data.description}

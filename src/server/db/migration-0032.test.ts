@@ -61,7 +61,7 @@ beforeAll(() => {
   for (const table of ["issue", "comment"]) {
     before[table] = rows(db, `select * from ${table} order by 1`);
   }
-  migrate(db);
+  migrate(db, through(32));
   return () => db.$client.close();
 });
 

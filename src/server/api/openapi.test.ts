@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { setupTestApp } from "../test-app.js";
 import { PNG } from "../test-images.js";
+import { ENDING_EMAIL } from "./items.js";
 
 const { app, bot, request } = setupTestApp();
 
@@ -391,13 +392,13 @@ test("GET /projects/{ref} types progress as always there, and no other project r
   );
 });
 
-test("PATCH /items/{key} says what update_item says about the email an ending sends, so a REST bot sends its comment along too", async () => {
+test("PATCH /items/{key} says what update_item says about the email an ending sends, so a REST bot sends its result along too", async () => {
   const res = await request("GET", "/api/v1/openapi.json", { key: null });
   const spec = (await res.json()) as {
     paths: Record<string, Record<string, { description?: string }>>;
   };
   expect(spec.paths["/items/{key}"]?.patch?.description).toContain(
-    "The email quotes your latest comment on the item, else the product's own bot's: send the result or the reason as comment in the same update.",
+    ENDING_EMAIL,
   );
 });
 

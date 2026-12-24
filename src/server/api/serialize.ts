@@ -185,6 +185,7 @@ export function toIssue(row: Issue): IssueView {
     waitingSince: row.waitingSince?.toISOString() ?? null,
     waitingSetBy: row.waitingSetBy,
     choices: row.choices,
+    result: row.result,
     workflowState: row.workflowState,
     dependsOn: row.dependsOn,
     blockedBy: row.blockedBy,
@@ -462,6 +463,7 @@ export function toUnifiedEntry(row: UnifiedEntry): UnifiedEntryView {
     key: row.key,
     title: row.title,
     reason: row.reason,
+    ...(row.result !== undefined && { result: row.result }),
     createdAt: row.createdAt.toISOString(),
     readAt: row.readAt?.toISOString() ?? null,
   };

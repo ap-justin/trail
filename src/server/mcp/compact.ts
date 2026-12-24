@@ -36,6 +36,7 @@ export function toCompactItem(row: Issue) {
     waitingOn: row.waitingOn,
     ask: row.ask,
     ...(row.choices && { choices: row.choices }),
+    ...(row.result !== null && { result: row.result }),
     blockedBy: row.blockedBy.map((b) => b.key),
     // without it, an item blocked only by items out of reach would read as blocked by nothing
     ...(row.hiddenBlockers > 0 && { hiddenBlockers: row.hiddenBlockers }),
@@ -73,6 +74,8 @@ const changedBy: Record<keyof ItemUpdate, (keyof IssueView)[]> = {
   ask: ["ask", "choices"],
   choices: ["choices"],
   comment: [],
+  // every confirmation carries the item's result, when it has one
+  result: [],
 };
 
 /** The updated item as a short confirmation: where it stands, the saved value of every field `patch` set, and the id of the comment it posted. */
@@ -92,6 +95,7 @@ export function toUpdateConfirmation(
       assignee: view.assignee?.name ?? null,
       workflowState: view.workflowState,
       waitingOn: view.waitingOn,
+      ...(view.result !== null && { result: view.result }),
       updatedAt: view.updatedAt,
       ...Object.fromEntries(changed.map((field) => [field, view[field]])),
     },
