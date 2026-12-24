@@ -838,7 +838,7 @@ function waitAtStart(
   const { waitingOn, ask, choices = null } = waitRequested(input);
   if (waitingOn == null || ask === undefined) {
     throw new ValidationError(
-      "ask needs waiting_on: send waiting_on with it, the name of the person the item waits on, like Justin",
+      "ask needs waiting_on: send waiting_on with it, the name of the person the item waits on, like Sam",
     );
   }
   return {
@@ -6425,7 +6425,7 @@ export function createService({
       const waitingOn = query.waitingOn?.trim();
       if (waitingOn === "") {
         throw new ValidationError(
-          "waiting_on is blank: send the name of a person items wait on, like Justin",
+          "waiting_on is blank: send the name of a person items wait on, like Sam",
         );
       }
       const text = query.query?.trim();

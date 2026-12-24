@@ -126,13 +126,13 @@ export function validWaitingOn(raw: string): string {
   const name = raw.trim();
   if (name === "") {
     throw new ValidationError(
-      "waiting_on is blank: send the name of the person the item waits on, like Justin, or null to stop waiting",
+      "waiting_on is blank: send the name of the person the item waits on, like Sam, or null to stop waiting",
     );
   }
   const length = characters(name);
   if (length > WAITING_ON_MAX) {
     throw new ValidationError(
-      `waiting_on is ${length} characters, and a name holds at most ${WAITING_ON_MAX}: send the person's name alone, like Justin, and put what you need from them in ask`,
+      `waiting_on is ${length} characters, and a name holds at most ${WAITING_ON_MAX}: send the person's name alone, like Sam, and put what you need from them in ask`,
     );
   }
   return name;

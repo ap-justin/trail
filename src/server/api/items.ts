@@ -61,7 +61,13 @@ export const ITEM_RESULT =
 
 /** What waiting_on and ask are: the MCP instructions, update_item, list_items and PATCH /items/{key} all say it. */
 export const WAITING_ON =
-  "waiting_on and ask make an item wait on a person: waiting_on is their name as free text, like Justin (at most 60 characters, matched ignoring the case of A-Z, never checked against anyone), and ask is one sentence on what they have to do (at most 280). Set both with update_item, or as you create a todo or an issue; ask alone replaces the ask of an item already waiting, and waiting_on null, sent alone, clears both. When the answer is one of a few, send 2 to 4 choices with the ask, at most 40 characters each, and the person picks one with one click. Their answer, picked or written, arrives as their comment and ends the wait; any other comment of theirs leaves the item waiting. A short list_items row carries choices only when the ask offers any. The wait clears itself when the item moves to done or canceled, and a note never waits. list_items with waiting_on lists every item waiting on that person, across every product this key reaches. An item waiting on Justin is how a bot asks him for anything: log the ask here, not in chat.";
+  "waiting_on and ask make an item wait on a person: waiting_on is their name as free text, like Sam (at most 60 characters, matched ignoring the case of A-Z, never checked against anyone), and ask is one sentence on what they have to do (at most 280). Set both with update_item, or as you create a todo or an issue; ask alone replaces the ask of an item already waiting, and waiting_on null, sent alone, clears both. When the answer is one of a few, send 2 to 4 choices with the ask, at most 40 characters each, and the person picks one with one click. Their answer, picked or written, arrives as their comment and ends the wait; any other comment of theirs leaves the item waiting. A short list_items row carries choices only when the ask offers any. The wait clears itself when the item moves to done or canceled, and a note never waits. list_items with waiting_on lists every item waiting on that person, across every product this key reaches.";
+
+/** Whom bots ask for anything here, TRAIL_ASK_PERSON; "" when it is unset. MCP only: the OpenAPI document is the same on every trail. */
+export const asksGoTo = (person: string | undefined): string =>
+  person === undefined
+    ? ""
+    : ` An item waiting on ${person} is how a bot asks them for anything: log the ask here, not in chat.`;
 
 /** What parked_until is: update_item and PATCH /items/{key} both say it. */
 export const PARKED =

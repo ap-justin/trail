@@ -1276,6 +1276,28 @@ describe("reading order", () => {
     },
   );
 
+  test.each([
+    [
+      "an item in triage",
+      () => issue({ status: "triage", workflowState: "triage" }),
+      "Open",
+    ],
+    [
+      "a canceled item",
+      () => issue({ status: "canceled", workflowState: "canceled" }),
+      "Canceled",
+    ],
+    ["a note", () => note({ status: "archived" }), "Archived"],
+  ] as const)(
+    "the header carries the status of %s, which has no workflow row, for the phone",
+    (_, data, label) => {
+      renderIssue({ issue: { status: "ready", data: data() } });
+      expect(
+        within(screen.getByRole("banner")).getByText(label),
+      ).toBeInTheDocument();
+    },
+  );
+
   test("at lg the header is one unwrapped column, so the byline sits under the full-width title", () => {
     renderIssue();
     // a wrapping column breaks the basis-full title and the byline into side-by-side columns

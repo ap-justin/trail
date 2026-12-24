@@ -174,7 +174,7 @@ test.each([
   [
     "a name over 60 characters",
     { waiting_on: "J".repeat(61), ask: "Pick a region" },
-    "validation_failed: waiting_on is 61 characters, and a name holds at most 60: send the person's name alone, like Justin, and put what you need from them in ask",
+    "validation_failed: waiting_on is 61 characters, and a name holds at most 60: send the person's name alone, like Sam, and put what you need from them in ask",
   ],
 ])("%s is refused", async (_, args, message) => {
   const alpha = await productBot(`Refused ${message.length}`);
