@@ -172,6 +172,16 @@ const signatureOf = ({ headers, body }: Received, secret = SECRET) =>
     )
     .digest("hex")}`;
 
+test("an event an earlier release queued under its old name goes out under that name", async () => {
+  reset();
+  const key = await newProject();
+  await subscribe([key]);
+  await api("POST", "/issues", { projectId: key, title: "Queued before" });
+  db.update(webhookDelivery).set({ type: "trail.issue.created" }).run();
+  await until(worker(), () => received.length === 1);
+  expect(JSON.parse(received[0]?.body ?? "").type).toBe("trail.issue.created");
+});
+
 test("an issue, a comment and a status change each arrive once, signed, in order", async () => {
   reset();
   const key = await newProject();

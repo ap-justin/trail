@@ -1560,13 +1560,13 @@ export const webhookDelivery = sqliteTable(
     // the event's or the message's seq: a subscription's deliveries go out in this order,
     // and a subscription carries one kind, so the two sequences never share a queue
     seq: integer("seq").notNull(),
-    // trail.<action>
+    // the type the body is sent with: deliveryTypeOf's for an event, trail.message.received for a message
     type: text("type").notNull(),
     status: text("status", { enum: webhookDeliveryStatuses })
       .notNull()
       .default("pending"),
     // the JSON sent, built at the first attempt so a retry sends the same bytes;
-    // never kept for a note event, whose about keys follow the key sending it
+    // not kept when the payload carries about or dependsOn, whose keys follow the key sending it
     body: text("body"),
     attempts: integer("attempts").notNull().default(0),
     nextAttemptAt: integer("next_attempt_at", {
@@ -1591,7 +1591,7 @@ export const webhookDelivery = sqliteTable(
       t.subscriptionId,
       t.messageId,
     ),
-    // one delivery per type of an event: a product event goes out under its old type too, for one release
+    // type is in the key because an earlier release queued some events under two types
     unique("webhook_delivery_subscription_event_type_unique").on(
       t.subscriptionId,
       t.eventId,

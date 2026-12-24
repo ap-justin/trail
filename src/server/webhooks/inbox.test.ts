@@ -9,7 +9,7 @@ import {
 } from "../db/schema.js";
 import { MESSAGE_TEXT_MAX_BYTES } from "../service/messages.js";
 import { projectKey, setupTestApp, testWebhookSettings } from "../test-app.js";
-import { createWebhookWorker } from "./worker.js";
+import { createWebhookWorker, WAITING_NOTICE } from "./worker.js";
 
 const { db, bus, request, addBot, published } = setupTestApp();
 type Sent = { url: string; headers: Record<string, string>; body: string };
@@ -95,6 +95,35 @@ test("an inbox webhook gets each message to its bot, signed, with the whole mess
       },
     },
   });
+});
+
+test("a notice an earlier release queued for another bot is dropped, so that bot never gets the message", async () => {
+  const { alpha, beta } = bots();
+  const hook = await api(beta.key, "POST", "/webhooks", {
+    kind: "inbox",
+    url: `https://beta.example.com/inbox${n}`,
+    secret: SECRET,
+  });
+  await api(alpha.key, "POST", "/messages", {
+    to: beta.actor.displayName,
+    text: "for one bot only",
+  });
+  db.update(webhookDelivery)
+    .set({ type: "trail.message.waiting" })
+    .where(eq(webhookDelivery.subscriptionId, hook.id))
+    .run();
+  await worker.tick();
+  expect(sent).toEqual([]);
+  expect(
+    db
+      .select({
+        status: webhookDelivery.status,
+        lastError: webhookDelivery.lastError,
+      })
+      .from(webhookDelivery)
+      .where(eq(webhookDelivery.subscriptionId, hook.id))
+      .all(),
+  ).toEqual([{ status: "failed", lastError: WAITING_NOTICE }]);
 });
 
 test("a handled sender's handler name rides the signed delivery and the REST inbox, by name alone", async () => {
