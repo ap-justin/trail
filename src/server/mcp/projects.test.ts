@@ -389,7 +389,11 @@ test("project writes record project.created, project.updated and item_added and 
     items: [todo.key],
   });
   const events = (
-    await call(nu.client, "list_activity", { project: slug, limit: 200 })
+    await call(nu.client, "list_activity", {
+      project: slug,
+      limit: 200,
+      full: true,
+    })
   ).items as Body[];
   expect(
     events.map((e) => [e.action, e.subjectType, e.product, e.projectSlug]),

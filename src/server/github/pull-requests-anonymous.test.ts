@@ -108,7 +108,10 @@ test("list_items and the legacy item routes show pr too", async () => {
     },
     { url: "https://example.com/doc", title: "https://example.com/doc" },
   ];
-  const listed = await call(client, "list_items", { product });
+  const listed = await call(client, "list_items", {
+    product,
+    full: true,
+  });
   expect((listed.items as Body[]).find((i) => i.key === key)?.links).toEqual(
     expected,
   );

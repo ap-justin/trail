@@ -34,6 +34,7 @@ import {
   ITEM_NOTES_MAX,
   NOTE_ABOUT_MAX,
   SLUG_MAX,
+  STATUS_FILTER_HELP,
   WAITING_ON_MAX,
 } from "../server/service/validate.js";
 import {
@@ -962,7 +963,7 @@ export const whoamiSchema = actorSchema
       })
       .nullable()
       .meta({
-        description: `${HANDLER} Only here does a bot read its handler's email; list_bots shows other bots' handlers by name alone. Null until the operator sets one with \`trail bot handler\`.`,
+        description: `${HANDLER} Only here does a bot read its handler's email; list_bots with full true shows other bots' handlers by name alone. Null until the operator sets one with \`trail bot handler\`.`,
       }),
   })
   .openapi("Whoami");
@@ -2143,13 +2144,36 @@ export const threadPageSchema = pageSchema(messageSchema)
   })
   .openapi("Thread");
 
+export const commentListQuerySchema = pageQuerySchema.extend({
+  order: z.enum(["oldest", "newest"]).optional().meta({
+    description:
+      "Default oldest first. newest lists the latest comments first: with limit 3, the last three.",
+  }),
+});
+
 export const issueListQuerySchema = pageQuerySchema.extend({
   ...legacyProductFields(false),
   status: workStatusSchema.optional(),
   assigneeId: id.optional(),
 });
 
+// the string stands for the comma form, which the service splits
+const statusFilterSchema = z
+  .union([issueStatusSchema, z.array(issueStatusSchema).min(1), z.string()], {
+    error: STATUS_FILTER_HELP,
+  })
+  .meta({
+    description:
+      'One status, or several as an array or "open,in_progress": triage, open, in_progress, done or canceled for issues and todos; current or archived with type note or about.',
+    example: "open",
+  });
+
 export const itemListQuerySchema = pageQuerySchema.extend({
+  query: z.string().max(200).optional().meta({
+    description:
+      "Text in an item's title, key or sourceKey, ignoring the case of A-Z. An item it names exactly, like TRL-12, comes first. Combines with the other filters.",
+    example: "TRL-12",
+  }),
   product: productRef.optional(),
   project: projectSlug.optional().meta({
     description:
@@ -2159,10 +2183,7 @@ export const itemListQuerySchema = pageQuerySchema.extend({
     description:
       "todo, issue or note. Left out, issues and todos only: notes are listed only with type note or about.",
   }),
-  status: issueStatusSchema.optional().meta({
-    description:
-      "triage, open, in_progress, done or canceled for issues and todos; current or archived with type note or about.",
-  }),
+  status: statusFilterSchema.optional(),
   assignee: assigneeRef.optional(),
   about: z.string().min(1).max(200).optional().meta({
     description:
@@ -2192,6 +2213,11 @@ export const activityListQuerySchema = pageQuerySchema.extend({
   after: z.string().optional().meta({
     description:
       "Resumes oldest first after this cursor; empty starts from the first event. The page's nextCursor is never null: pass it as `after` to poll for newer events. Bound to the filters (product or projectId, project, actorId) it was issued under.",
+  }),
+  since: z.string().optional().meta({
+    description:
+      "An ISO time with Z or an offset: only events from then on. Send it again with each cursor.",
+    example: "2026-12-01T09:00:00Z",
   }),
   product: productRef.optional(),
   project: projectSlug.optional().meta({

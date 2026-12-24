@@ -321,7 +321,10 @@ test("list_activity following with after: shows a note's events to a key reachin
     item: note.key,
     removeAbout: [inside.key],
   });
-  const page = await call(follower, "list_activity", { after: "" });
+  const page = await call(follower, "list_activity", {
+    after: "",
+    full: true,
+  });
   const mine = page.items.filter(
     (e: Body) => e.subjectId === note.id && e.action.startsWith("issue."),
   );
@@ -701,6 +704,7 @@ test("a note's status is current or archived, an issue's or a todo's never is, a
     await call(owner.client, "update_item", {
       item: note.key,
       status: "archived",
+      full: true,
     }),
   ).toMatchObject({ status: "archived", completedAt: null });
   expect(
@@ -992,7 +996,10 @@ test("the update that turns a todo or an issue into a note names the about it to
     });
   }
   const activity = (
-    await call(follower, "list_activity", { product: owner.product })
+    await call(follower, "list_activity", {
+      product: owner.product,
+      full: true,
+    })
   ).items;
   for (const item of [todo, issue]) {
     const turned = activity.find(
@@ -1031,7 +1038,11 @@ test("only the product's bot turns an item into a note: it keeps its key, drops 
   });
   for (const item of [issue, todo]) {
     expect(
-      await call(owner.client, "update_item", { item: item.key, type: "note" }),
+      await call(owner.client, "update_item", {
+        item: item.key,
+        type: "note",
+        full: true,
+      }),
     ).toMatchObject({
       key: item.key,
       type: "note",
@@ -1092,7 +1103,7 @@ test("a note turned back into an issue goes to triage, into a todo opens with th
   ).toMatchObject({
     type: "todo",
     status: "open",
-    assignee: { name: "Reverter" },
+    assignee: "Reverter",
   });
 });
 
@@ -1139,7 +1150,7 @@ test("on a product with no owner no bot turns an item into a note or a note into
       item: issue.key,
       type: "todo",
     }),
-  ).toMatchObject({ type: "todo", assignee: { name: "Ownerless filer" } });
+  ).toMatchObject({ type: "todo", assignee: "Ownerless filer" });
 });
 
 test("get_project and get_product count notes apart from the work counts", async () => {
@@ -1268,7 +1279,7 @@ test("a note's events go out as trail.item.* with type note, and under the depre
   const created = (
     await call(owner.client, "list_activity", { product: owner.product })
   ).items.find(
-    (e: Body) => e.action === "issue.created" && e.payload.key === note.key,
+    (e: Body) => e.action === "issue.created" && e.item?.key === note.key,
   );
   expect(created.payload).toMatchObject({ type: "note", status: "current" });
 });
@@ -1302,7 +1313,10 @@ test("a note's events name only the items in its own product it is about, counti
   });
 
   const activity = (
-    await call(follower, "list_activity", { product: atlas.product })
+    await call(follower, "list_activity", {
+      product: atlas.product,
+      full: true,
+    })
   ).items.filter((e: Body) => e.subjectId === note.id);
   const payloadOf = (action: string) =>
     activity.find((e: Body) => e.action === action)?.payload;
@@ -1454,9 +1468,9 @@ test("list_activity on a key reaching the note only through a project names only
     removeAbout: [inside.key],
   });
 
-  const activity = (await call(follower, "list_activity", {})).items.filter(
-    (e: Body) => e.subjectId === note.id,
-  );
+  const activity = (
+    await call(follower, "list_activity", { full: true })
+  ).items.filter((e: Body) => e.subjectId === note.id);
   const payloadOf = (action: string) =>
     activity.find((e: Body) => e.action === action)?.payload;
   expect(payloadOf("issue.created")).toMatchObject({
@@ -1531,7 +1545,7 @@ test("a swap among about items a project key doesn't reach is no event and no we
   });
 
   const eventsOf = async (client: typeof follower) =>
-    (await call(client, "list_activity", {})).items
+    (await call(client, "list_activity", { full: true })).items
       .filter((e: Body) => e.subjectId === note.id)
       .map((e: Body) => [e.action, e.payload]);
   expect(
@@ -1990,6 +2004,7 @@ test("the owner turns an archived note into a todo or an issue, which leaves the
   const todo = await call(owner.client, "update_item", {
     item: toTodo.key,
     type: "todo",
+    full: true,
   });
   expect(todo).toMatchObject({
     type: "todo",

@@ -93,6 +93,80 @@ test("GET /items/:key/comments lists the thread oldest first, paged", async () =
   });
 });
 
+test("GET /items/:key/comments with order newest starts from the last comment and pages back; a cursor holds only for the order it came from", async () => {
+  const product = await request("POST", "/api/v1/products", {
+    json: { key: projectKey(), name: "turned" },
+  });
+  const { key: productKey } = (await product.json()) as { key: string };
+  const item = await request("POST", "/api/v1/items", {
+    json: { type: "todo", product: productKey, title: "turned" },
+  });
+  const { key } = (await item.json()) as { key: string };
+  await atFakeTimeAsync(
+    ["first", "second", "third"].map(
+      (body) => () =>
+        request("POST", `/api/v1/items/${key}/comments`, { json: { body } }),
+    ),
+  );
+  const read = async (query: string) => {
+    const res = await request("GET", `/api/v1/items/${key}/comments?${query}`);
+    // biome-ignore lint/suspicious/noExplicitAny: loose response bodies for field reads
+    return (await res.json()) as any;
+  };
+  const latest = await read("order=newest&limit=2");
+  expect(latest.items.map((c: { body: string }) => c.body)).toEqual([
+    "third",
+    "second",
+  ]);
+  const earlier = await read(
+    `order=newest&limit=2&cursor=${latest.nextCursor}`,
+  );
+  expect(earlier).toMatchObject({
+    items: [{ body: "first" }],
+    nextCursor: null,
+  });
+
+  expect((await read(`cursor=${latest.nextCursor}`)).error).toEqual({
+    code: "validation_failed",
+    message:
+      "cursor was issued for a list with order newest, and this is a list without query or order newest: repeat the arguments the cursor came from, or drop it to start over",
+  });
+});
+
+test("GET /items/:key/comments resumes from a cursor issued before order existed", async () => {
+  const product = await request("POST", "/api/v1/products", {
+    json: { key: projectKey(), name: "old cursor" },
+  });
+  const { key: productKey } = (await product.json()) as { key: string };
+  const item = await request("POST", "/api/v1/items", {
+    json: { type: "todo", product: productKey, title: "old cursor" },
+  });
+  const { key } = (await item.json()) as { key: string };
+  const [first] = await atFakeTimeAsync(
+    ["first", "second"].map(
+      (body) => () =>
+        request("POST", `/api/v1/items/${key}/comments`, { json: { body } }),
+    ),
+  );
+  if (!first) throw new Error("no first comment");
+  const { id, createdAt } = (await first.json()) as {
+    id: string;
+    createdAt: string;
+  };
+  // the cursor's stored form then: the last row's time and id
+  const cursor = Buffer.from(
+    JSON.stringify([Date.parse(createdAt), id]),
+  ).toString("base64url");
+  const res = await request(
+    "GET",
+    `/api/v1/items/${key}/comments?cursor=${cursor}`,
+  );
+  expect(await res.json()).toMatchObject({
+    items: [{ body: "second" }],
+    nextCursor: null,
+  });
+});
+
 test("GET /items/:key/comments on an issue with none is one empty page", async () => {
   const { product: projectId } = (await (
     await request("GET", `/api/v1/items/${issueId}`)

@@ -51,13 +51,16 @@ test("file_issue with filed_for handler and no handler is refused, naming the co
   );
 });
 
-test("whoami shows the bot's own handler with email; list_bots shows handlers by name alone", async () => {
+test("whoami shows the bot's own handler with email; list_bots with full shows handlers by name alone", async () => {
   expect((await call(handled, "whoami")).handler).toEqual({
     name: "ada.mcp",
     email: ADA,
   });
   expect((await call(unhandled, "whoami")).handler).toBeNull();
-  const { items } = await call(admin, "list_bots", { limit: 100 });
+  const { items } = await call(admin, "list_bots", {
+    limit: 100,
+    full: true,
+  });
   const handlers = items.map((b: { name: string; handler: unknown }) => [
     b.name,
     b.handler,

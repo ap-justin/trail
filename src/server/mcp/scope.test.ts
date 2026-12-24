@@ -199,7 +199,10 @@ test("list tools show a scoped key only its products, their items and their acti
   expect(
     (await call(scopedClient, "list_products")).items.map((p: Body) => p.key),
   ).toEqual([a.key]);
-  const everyIssue = await call(wide, "list_items", { limit: 200 });
+  const everyIssue = await call(wide, "list_items", {
+    limit: 200,
+    full: true,
+  });
   expect(everyIssue.nextCursor).toBeNull();
   const inA = everyIssue.items
     .filter((i: Body) => i.projectId === a.id)
@@ -212,13 +215,18 @@ test("list tools show a scoped key only its products, their items and their acti
       (i: Body) => i.key,
     ),
   ).toEqual(inA);
-  const all = (await call(wide, "list_activity", { limit: 200 })).items;
+  const all = (await call(wide, "list_activity", { limit: 200, full: true }))
+    .items;
   expect(all.some((e: Body) => e.projectId === b.project.id)).toBe(true);
 
   const followed: Body[] = [];
   let after = "";
   for (;;) {
-    const page = await call(scopedClient, "list_activity", { after, limit: 1 });
+    const page = await call(scopedClient, "list_activity", {
+      after,
+      limit: 1,
+      full: true,
+    });
     if (page.items.length === 0) break;
     followed.push(...page.items);
     after = page.nextCursor;

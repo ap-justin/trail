@@ -1,6 +1,7 @@
 import { createRoute } from "@hono/zod-openapi";
 import {
   commentCreateSchema,
+  commentListQuerySchema,
   commentSchema,
   createdCommentSchema,
   createdItemSchema,
@@ -8,7 +9,6 @@ import {
   itemCreateSchema,
   itemListQuerySchema,
   itemUpdateSchema,
-  pageQuerySchema,
   pageSchema,
   updatedItemSchema,
 } from "../../shared/schemas.js";
@@ -87,7 +87,7 @@ const listItems = createRoute({
   method: "get",
   path: "/items",
   summary:
-    "List items newest first, filtered by product, project, type, status, assignee, about or waiting_on",
+    "List items newest first, filtered by query, product, project, type, status, assignee, about or waiting_on",
   description:
     "Without type, issues and todos only: notes are listed with type note or about, and status current or archived goes with them. about, an item's key like TRL-12, lists every note about that item this key reaches, archived ones too, paged like any list; it implies type note, so type todo or issue beside it is a 422, and so is a key this key doesn't reach.",
   tags,
@@ -163,9 +163,9 @@ const addComment = createRoute({
 const listComments = createRoute({
   method: "get",
   path: "/items/{key}/comments",
-  summary: "List an item's comments, oldest first",
+  summary: "List an item's comments, oldest first unless order is newest",
   tags,
-  request: { params: itemParam, query: pageQuerySchema },
+  request: { params: itemParam, query: commentListQuerySchema },
   responses: {
     200: jsonContent(pageSchema(commentSchema), "A page of comments"),
     ...forbiddenError("read"),

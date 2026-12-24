@@ -257,6 +257,52 @@ test("GET /activity with a bad cursor is a 422", async () => {
   });
 });
 
+describe("GET /activity?since=", () => {
+  const minute = 60_000;
+
+  test("keeps only events from that moment on, either way the feed is read, and may be dropped between pages", async () => {
+    const [project] = await atFakeTimeAsync([() => newProject("since")]);
+    const { id } = project as { id: string };
+    const file = (title: string) => () =>
+      request("POST", "/api/v1/issues", { json: { projectId: id, title } });
+    await atFakeTimeAsync(["old", "edge", "new"].map(file), minute);
+    const [, edge] = eventRows().filter(
+      (e) => e.productId === id && e.action === "issue.created",
+    );
+    const scope = `projectId=${id}`;
+    const since = `since=${edge?.createdAt.toISOString()}`;
+    const titles = (page: Page) =>
+      page.items.map(
+        (e) => (e as Event & { payload: { title?: string } }).payload.title,
+      );
+    const feed = (query: string) =>
+      json<Page>(request("GET", `/api/v1/activity?${scope}&${query}`));
+
+    expect(titles(await feed(since))).toEqual(["new", "edge"]);
+    const first = await feed(`${since}&after=&limit=1`);
+    expect(titles(first)).toEqual(["edge"]);
+    expect(titles(await feed(`after=${first.nextCursor}`))).toEqual(["new"]);
+    const newest = await feed(`${since}&limit=1`);
+    expect(titles(await feed(`cursor=${newest.nextCursor}&${since}`))).toEqual([
+      "edge",
+    ]);
+  });
+
+  test.each(["2026-12-01", "2026-12-01T09:00:00"])(
+    "%s, which names no exact moment, is a 422 showing one that does",
+    async (since) => {
+      const res = await request("GET", `/api/v1/activity?since=${since}`);
+      expect(res.status).toBe(422);
+      expect(await res.json()).toEqual({
+        error: {
+          code: "validation_failed",
+          message: `since must be an ISO time with Z or an offset, like 2026-12-01T09:00:00Z; got "${since}"`,
+        },
+      });
+    },
+  );
+});
+
 describe("GET /activity?after= resumes the feed oldest first", () => {
   const feed = (query: string) =>
     json<Page>(request("GET", `/api/v1/activity?${query}`));

@@ -21,23 +21,53 @@ export function decode(cursor: string): unknown {
   }
 }
 
-function encodeCursor(row: { createdAt: Date; id: string }): string {
-  return encode([row.createdAt.getTime(), row.id]);
-}
+/**
+ * What a cursor carries past its row's place, so a list reads it only in the
+ * order that issued it: the row's rank in a search, "newest" for a list turned
+ * newest first, nothing in a list's own order.
+ */
+type CursorMark = number | "newest" | undefined;
 
-function decodeCursor(cursor: string): { createdAt: Date; id: string } {
+const issuedBy = (mark: CursorMark) =>
+  mark === undefined
+    ? "a list without query or order newest"
+    : mark === "newest"
+      ? "a list with order newest"
+      : "a list with query";
+
+const encodeCursor = (
+  row: { createdAt: Date; id: string },
+  mark: CursorMark,
+): string =>
+  encode([
+    row.createdAt.getTime(),
+    row.id,
+    ...(mark === undefined ? [] : [mark]),
+  ]);
+
+function decodeCursor(cursor: string): {
+  createdAt: Date;
+  id: string;
+  mark: CursorMark;
+} {
   const parsed = decode(cursor);
   if (
     !Array.isArray(parsed) ||
-    parsed.length !== 2 ||
+    parsed.length < 2 ||
+    parsed.length > 3 ||
     !Number.isSafeInteger(parsed[0]) ||
-    typeof parsed[1] !== "string"
+    typeof parsed[1] !== "string" ||
+    !(
+      parsed.length === 2 ||
+      parsed[2] === "newest" ||
+      Number.isSafeInteger(parsed[2])
+    )
   ) {
     throw new ValidationError(
       "cursor is invalid: pass a nextCursor exactly as the previous page returned it, or leave cursor out for the first page",
     );
   }
-  return { createdAt: new Date(parsed[0]), id: parsed[1] };
+  return { createdAt: new Date(parsed[0]), id: parsed[1], mark: parsed[2] };
 }
 
 export function pageLimit(limit: number | undefined): number {
@@ -53,36 +83,48 @@ type Keyset = { createdAt: SQLiteColumn; id: SQLiteColumn };
 /**
  * One page ordered by (created_at, id) in `direction`, the cursor naming the
  * last row of the previous page. `run` gets the where clause, order and limit.
+ * A search passes `rank`, which orders ahead of both and which `run` selects as
+ * `rank`; a list turned from its own order passes `newest`.
  */
-export function page<T extends { createdAt: Date; id: string }>(
+export function page<T extends { createdAt: Date; id: string; rank?: number }>(
   keys: Keyset,
   direction: "asc" | "desc",
   query: PageQuery,
   filters: (SQL | undefined)[],
   run: (where: SQL | undefined, orderBy: SQL[], limit: number) => T[],
+  { rank, newest = false }: { rank?: SQL<number>; newest?: boolean } = {},
 ): Page<T> {
   const limit = pageLimit(query.limit);
   const past = direction === "desc" ? lt : gt;
   const order = direction === "desc" ? desc : asc;
+  const markOf = (row?: { rank?: number }): CursorMark =>
+    newest ? "newest" : rank && (row?.rank ?? 0);
   if (query.cursor !== undefined) {
     const after = decodeCursor(query.cursor);
+    if (issuedBy(after.mark) !== issuedBy(markOf())) {
+      throw new ValidationError(
+        `cursor was issued for ${issuedBy(after.mark)}, and this is ${issuedBy(markOf())}: repeat the arguments the cursor came from, or drop it to start over`,
+      );
+    }
+    const later = or(
+      past(keys.createdAt, after.createdAt),
+      and(eq(keys.createdAt, after.createdAt), past(keys.id, after.id)),
+    );
     filters.push(
-      or(
-        past(keys.createdAt, after.createdAt),
-        and(eq(keys.createdAt, after.createdAt), past(keys.id, after.id)),
-      ),
+      rank ? or(gt(rank, after.mark), and(eq(rank, after.mark), later)) : later,
     );
   }
   const rows = run(
     and(...filters),
-    [order(keys.createdAt), order(keys.id)],
+    [...(rank ? [asc(rank)] : []), order(keys.createdAt), order(keys.id)],
     limit + 1,
   );
   const items = rows.slice(0, limit);
   const last = items.at(-1);
   return {
     items,
-    nextCursor: rows.length > limit && last ? encodeCursor(last) : null,
+    nextCursor:
+      rows.length > limit && last ? encodeCursor(last, markOf(last)) : null,
   };
 }
 

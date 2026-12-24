@@ -106,11 +106,14 @@ const noRoute = [
   "clear_my_doorbell",
 ];
 
+/** The names a tool takes for its item, which REST has in the path. */
+const itemNames = ["item", "key", "id", "issue"];
+
 /** What each REST operation takes in its body and query, which the MCP tool beside it must take under the same names. */
 const pairs: {
   tool: string;
   rest: string;
-  /** What only the tool takes: how it names the item, the idempotency key REST sends as a header, aliases. */
+  /** What only the tool takes: how it names the item, the idempotency key REST sends as a header, aliases, full. */
   toolOnly?: string[];
   /** What only the route takes. */
   restOnly?: string[];
@@ -141,24 +144,29 @@ const pairs: {
       "dependsOn",
     ],
   },
-  { tool: "update_item", rest: "patch /items/{key}", toolOnly: ["item"] },
-  { tool: "list_items", rest: "get /items" },
+  {
+    tool: "update_item",
+    rest: "patch /items/{key}",
+    toolOnly: [...itemNames, "full"],
+  },
+  // REST always answers whole rows, so full is the tool's alone
+  { tool: "list_items", rest: "get /items", toolOnly: ["full"] },
   {
     tool: "add_comment",
     rest: "post /items/{key}/comments",
-    toolOnly: ["item", "issueId", "idempotency_key"],
+    toolOnly: [...itemNames, "issueId", "idempotency_key"],
   },
   {
     tool: "list_comments",
     rest: "get /items/{key}/comments",
-    toolOnly: ["item", "issueId"],
+    toolOnly: [...itemNames, "issueId"],
   },
   {
     tool: "create_product",
     rest: "post /products",
     toolOnly: ["idempotency_key"],
   },
-  { tool: "list_products", rest: "get /products" },
+  { tool: "list_products", rest: "get /products", toolOnly: ["full"] },
   {
     tool: "update_product",
     rest: "patch /products/{key}",
@@ -204,10 +212,14 @@ const pairs: {
   },
   { tool: "list_inbox", rest: "get /messages" },
   { tool: "mark_read", rest: "post /messages/read" },
-  { tool: "unfollow_item", rest: "post /inbox/unfollow" },
-  { tool: "list_bots", rest: "get /bots" },
+  {
+    tool: "unfollow_item",
+    rest: "post /inbox/unfollow",
+    toolOnly: ["key", "id", "issue"],
+  },
+  { tool: "list_bots", rest: "get /bots", toolOnly: ["full"] },
   { tool: "request_scope_change", rest: "post /bot-access/requests" },
-  { tool: "list_activity", rest: "get /activity" },
+  { tool: "list_activity", rest: "get /activity", toolOnly: ["full"] },
   { tool: "import_project", rest: "post /import" },
   { tool: "set_my_title", rest: "put /me/title" },
   { tool: "set_my_doorbell", rest: "put /me/doorbell" },

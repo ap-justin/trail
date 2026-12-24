@@ -551,7 +551,10 @@ test("create_webhook with kind inbox subscribes the bot's inbox, whatever the ke
       to: beta.actor.id,
       text: "Hello",
     });
-    const page = await call(alpha.client, "list_bots", { limit: 200 });
+    const page = await call(alpha.client, "list_bots", {
+      limit: 200,
+      full: true,
+    });
     const listed = page.items.find((bot: Body) => bot.id === beta.actor.id);
     const sender = page.items.find((bot: Body) => bot.id === alpha.actor.id);
     expect(sender).toMatchObject({
