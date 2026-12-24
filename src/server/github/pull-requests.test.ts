@@ -221,7 +221,7 @@ test("a closed pull request is fetched again and can reopen; a merged one is not
   expect(sentFor(pr)).toHaveLength(fetched);
 });
 
-test("the state is refreshed once it is over 10 minutes old, not before", async () => {
+test("an open pull request is refreshed once it is over 10 minutes old, not before", async () => {
   const { pr, key } = await refreshedItem("open");
   clock += 10 * MINUTE;
   await linksOf(key);

@@ -115,7 +115,7 @@ const itemLinkSchema = linkSchema
       .optional()
       .meta({
         description:
-          "On a GitHub pull request link (https://github.com/<owner>/<repo>/pull/<n>): its state as trail last read it from GitHub, refreshed in the background once over 10 minutes old; null until the first read succeeds, which never happens on a private repo the server has no token for. Other links have no pr.",
+          "On a GitHub pull request link (https://github.com/<owner>/<repo>/pull/<n>): its state as trail last read it from GitHub, refreshed in the background once over 10 minutes old, or over an hour when closed, and never again once merged; null until the first read succeeds, which never happens on a private repo the server has no token for. Other links have no pr.",
       }),
   })
   .openapi("ItemLink");

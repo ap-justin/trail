@@ -19,7 +19,7 @@ import {
 
 const MINUTE = 60_000;
 
-/** A pull request's cached state is refreshed once it is older than this. */
+/** An open or draft pull request's cached state is refreshed once it is older than this. */
 const FRESH_MS = 10 * MINUTE;
 /** A closed one rarely reopens, so it leaves the fetches to the others for longer. */
 const CLOSED_FRESH_MS = 60 * MINUTE;
