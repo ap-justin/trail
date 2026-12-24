@@ -708,7 +708,7 @@ test("a pull request that keeps being refused gives its turn to the others for a
   db.$client.close();
 });
 
-test("after an outage at GitHub, every pull request that answered before is fresh again within the hour", async () => {
+test("after a 90-minute outage at GitHub, every pull request that answered before is fresh again within the hour", async () => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
   let down = false;
   const { db, states } = isolated(async () =>

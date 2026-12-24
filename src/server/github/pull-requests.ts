@@ -25,7 +25,7 @@ const FETCHES_PER_MINUTE = { token: 20, anonymous: 1 } as const;
  * them take most of the one fetch a minute.
  */
 const BACKOFF_CAP_MINUTES = 24 * 60;
-/** A pull request that failed more often than this and never answered makes way for the others. */
+/** A pull request with more failures in a row than this and no state yet makes way for the others. */
 const HICCUP_FAILURES = 3;
 const FETCH_TIMEOUT_MS = 10_000;
 /** GitHub's wait after a rate-limit answer that names no time. */
