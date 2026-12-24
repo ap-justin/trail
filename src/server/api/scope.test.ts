@@ -277,6 +277,14 @@ const gated = (): Gated[] => [
     json: () => ({ type: "issue", product: a.key, title: `t${++made}` }),
   },
   {
+    route: "POST /plans",
+    action: "issues",
+    json: () => ({
+      product: a.key,
+      steps: [{ ref: "one", title: `t${++made}` }],
+    }),
+  },
+  {
     route: `PATCH /items/${issueA}`,
     action: "issues",
     json: () => ({ title: `t${++made}` }),
@@ -648,6 +656,7 @@ test("the spec documents each gated operation's 403 with the action it needs", a
     "POST /import": `${orScope("admin")}, or the product exists and another bot owns it: only its owner imports into it (code forbidden)`,
     "POST /items": orOwner("issues", viaProject(VIA_PROJECT_FILING)),
     "POST /items/{key}/comments": needs("comments"),
+    "POST /plans": orOwner("issues"),
     "POST /issues": needs("issues"),
     "POST /issues/{id}/comments": needs("comments"),
     "POST /products": orScope("admin"),

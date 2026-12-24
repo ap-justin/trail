@@ -7,7 +7,11 @@ import {
 import { ValidationError } from "./errors.js";
 
 export type Link = { url: string; title: string };
-export type LinkInput = { url: string; title?: string };
+/** A link as sent: its url alone, or the url with a title. */
+export type LinkInput = string | { url: string; title?: string };
+
+export const linkFields = (sent: LinkInput): Exclude<LinkInput, string> =>
+  typeof sent === "string" ? { url: sent } : sent;
 
 const productKeyPattern = /^[A-Z0-9]{2,10}$/;
 
@@ -292,13 +296,14 @@ export function validLabelNames(names: string[]): string[] {
 
 export function validLinks(links: LinkInput[]): Link[] {
   const urls = new Set<string>();
-  return links.map((link) => {
+  return links.map((sent) => {
+    const link = linkFields(sent);
     const url = nonBlank(link.url, "link url");
     if (urls.has(url)) {
       throw new ValidationError(`links lists ${url} twice: send each url once`);
     }
     urls.add(url);
-    const title = link.title === undefined ? "" : link.title.trim();
+    const title = (link.title ?? "").trim();
     return { url, title: title === "" ? url : title };
   });
 }

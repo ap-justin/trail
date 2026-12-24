@@ -90,7 +90,7 @@ import {
   normalImport,
   zeroCounts,
 } from "./import.js";
-import { enqueueItemNotices } from "./item-notices.js";
+import { enqueueItemNotices, takenFrom } from "./item-notices.js";
 import { exactRank, itemMatches } from "./item-search.js";
 import {
   type Actor,
@@ -111,6 +111,7 @@ import {
   pageLimit,
 } from "./paging.js";
 import { clearActorPhoto, photoUrl, setActorPhoto } from "./photos.js";
+import { forStep, type PlanStep, planSteps } from "./plan.js";
 import {
   type ProjectProgress,
   progressItems,
@@ -124,6 +125,7 @@ import {
   type Link,
   type LinkInput,
   labelKey,
+  linkFields,
   NOTE_ABOUT_MAX,
   nonBlank,
   optionalRef,
@@ -211,6 +213,7 @@ export type {
   SentMessage,
 } from "./messages.js";
 export type { Page, PageQuery } from "./paging.js";
+export { PLAN_REF_MAX, PLAN_STEPS_MAX, type PlanStep } from "./plan.js";
 export type { Link, LinkInput } from "./validate.js";
 
 /**
@@ -422,6 +425,24 @@ export type ItemInput = {
   dependsOn?: string[];
   /** an issue's: "handler" files it for the calling bot's handler */
   filed_for?: "handler";
+  /** a todo's or issue's: the person it waits on from the start, as free text; set with `ask` */
+  waitingOn?: string;
+  /** what that person has to do */
+  ask?: string;
+};
+/** Todos to create together. `product` takes the product's key or id, `project` a slug. */
+export type PlanInput = {
+  product?: string;
+  /** the project every step joins */
+  project?: string;
+  steps: PlanStep[];
+};
+/** The todos a plan created, in the order sent, as they stood then. */
+export type Plan = {
+  productId: string;
+  items: (Pick<Issue, "id" | "key" | "title" | "workflowState"> & {
+    ref: string;
+  })[];
 };
 /** How the legacy create and list name a product: `projectId`, or `project` or `product`, its aliases. */
 export type LegacyProductRef = {
@@ -495,6 +516,8 @@ export type IssuePatch = {
   waitingOn?: string | null;
   /** what the person has to do; alone, it replaces the ask of an item already waiting */
   ask?: string;
+  /** posted on the item in the same write, before its fields change */
+  comment?: string;
 };
 export type CommentInput = {
   issueId: string;
@@ -735,8 +758,8 @@ const NOT_WAITING: Wait = {
   waitingSetBy: null,
 };
 
-/** update_item's waiting_on and ask, checked before the item is read: a name needs an ask, and a null goes alone. */
-function waitRequested(patch: IssuePatch): WaitSent {
+/** waiting_on and ask as sent, checked before any item is read: a name needs an ask, and a null goes alone. */
+function waitRequested(patch: WaitSent): WaitSent {
   if (patch.waitingOn === null && patch.ask !== undefined) {
     throw new ValidationError(
       "waiting_on null stops the wait and clears the ask with it, so send it alone: leave ask out to clear, or send waiting_on with a name to ask someone new",
@@ -753,6 +776,57 @@ function waitRequested(patch: IssuePatch): WaitSent {
         ? validWaitingOn(patch.waitingOn)
         : patch.waitingOn,
     ask: patch.ask === undefined ? undefined : validAsk(patch.ask),
+  };
+}
+
+const ownerAddsTodos = (owner: string, key: string) =>
+  `${key} is owned by ${owner}, so only ${owner} adds its todos: file the work as an issue with file_issue (POST /items with type issue), and ${owner} accepts it from triage`;
+
+/** The wait a new item starts with, set by `setBy`; undefined when none was sent. */
+function waitAtStart(
+  input: Pick<ItemInput, "waitingOn" | "ask">,
+  asked: IssueType | undefined,
+  setBy: string,
+): Wait | undefined {
+  if (input.waitingOn === undefined && input.ask === undefined) return;
+  if (asked === "note") {
+    throw new ValidationError(
+      "a note never waits on anyone, since nobody has to act on it: leave waiting_on and ask out, and set them on the issue or todo the person's answer moves along",
+    );
+  }
+  const { waitingOn, ask } = waitRequested(input);
+  if (waitingOn == null || ask === undefined) {
+    throw new ValidationError(
+      "ask needs waiting_on: send waiting_on with it, the name of the person the item waits on, like Justin",
+    );
+  }
+  return { waitingOn, ask, waitingSince: new Date(), waitingSetBy: setBy };
+}
+
+/** What a new item's own fields hold as stored, checked before anything is resolved. */
+function newItemFields(
+  input: Pick<
+    ItemInput,
+    | "title"
+    | "description"
+    | "estimate"
+    | "priority"
+    | "labels"
+    | "links"
+    | "externalRef"
+  >,
+) {
+  const title = nonBlank(input.title, "title");
+  const priority = validPriority(input.priority) ?? 0;
+  const estimate = validEstimate(input.estimate) ?? null;
+  const labels = validLabelNames(input.labels ?? []);
+  const links = validLinks(input.links ?? []);
+  const externalRef = optionalRef(input.externalRef);
+  const description = input.description ?? "";
+  return {
+    columns: { title, description, estimate, priority, externalRef },
+    labels,
+    links,
   };
 }
 
@@ -1195,13 +1269,17 @@ export function createService({
       (tx) => {
         const { result, event, workflow } = write(tx);
         const events = event === null ? [] : [event].flat();
-        const notices: ItemNotice[] = [];
+        // the inbox holds one entry per bot and item, under its latest notice's id
+        const notices = new Map<string, ItemNotice>();
+        const previousAssigneeId = takenFrom(events);
         // one insert per event: each reads max(seq) for its own
         const committed = events.map((e) => {
           const row = tx.insert(activityEvent).values(e).returning().get();
-          const queued = enqueueItemNotices(tx, row);
+          const queued = enqueueItemNotices(tx, row, previousAssigneeId);
           enqueueDeliveries(tx, row, webhooks.now(), queued.sameItemRecipients);
-          for (const notice of queued.notices) notices.push(notice);
+          for (const { id, recipientId, issueId } of queued.notices) {
+            notices.set(`${recipientId} ${issueId}`, { id, recipientId });
+          }
           enqueueIssueEndMail(tx, row, webhooks.now());
           return row;
         });
@@ -1210,7 +1288,7 @@ export function createService({
       { behavior: "immediate" },
     );
     for (const event of events) bus.publish(event);
-    for (const notice of notices) bus.publishItem(notice);
+    for (const notice of notices.values()) bus.publishItem(notice);
     // keyed by what decides who may see it: the product, else the project
     const moved = new Map(
       [...events.filter(movesWorkflow), ...(workflow ? [workflow] : [])].map(
@@ -1225,13 +1303,13 @@ export function createService({
   }
 
   /**
-   * `commit` for a create. `prepare` resolves the input inside the transaction
-   * and returns it normalised as `request`, which an idempotency key is checked
-   * against before `write` runs; a replay writes nothing and returns the first
-   * result once `replay` passes it: the access checks `write` runs, then the
-   * 404 a read gives when the caller no longer reaches what the result is on.
-   * `replay` is left out where `prepare` already resolved that among what the
-   * caller reaches.
+   * `commit` for a create or an item update. `prepare` resolves the input inside
+   * the transaction and returns it as `request`, which an idempotency key is
+   * checked against before `write` runs. A replay writes nothing and returns the
+   * first result, unless `replay` throws: it checks who may write there,
+   * then gives the 404 a read gives when the caller no longer reaches what the
+   * result is on. `replay` is left out where `prepare` already resolved that
+   * among what the caller reaches.
    */
   function create<T>(
     actor: ActingActor,
@@ -3244,6 +3322,80 @@ export function createService({
           dependsOn: deps.keys,
           dependsOnOthers: deps.others,
         }),
+        ...(created.waitingOn !== null && {
+          waitingOn: created.waitingOn,
+          ask: created.ask,
+        }),
+      },
+    };
+  }
+
+  /**
+   * Inserts an item in its type's first status under the product's next
+   * number, with its labels and links. `skipped` holds the names a filer
+   * outside the product sent that the product has no label for.
+   */
+  function insertItem(
+    tx: Tx,
+    actor: ActingActor,
+    target: Product,
+    columns: Omit<
+      typeof issue.$inferInsert,
+      "productId" | "status" | "number" | "createdBy"
+    > & { type: IssueType },
+    labelNames: string[],
+    links: Link[],
+  ): { row: IssueRow; skipped: string[] } {
+    const row = tx
+      .insert(issue)
+      .values({
+        ...columns,
+        productId: target.id,
+        status: startStatus[columns.type],
+        number: nextIssueNumber(tx, target.id),
+        createdBy: actor.id,
+      })
+      .returning()
+      .get();
+    // a filer outside the product attaches the owner's labels, never adds its own to the set
+    const { labels, skipped } = labelsFor(
+      tx,
+      target.id,
+      labelNames,
+      columns.type !== "todo" &&
+        target.ownerId !== null &&
+        target.ownerId !== actor.id,
+    );
+    setLabels(tx, row, labels);
+    setLinks(tx, row.id, links);
+    return { row, skipped };
+  }
+
+  /** Posts a comment on `target`; returns it with the event that records it. */
+  function insertComment(
+    tx: Tx,
+    actor: ActingActor,
+    target: IssueRow,
+    fields: { body: string; externalRef: string | null },
+  ): { result: Comment; event: NewEvent } {
+    const created = tx
+      .insert(comment)
+      .values({ ...fields, issueId: target.id, authorId: actor.id })
+      .returning()
+      .get();
+    return {
+      result: created,
+      event: {
+        actorId: actor.id,
+        subjectType: "comment",
+        subjectId: created.id,
+        productId: target.productId,
+        action: "comment.created",
+        payload: {
+          issueId: target.id,
+          body: created.body,
+          externalRef: created.externalRef,
+        },
       },
     };
   }
@@ -3254,7 +3406,11 @@ export function createService({
   };
 
   /** A created or updated item, with the label names a bot outside its product sent that the product has no label for. */
-  type WrittenItem = Issue & { skippedLabels?: string[] };
+  type WrittenItem = Issue & {
+    skippedLabels?: string[];
+    /** the comment an update posted with it */
+    commentId?: string;
+  };
 
   /**
    * A create's product and project as the call named them, and `place`, which
@@ -3295,11 +3451,11 @@ export function createService({
     skipped.length === 0 ? item : { ...item, skippedLabels: skipped };
 
   /**
-   * A created item as `actor` sees it now: its projects, and a note's about,
-   * are those the caller reaches, since a replay may come from another key of
-   * the bot or after a scope edit; a stored replay from before items carried
-   * their product key and projects, or before migration 0023 gave them
-   * filedFor, is brought to today's shape.
+   * A created or updated item as `actor` sees it now: its projects, and a
+   * note's about, are those the caller reaches, since a replay may come from
+   * another key of the bot or after a scope edit; a stored replay from before
+   * items carried their product key and projects, or before migration 0023 gave
+   * them filedFor, is brought to today's shape.
    */
   function currentShape(
     item: WrittenItem | LegacyStoredItem,
@@ -3396,12 +3552,9 @@ export function createService({
         "a note has no assignee, since nobody has to act on it: leave assignee out, and file an issue (file_issue) for work someone has to do, listing it in the note's about",
       );
     }
-    const title = nonBlank(input.title, "title");
-    const priority = validPriority(input.priority);
-    const estimate = validEstimate(input.estimate);
-    const labelNames = validLabelNames(input.labels ?? []);
-    const links = validLinks(input.links ?? []);
-    const externalRef = optionalRef(input.externalRef);
+    const wait = waitAtStart(input, asked, actor.id);
+    const { columns: sent, labels: labelNames, links } = newItemFields(input);
+    const { externalRef } = sent;
     const about =
       input.about === undefined ? undefined : validAbout(input.about, "about");
     const dependsOn =
@@ -3416,13 +3569,6 @@ export function createService({
           input.assignee == null
             ? input.assignee
             : resolveAssignee(tx, input.assignee);
-        const sent = {
-          title,
-          description: input.description ?? "",
-          estimate: estimate ?? null,
-          priority: priority ?? 0,
-          externalRef,
-        };
         // who may put an item where: run by the write and by a replay
         const authorize = (settled?: Product) => {
           const { product, project } = placed.place(settled);
@@ -3456,13 +3602,7 @@ export function createService({
             );
           }
           if (type === "todo") {
-            requireOwner(
-              tx,
-              actor,
-              product.id,
-              (owner, key) =>
-                `${key} is owned by ${owner}, so only ${owner} adds its todos: file the work as an issue with file_issue (POST /items with type issue), and ${owner} accepts it from triage`,
-            );
+            requireOwner(tx, actor, product.id, ownerAddsTodos);
           }
           return { product, project, type };
         };
@@ -3478,12 +3618,15 @@ export function createService({
             about,
             ...(dependsOn !== undefined && { dependsOn }),
             filed_for: input.filed_for,
+            waitingOn: wait?.waitingOn,
+            ask: wait?.ask,
           },
           // as issue.create hashed it before migration 0015, when every create named its product and none a project
           legacyRequest: named &&
             placed.project === undefined &&
             input.filed_for === undefined &&
-            dependsOn === undefined && {
+            dependsOn === undefined &&
+            wait === undefined && {
               projectId: named.id,
               ...sent,
               assigneeId: assignee ?? null,
@@ -3555,31 +3698,14 @@ export function createService({
                 );
               }
             }
-            const row = tx
-              .insert(issue)
-              .values({
-                ...sent,
-                productId: product.id,
-                type,
-                assigneeId,
-                filedForId,
-                status: startStatus[type],
-                number: nextIssueNumber(tx, product.id),
-                createdBy: actor.id,
-              })
-              .returning()
-              .get();
-            // a filer outside the product attaches the owner's labels, never adds its own to the set
-            const { labels, skipped } = labelsFor(
+            const { row, skipped } = insertItem(
               tx,
-              product.id,
+              actor,
+              product,
+              { ...sent, ...wait, type, assigneeId, filedForId },
               labelNames,
-              type !== "todo" &&
-                product.ownerId !== null &&
-                product.ownerId !== actor.id,
+              links,
             );
-            setLabels(tx, row, labels);
-            setLinks(tx, row.id, links);
             if (type === "note") setAbout(tx, row.id, aboutIds);
             if (depIds.length > 0)
               setDependencies(tx, actor.id, row.id, depIds);
@@ -3839,7 +3965,7 @@ export function createService({
   const membership = (
     actor: ActingActor,
     target: ProjectRow,
-    row: IssueRow,
+    row: Pick<IssueRow, "id" | "productId">,
     action: "project.item_added" | "project.item_removed",
     key: string,
   ): NewEvent => ({
@@ -3851,6 +3977,57 @@ export function createService({
     action,
     payload: { project: target.slug, key },
   });
+
+  /**
+   * Puts items at the end of a project they aren't in yet, in order. A product
+   * the project doesn't draw from yet joins it with its first item, and the
+   * actor's key must list that product. Returns the membership events and the
+   * project as it is now.
+   */
+  function joinProject(
+    tx: Tx,
+    actor: ActingActor,
+    target: ProjectRow,
+    items: Pick<Issue, "id" | "key" | "productId">[],
+  ): { events: NewEvent[]; project: ProjectRow } {
+    if (items.length === 0) return { events: [], project: target };
+    const drawn = new Set(
+      tx
+        .select({ id: projectProduct.productId })
+        .from(projectProduct)
+        .where(eq(projectProduct.projectId, target.id))
+        .all()
+        .map((p) => p.id),
+    );
+    for (const { key: itemKey, productId } of items) {
+      if (drawn.has(productId)) continue;
+      requireProductGrant(
+        tx,
+        actor,
+        productId,
+        (key) =>
+          `adding ${itemKey} to project ${target.slug} would draw ${target.slug} from product ${key}: to add it, the bot needs a key that lists product ${key}.`,
+      );
+      tx.insert(projectProduct)
+        .values({ projectId: target.id, productId })
+        .run();
+      drawn.add(productId);
+    }
+    const first = nextProjectPosition(tx, target.id);
+    const events = items.map((item, at) => {
+      tx.insert(projectItem)
+        .values({
+          projectId: target.id,
+          issueId: item.id,
+          productId: item.productId,
+          addedBy: actor.id,
+          position: first + at,
+        })
+        .run();
+      return membership(actor, target, item, "project.item_added", item.key);
+    });
+    return { events, project: touchProject(tx, target.id) };
+  }
 
   /** A project's edit time moves when its items change, so lists sort it as touched. Returns the project as it is now. */
   function touchProject(tx: Tx, projectId: string): ProjectRow {
@@ -4275,6 +4452,136 @@ export function createService({
     },
 
     /**
+     * Creates a plan's todos in one transaction, numbered in the order sent:
+     * all of them, with their dependencies and project, or none. The product,
+     * its owner rule and each todo's defaults are `addTodo`'s, the project's
+     * rules `addToProject`'s.
+     */
+    addPlan(
+      actor: ActingActor,
+      input: PlanInput,
+      options: WriteOptions = {},
+    ): Plan {
+      requireBot(actor, "add a plan");
+      const productNamed = (tx: Tx | Db) => {
+        if (input.product === undefined) return undefined;
+        // resolveProduct tells a key that reaches product only through projects to send project in its place, but a plan takes project only beside product
+        const named = namedOnly(tx, input.product, actor);
+        if (named) {
+          throw new NotFoundError(
+            `this key reaches product ${named.key} only through projects, and adding a plan to it needs a key that lists ${named.key}`,
+          );
+        }
+        return resolveProduct(tx, input.product, actor);
+      };
+      requireAction(actor, "issues", "add a plan", () => productNamed(db));
+      const takes = "add_plan (POST /plans)";
+      if (input.project !== undefined) {
+        requireProjectWrite(
+          actor,
+          "add items to a project",
+          input.project,
+          takes,
+        );
+      }
+      const steps = planSteps(input.steps, (text) =>
+        issueKeyPattern.test(text),
+      ).map(({ ref, step, needs }) => ({
+        ref,
+        needs,
+        assignee: step.assignee,
+        ...forStep(ref, () => newItemFields(step)),
+      }));
+      return create(actor, options, "plan.create", (tx) => {
+        const named = productNamed(tx);
+        const into =
+          input.project === undefined
+            ? undefined
+            : resolveProject(tx, input.project, actor, takes);
+        const todos = steps.map(({ assignee, ...step }) => ({
+          ...step,
+          assigneeId:
+            assignee === undefined
+              ? undefined
+              : forStep(step.ref, () => resolveAssignee(tx, assignee)),
+        }));
+        return {
+          request: { productId: named?.id, projectId: into?.id, todos },
+          replay: (stored: Plan) => {
+            requireOwner(tx, actor, stored.productId, ownerAddsTodos);
+            for (const { id } of stored.items) resolveIssueRow(tx, id, actor);
+          },
+          write: () => {
+            const target = named ?? defaultProduct(tx, actor, "add_plan");
+            requireOwner(tx, actor, target.id, ownerAddsTodos);
+            // before the first insert, so a key the plan is about to number never resolves
+            const existing = todos.map(({ ref, needs }) =>
+              forStep(ref, () =>
+                dependencyRows(tx, actor, needs.items, "dependsOn").map(
+                  (row) => row.id,
+                ),
+              ),
+            );
+            const rows = todos.map(
+              ({ columns, assigneeId, labels, links }) =>
+                insertItem(
+                  tx,
+                  actor,
+                  target,
+                  {
+                    ...columns,
+                    type: "todo",
+                    assigneeId: assigneeId ?? target.ownerId ?? actor.id,
+                  },
+                  labels,
+                  links,
+                ).row,
+            );
+            const idOf = new Map(
+              todos.map(({ ref }, at) => [ref, (rows[at] as IssueRow).id]),
+            );
+            for (const [at, { ref, needs }] of todos.entries()) {
+              setDependencies(tx, actor.id, idOf.get(ref) as string, [
+                ...needs.steps.map((step) => idOf.get(step) as string),
+                ...(existing[at] as string[]),
+              ]);
+            }
+            const joined =
+              into === undefined
+                ? []
+                : joinProject(
+                    tx,
+                    actor,
+                    into,
+                    rows.map(({ id, number }) => ({
+                      id,
+                      key: `${target.key}-${number}`,
+                      productId: target.id,
+                    })),
+                  ).events;
+            const created = hydrate(tx, rows, actor);
+            return {
+              result: {
+                productId: target.id,
+                items: created.map(({ id, key, title, workflowState }, at) => ({
+                  ref: (todos[at] as (typeof todos)[number]).ref,
+                  id,
+                  key,
+                  title,
+                  workflowState,
+                })),
+              },
+              event: [
+                ...created.map((item) => itemCreated(tx, actor, item)),
+                ...joined,
+              ],
+            };
+          },
+        };
+      });
+    },
+
+    /**
      * Files an issue on a product the caller may name; it waits in triage
      * until the product's bot accepts or cancels it. With `project` it joins
      * that project in the same write, and the product must be one the project
@@ -4374,14 +4681,18 @@ export function createService({
      * type todo on an item in triage opens it; a todo is never in triage and
      * never unassigned. On a product with an owner, only the owner moves an
      * item out of triage or changes its type, and only the owner or its filer
-     * cancels it. `legacy` words the refusals for update_issue and PATCH
-     * /issues, which have no type field.
+     * cancels it. A `comment` is posted in the same transaction, ahead of the
+     * change, so the email about an ending quotes it. `legacy` words the
+     * refusals for update_issue and PATCH /issues, which have no type field.
      */
     updateItem(
       actor: ActingActor,
       ref: string,
       patch: IssuePatch,
-      { legacy = false }: { legacy?: boolean } = {},
+      {
+        legacy = false,
+        idempotencyKey,
+      }: WriteOptions & { legacy?: boolean } = {},
     ): WrittenItem {
       requireBot(actor, "update an item");
       // the legacy routes predate notes, and find none
@@ -4389,6 +4700,15 @@ export function createService({
         legacy ? workRow(tx, ref, actor) : resolveIssueRow(tx, ref, actor);
       requireAction(actor, "issues", "update an item", () => findRow(db));
       requireItemWrite(db, actor, findRow(db), "update an item");
+      const { comment: remark } = patch;
+      if (remark !== undefined) {
+        requireAction(actor, "comments", "comment on an item", () =>
+          findRow(db),
+        );
+        if (remark.trim() === "") {
+          throw new ValidationError("comment must not be empty");
+        }
+      }
       const next = {
         title:
           patch.title === undefined
@@ -4428,6 +4748,7 @@ export function createService({
       // a title the bot left out must not overwrite the one a link already has
       const untitled = new Set(
         (patch.addLinks ?? [])
+          .map(linkFields)
           .filter((l) => (l.title ?? "").trim() === "")
           .map((l) => l.url.trim()),
       );
@@ -4480,9 +4801,7 @@ export function createService({
       const replacementLinks =
         patch.links === undefined ? undefined : validLinks(patch.links);
       const waitSent = waitRequested(patch);
-      const updated = commit((tx) => {
-        const row = findRow(tx);
-        requireItemWrite(tx, actor, row, "update an item");
+      const change = (tx: Tx, row: IssueRow): Write<WrittenItem> => {
         const current = hydrateOne(tx, row, actor);
         const type = patch.type ?? row.type;
         if (row.type === "note") requireNoteEdit(tx, actor, row, current.key);
@@ -4799,8 +5118,42 @@ export function createService({
             workflow: { productId: row.productId, projectId: null },
           }),
         };
-      });
-      return withPullRequest(updated);
+      };
+      const updated = create<WrittenItem>(
+        actor,
+        { idempotencyKey },
+        "issue.update",
+        (tx) => {
+          const row = findRow(tx);
+          requireItemWrite(tx, actor, row, "update an item");
+          return {
+            request: { issueId: row.id, ...patch },
+            replay: () => {
+              if (row.type === "note") {
+                const { key } = hydrateOne(tx, row, actor);
+                requireNoteEdit(tx, actor, row, key);
+              }
+            },
+            write: () => {
+              if (remark === undefined) return change(tx, row);
+              const posted = insertComment(tx, actor, row, {
+                body: remark,
+                externalRef: null,
+              });
+              const changed = change(tx, row);
+              return {
+                ...changed,
+                result: { ...changed.result, commentId: posted.result.id },
+                event: [posted.event, changed.event ?? []].flat(),
+              };
+            },
+          };
+        },
+      );
+      return withPullRequest(
+        // a replay may come from another key of the bot, or after a scope edit
+        idempotencyKey === undefined ? updated : currentShape(updated, actor),
+      );
     },
 
     addComment(
@@ -4817,13 +5170,9 @@ export function createService({
       const externalRef = optionalRef(input.externalRef);
       return create(actor, options, "comment.create", (tx) => {
         const target = resolveIssueRow(tx, input.issueId, actor);
-        const fields = {
-          issueId: target.id,
-          body: input.body,
-          externalRef,
-        };
+        const fields = { body: input.body, externalRef };
         return {
-          request: fields,
+          request: { issueId: target.id, ...fields },
           write: () => {
             if (externalRef !== null) {
               const twin = tx
@@ -4842,26 +5191,7 @@ export function createService({
                 );
               }
             }
-            const created = tx
-              .insert(comment)
-              .values({ ...fields, authorId: actor.id })
-              .returning()
-              .get();
-            return {
-              result: created,
-              event: {
-                actorId: actor.id,
-                subjectType: "comment",
-                subjectId: created.id,
-                productId: target.productId,
-                action: "comment.created",
-                payload: {
-                  issueId: target.id,
-                  body: created.body,
-                  externalRef: created.externalRef,
-                },
-              },
-            };
+            return insertComment(tx, actor, target, fields);
           },
         };
       });
@@ -5344,14 +5674,6 @@ export function createService({
           ],
           actor,
         );
-        const products = new Set(
-          tx
-            .select({ id: projectProduct.productId })
-            .from(projectProduct)
-            .where(eq(projectProduct.projectId, target.id))
-            .all()
-            .map((p) => p.id),
-        );
         const inProject = new Set(
           tx
             .select({ id: projectItem.issueId })
@@ -5368,52 +5690,20 @@ export function createService({
             .all()
             .map((i) => i.id),
         );
-        const events: NewEvent[] = [];
-        const added: string[] = [];
-        const unchanged: string[] = [];
-        for (const item of items) {
-          if (!inProject.has(item.id) && !products.has(item.productId)) {
-            requireProductGrant(
-              tx,
-              actor,
-              item.productId,
-              (key) =>
-                `adding ${item.key} to project ${target.slug} would draw ${target.slug} from product ${key}: to add it, the bot needs a key that lists product ${key}.`,
-            );
-          }
-        }
-        let nextPos = nextProjectPosition(tx, target.id);
-        for (const item of items) {
-          if (inProject.has(item.id)) {
-            unchanged.push(item.key);
-            continue;
-          }
-          if (!products.has(item.productId)) {
-            tx.insert(projectProduct)
-              .values({ projectId: target.id, productId: item.productId })
-              .run();
-            products.add(item.productId);
-          }
-          tx.insert(projectItem)
-            .values({
-              projectId: target.id,
-              issueId: item.id,
-              productId: item.productId,
-              addedBy: actor.id,
-              position: nextPos++,
-            })
-            .run();
-          added.push(item.key);
-          events.push(
-            membership(actor, target, item, "project.item_added", item.key),
-          );
-        }
-        const touched = added.length > 0 ? touchProject(tx, target.id) : target;
+        const joining = items.filter((item) => !inProject.has(item.id));
+        const { events, project: touched } = joinProject(
+          tx,
+          actor,
+          target,
+          joining,
+        );
         return {
           result: {
             project: projectView(tx, touched, actor),
-            added,
-            unchanged,
+            added: joining.map((item) => item.key),
+            unchanged: items
+              .filter((item) => inProject.has(item.id))
+              .map((item) => item.key),
           },
           event: events,
         };

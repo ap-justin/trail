@@ -128,11 +128,11 @@ export const conflictError = {
   ),
 };
 
-/** The request schema of every create: a repeat with the same key returns the first result. */
+/** The request headers of every create and of the item update: a repeat with the same key returns the first result. */
 export const idempotencyHeaders = z.object({
   "idempotency-key": z.string().min(1).max(255).optional().openapi({
     description:
-      "Makes the create safe to retry: a repeat with the same key and request returns the first response and writes nothing, while the calling API key may still make that create and read what it made; otherwise the repeat gets the error a new create or a read would. Reusing a key for a different request is a 422 (code idempotency_key_reused).",
+      "Makes the write safe to retry: a repeat with the same key and request returns the first response and writes nothing, while the calling API key may still write there and read what it wrote; otherwise the repeat gets the error a new write or a read would. Reusing a key for a different request is a 422 (code idempotency_key_reused).",
     example: "3f6c1e0a-run-42-issue-7",
   }),
 });

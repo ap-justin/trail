@@ -28,6 +28,7 @@ import {
   NOTE_EVENT_ABOUT,
   noteCreateSchema,
   PROGRESS_READS,
+  planCreateSchema,
   productCreateSchema,
   productListQuerySchema,
   productUpdateSchema,
@@ -49,9 +50,11 @@ import {
   ENDING_EMAIL,
   NOTE_EDITS,
   TODO_OR_ISSUE,
+  UPDATE_COMMENT,
   WAITING_ON,
   WHICH_ITEM,
 } from "../api/items.js";
+import { PLAN } from "../api/plans.js";
 import { STATUS_UPDATE_HOLDS } from "../api/products.js";
 import { LABEL_CREATORS } from "../api/routes.js";
 import {
@@ -61,6 +64,7 @@ import {
   toBotAccessCreated,
   toComment,
   toCreatedComment,
+  toCreatedPlan,
   toImportResult,
   toInboxEntry,
   toIssue,
@@ -78,6 +82,7 @@ import {
   toWebhook,
   toWhoami,
   withSkippedLabels,
+  withUpdateNotes,
 } from "../api/serialize.js";
 import { actorPhotoContentTypes } from "../db/schema.js";
 import {
@@ -130,7 +135,7 @@ const idempotencyKey = {
     .max(255)
     .optional()
     .describe(
-      "Makes the create safe to retry: a repeat with the same key and arguments returns the first result and saves nothing, while this key may still make that create and read what it made; otherwise the repeat gets the error a new create or a read would.",
+      "Makes the write safe to retry: a repeat with the same key and arguments returns the first result and saves nothing, while this key may still write there and read what it wrote; otherwise the repeat gets the error a new write or a read would.",
     ),
 };
 const page = {
@@ -442,10 +447,29 @@ export function registerTools(
       inputSchema: () => todoCreateSchema.extend(idempotencyKey),
       annotations: create,
     },
-    ({ idempotency_key, ...input }) =>
+    ({ idempotency_key, waiting_on, ...input }) =>
       run("add_todo", () =>
         toIssue(
-          service.addTodo(actor, input, { idempotencyKey: idempotency_key }),
+          service.addTodo(
+            actor,
+            { ...input, waitingOn: waiting_on },
+            { idempotencyKey: idempotency_key },
+          ),
+        ),
+      ),
+  );
+
+  register(
+    "add_plan",
+    {
+      description: `Add several todos that belong together, with what each depends on, instead of one add_todo and update_item after another. ${PLAN} Without product it goes to the one product you own; with none or several, the error lists the products to pick from. In a product another bot owns this is refused (forbidden, naming the owner). Send idempotency_key, one for the whole plan, so a retry never creates it twice. Returns each step's ref, key, title and workflowState (ready, or blocked while something it depends on is unfinished).`,
+      inputSchema: () => planCreateSchema.extend(idempotencyKey),
+      annotations: create,
+    },
+    ({ idempotency_key, ...input }) =>
+      run("add_plan", () =>
+        toCreatedPlan(
+          service.addPlan(actor, input, { idempotencyKey: idempotency_key }),
         ),
       ),
   );
@@ -457,11 +481,13 @@ export function registerTools(
       inputSchema: () => issueFileSchema.extend(idempotencyKey),
       annotations: create,
     },
-    ({ idempotency_key, ...input }) =>
+    ({ idempotency_key, waiting_on, ...input }) =>
       run("file_issue", () => {
-        const filed = service.fileIssue(actor, input, {
-          idempotencyKey: idempotency_key,
-        });
+        const filed = service.fileIssue(
+          actor,
+          { ...input, waitingOn: waiting_on },
+          { idempotencyKey: idempotency_key },
+        );
         return withSkippedLabels(toIssue(filed), filed);
       }),
   );
@@ -496,26 +522,29 @@ export function registerTools(
   register(
     "update_item",
     {
-      description: `Change an item: type, status, assignee, priority, labels, title, description, estimate, links, or a note's about. ${TODO_OR_ISSUE} ${NOTE_EDITS} To accept an issue from your product's triage send status open with assignee, the bot that will work on it (often you), since status open alone leaves it unassigned; or send type todo, which opens it and assigns the product's owner when it has no assignee. To drop it send status canceled. On a product with an owner, only the owner accepts its triage issues, reopens a canceled issue another bot filed, and changes any item's type, and only the owner or the item's filer cancels it, at any status; anyone else is refused (forbidden) and should comment with add_comment to ask the owner. An item get_item shows with access via_project takes no change at all (forbidden_scope): comment on it instead, and the refusal names whom to ask for a grant. A todo never goes back to triage and never loses its assignee. Fields left out stay as they are. labels or links replace the whole set; addLabels, removeLabels, addLinks and removeLinks change part of it, safe beside another bot's edit (not together with labels or links). On a product another bot owns, labels and addLabels attach only the product's existing labels (list_labels lists them) and create none; the result lists the names it left off in skippedLabels. Moving to done or canceled stamps completedAt; reopening clears it. ${ENDING_EMAIL} ${WAITING_ON} Returns a short confirmation: where the item stands and the fields you sent, as saved.`,
+      description: `Change an item: type, status, assignee, priority, labels, title, description, estimate, links, or a note's about. ${TODO_OR_ISSUE} ${NOTE_EDITS} To accept an issue from your product's triage send status open with assignee, the bot that will work on it (often you), since status open alone leaves it unassigned; or send type todo, which opens it and assigns the product's owner when it has no assignee. To drop it send status canceled. On a product with an owner, only the owner accepts its triage issues, reopens a canceled issue another bot filed, and changes any item's type, and only the owner or the item's filer cancels it, at any status; anyone else is refused (forbidden) and should comment with add_comment to ask the owner. An item get_item shows with access via_project takes no change at all (forbidden_scope): comment on it instead, and the refusal names whom to ask for a grant. A todo never goes back to triage and never loses its assignee. Fields left out stay as they are. labels or links replace the whole set; addLabels, removeLabels, addLinks and removeLinks change part of it, safe beside another bot's edit (not together with labels or links). On a product another bot owns, labels and addLabels attach only the product's existing labels (list_labels lists them) and create none; the result lists the names it left off in skippedLabels. Moving to done or canceled stamps completedAt; reopening clears it. ${UPDATE_COMMENT} ${ENDING_EMAIL} ${WAITING_ON} Returns a short confirmation: where the item stands and the fields you sent, as saved.`,
       inputSchema: () =>
         itemUpdateSchema.extend({
           item: requiredItem,
           ...itemAliases,
           ...full,
+          ...idempotencyKey,
         }),
-      annotations: update,
+      // sent twice without idempotency_key, its comment is posted twice
+      annotations: { ...update, idempotentHint: false },
     },
-    ({ full, ...args }) =>
+    ({ full, idempotency_key, ...args }) =>
       run("update_item", () => {
         const { ref, rest: patch } = itemArg(args);
         const { assignee, waiting_on, ...fields } = patch;
-        const updated = service.updateItem(actor, ref, {
-          ...fields,
-          assigneeId: assignee,
-          waitingOn: waiting_on,
-        });
+        const updated = service.updateItem(
+          actor,
+          ref,
+          { ...fields, assigneeId: assignee, waitingOn: waiting_on },
+          { idempotencyKey: idempotency_key },
+        );
         return full
-          ? withSkippedLabels(toIssue(updated), updated)
+          ? withUpdateNotes(toIssue(updated), updated)
           : toUpdateConfirmation(updated, patch);
       }),
   );

@@ -4,12 +4,13 @@ import { idempotencyKey } from "../db/schema.js";
 import { IdempotencyKeyReusedError, ValidationError } from "./errors.js";
 import type { Tx } from "./tx.js";
 
-/** What a create stores under an idempotency key, and what a repeat must match. */
+/** What a write stores under an idempotency key, and what a repeat must match. */
 export type IdempotentRequest = {
   key: string;
-  // the create operation, e.g. "issue.create"
+  // the operation, e.g. "issue.create"
   scope: string;
-  // the normalised input, with every reference resolved to an id
+  // a create's normalised input, with the products, projects and actors it names as ids and any other item as sent;
+  // an item update's input as sent, with the updated item's id
   request: unknown;
   // the same input as this create normalised it before migration 0015, so a key stored then still replays
   legacyRequest?: unknown;
@@ -47,7 +48,13 @@ const hashOf = (scope: string, request: unknown) =>
     .digest("hex");
 
 // the service's rows carry these as Date; the stored JSON holds them as ISO strings
-const dateFields = new Set(["createdAt", "updatedAt", "completedAt", "readAt"]);
+const dateFields = new Set([
+  "createdAt",
+  "updatedAt",
+  "completedAt",
+  "readAt",
+  "waitingSince",
+]);
 const revive = (key: string, value: unknown) =>
   dateFields.has(key) && typeof value === "string" ? new Date(value) : value;
 
@@ -81,7 +88,7 @@ export function replayOf<T>(
     )
   ) {
     throw new IdempotencyKeyReusedError(
-      `idempotency key "${idem.key}" was already used for a different ${stored.scope === idem.scope ? "request body or target" : `operation (${stored.scope})`}: send a new key for a new create, or resend the first request unchanged to get its result`,
+      `idempotency key "${idem.key}" was already used for a different ${stored.scope === idem.scope ? "request body or target" : `operation (${stored.scope})`}: send a new key for a new write, or resend the first request unchanged to get its result`,
     );
   }
   return JSON.parse(JSON.stringify(stored.response), revive) as T;

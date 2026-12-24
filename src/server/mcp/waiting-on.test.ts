@@ -3,7 +3,7 @@ import { createBot } from "../service/keys.js";
 import { atFakeTimeAsync, projectKey, setupTestApp } from "../test-app.js";
 import { type Body, mcpClients } from "./test-client.js";
 
-const { app, db } = setupTestApp();
+const { app, db, published } = setupTestApp();
 const { connect, call, callError } = mcpClients(app);
 
 const iso = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
@@ -252,6 +252,96 @@ test.each(["done", "canceled"])(
     expect(
       waitOf(await call(alpha.client, "get_item", { item: alpha.todo.key })),
     ).toEqual(noWait);
+  },
+);
+
+test.each(["add_todo", "file_issue"])(
+  "%s with waiting_on and ask creates the item waiting, with no second write",
+  async (tool) => {
+    const alpha = await productBot(`Starts ${tool}`);
+    const before = published.length;
+    const made = await call(alpha.client, tool, {
+      product: alpha.product.key,
+      title: "move the bucket",
+      waiting_on: " Justin ",
+      ask: "Pick a region",
+    });
+    const wait = {
+      waitingOn: "Justin",
+      ask: "Pick a region",
+      waitingSince: expect.stringMatching(iso),
+      waitingSetBy: alpha.actor.id,
+    };
+    expect(waitOf(made)).toEqual(wait);
+    expect(
+      waitOf(await call(alpha.client, "get_item", { item: made.key })),
+    ).toEqual(wait);
+    expect(published.slice(before)).toMatchObject([
+      {
+        action: "issue.created",
+        subjectId: made.id,
+        payload: { waitingOn: "Justin", ask: "Pick a region" },
+      },
+    ]);
+  },
+);
+
+test("add_todo retried with its idempotency_key asks once, and the key is refused for another ask", async () => {
+  const alpha = await productBot("Retries");
+  const todo = {
+    title: "move the bucket",
+    waiting_on: "Justin",
+    ask: "Pick a region",
+    idempotency_key: "retry-wait",
+  };
+  const first = await call(alpha.client, "add_todo", todo);
+  const events = published.length;
+  expect(await call(alpha.client, "add_todo", todo)).toEqual(first);
+  expect(
+    await callError(alpha.client, "add_todo", { ...todo, ask: "Pick a disk" }),
+  ).toMatch(/idempotency key "retry-wait" was already used/);
+  expect(published.length).toBe(events);
+});
+
+test("a new item is refused a wait under update_item's rules, and none is created", async () => {
+  const alpha = await productBot("Halves");
+  const add = (args: Body) =>
+    callError(alpha.client, "add_todo", { title: "never", ...args });
+  expect(await add({ waiting_on: "Justin" })).toMatch(
+    /waiting_on needs an ask/,
+  );
+  expect(await add({ ask: "Pick a region" })).toMatch(/ask needs waiting_on/);
+  expect(await add({ waiting_on: "J".repeat(61), ask: "Pick" })).toMatch(
+    /a name holds at most 60/,
+  );
+  expect(await add({ waiting_on: "Justin", ask: "a".repeat(281) })).toMatch(
+    /an ask holds at most 280/,
+  );
+  expect(
+    await callError(alpha.client, "add_note", {
+      product: alpha.product.key,
+      title: "never",
+      waiting_on: "Justin",
+      ask: "Pick a region",
+    }),
+  ).toMatch(/a note never waits on anyone/);
+  const { items } = await call(alpha.client, "list_items", {
+    product: alpha.product.key,
+  });
+  expect(items.map((i: Body) => i.key)).toEqual([alpha.todo.key]);
+});
+
+test.each(["add_todo", "file_issue", "add_note"])(
+  "%s refuses a status, saying what a new item starts in and naming update_item",
+  async (tool) => {
+    const alpha = await productBot(`Status ${tool}`);
+    expect(
+      await callError(alpha.client, tool, {
+        product: alpha.product.key,
+        title: "never",
+        status: "in_progress",
+      }),
+    ).toMatch(/starts in its type's own status.*update_item/);
   },
 );
 

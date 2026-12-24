@@ -319,10 +319,10 @@ function productsMovingWork(
 
 /**
  * The distinct product ids, in order, of the events that can change what
- * /waiting-on-you shows among those a viewer of `visible` products sees: a
- * wait set, changed or cleared, any other update to an item that waits (a new
- * title, say), a product renamed while one of its items waits, a product
- * imported.
+ * /waiting-on-you shows among those a viewer of `visible` products sees: an
+ * item created waiting, a wait set, changed or cleared, any other update to an
+ * item that waits (a new title, say), a product renamed while one of its items
+ * waits, a product imported.
  */
 function productsMovingWaits(
   db: Db,
@@ -385,6 +385,8 @@ function productsMovingWaits(
         return true;
       case "product.updated":
         return isRename(e) && withWaits.has(e.productId as string);
+      case "issue.created":
+        return e.payload.waitingOn != null;
       case "issue.updated":
         return changesOf(e).waitingOn !== undefined || waiting.has(e.subjectId);
       default:

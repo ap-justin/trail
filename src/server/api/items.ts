@@ -35,6 +35,7 @@ import {
   toIssue,
   toPage,
   withSkippedLabels,
+  withUpdateNotes,
 } from "./serialize.js";
 
 const tags = ["items"];
@@ -52,11 +53,15 @@ export const NOTE_EDITS =
 
 /** What ending an issue filed for a person sends: update_item and PATCH /items/{key} both say it. */
 export const ENDING_EMAIL =
-  "Done or canceled on an item with a filedFor person emails them if trail has their address (let in by email, or the verified GitHub primary address trail first read at sign-in) and they can see its product, again on each later ending after a reopen, unless they have unsubscribed from these emails. The email quotes your latest comment on the item, else the product's own bot's: comment the result or the reason first.";
+  "Done or canceled on an item with a filedFor person emails them if trail has their address (let in by email, or the verified GitHub primary address trail first read at sign-in) and they can see its product, again on each later ending after a reopen, unless they have unsubscribed from these emails. The email quotes your latest comment on the item, else the product's own bot's: send the result or the reason as comment in the same update.";
 
 /** What waiting_on and ask are: the MCP instructions, update_item, list_items and PATCH /items/{key} all say it. */
 export const WAITING_ON =
-  "waiting_on and ask make an item wait on a person: waiting_on is their name as free text, like Justin (at most 60 characters, matched ignoring the case of A-Z, never checked against anyone), and ask is one sentence on what they have to do (at most 280). Set both with update_item; ask alone replaces the ask of an item already waiting, and waiting_on null, sent alone, clears both. The wait clears itself when the item moves to done or canceled, and a note never waits. list_items with waiting_on lists every item waiting on that person, across every product this key reaches. An item waiting on Justin is how a bot asks him for anything: log the ask here, not in chat.";
+  "waiting_on and ask make an item wait on a person: waiting_on is their name as free text, like Justin (at most 60 characters, matched ignoring the case of A-Z, never checked against anyone), and ask is one sentence on what they have to do (at most 280). Set both with update_item, or as you create a todo or an issue; ask alone replaces the ask of an item already waiting, and waiting_on null, sent alone, clears both. The wait clears itself when the item moves to done or canceled, and a note never waits. list_items with waiting_on lists every item waiting on that person, across every product this key reaches. An item waiting on Justin is how a bot asks him for anything: log the ask here, not in chat.";
+
+/** What comment does on an update: update_item and PATCH /items/{key} both say it. */
+export const UPDATE_COMMENT =
+  "comment posts a comment on the item in the same write (it also needs the comments action): the comment and the changes are both saved or neither is, and the answer carries its commentId.";
 
 export const COMMENT_HOLDS =
   "A comment holds what changed for the work and why, a decision or scope change, a blocker and who clears it, or that it is done. It leaves out commit SHAs, CI runs and logs, review findings and agent run ids: those stay on the pull request, and the pull request goes in the item's links.";
@@ -119,14 +124,18 @@ const updateItem = createRoute({
   method: "patch",
   path: "/items/{key}",
   summary:
-    "Change an item's type, status, assignee, title, description, estimate, priority, labels, links or wait, or the items a note is about",
-  description: `Needs the issues action. ${TODO_OR_ISSUE} ${NOTE_EDITS} Accept an issue from triage with status open and assignee, the bot that will work on it (status open alone leaves it unassigned), or drop it with canceled. On a product with an owner, only the owner or the item's filer cancels it, at any status, and only the owner reopens a canceled issue another bot filed. type todo on an item in triage opens it and assigns the product's owner when it has no assignee; a todo never goes back to triage and never loses its assignee. Fields left out stay as they are; addLabels, removeLabels, addLinks and removeLinks change part of a set in the same transaction. On a product another bot owns, labels and addLabels attach only the product's existing labels and create none; the answer lists the names left off in skippedLabels. Moving to done or canceled stamps completedAt; reopening clears it. ${ENDING_EMAIL} ${WAITING_ON}`,
+    "Change an item's type, status, assignee, title, description, estimate, priority, labels, links or wait, or the items a note is about, and comment on it",
+  description: `Needs the issues action. ${TODO_OR_ISSUE} ${NOTE_EDITS} Accept an issue from triage with status open and assignee, the bot that will work on it (status open alone leaves it unassigned), or drop it with canceled. On a product with an owner, only the owner or the item's filer cancels it, at any status, and only the owner reopens a canceled issue another bot filed. type todo on an item in triage opens it and assigns the product's owner when it has no assignee; a todo never goes back to triage and never loses its assignee. Fields left out stay as they are; addLabels, removeLabels, addLinks and removeLinks change part of a set in the same transaction. On a product another bot owns, labels and addLabels attach only the product's existing labels and create none; the answer lists the names left off in skippedLabels. Moving to done or canceled stamps completedAt; reopening clears it. ${UPDATE_COMMENT} ${ENDING_EMAIL} ${WAITING_ON}`,
   tags,
-  request: { params: itemParam, body: jsonBody(itemUpdateSchema) },
+  request: {
+    params: itemParam,
+    headers: idempotencyHeaders,
+    body: jsonBody(itemUpdateSchema),
+  },
   responses: {
     200: jsonContent(
       updatedItemSchema,
-      "The updated item, with skippedLabels when labels another bot's product lacks were left off",
+      "The updated item, with skippedLabels when labels another bot's product lacks were left off, and commentId when it posted a comment",
     ),
     ...forbiddenError("issues", {
       owner: `${OWNER_ONLY}; or the item is a note and the key's bot is neither its author nor the product's owner: the message names who edits it and says to comment with add_comment instead; or the update turns an item into a note or a note into work and the product has no owner bot: nobody can, and the message says what to do instead`,
@@ -177,7 +186,8 @@ const listComments = createRoute({
 export function itemRoutes(service: Service) {
   return createRouter()
     .openapi(createItem, (c) => {
-      const { type, ...input } = c.req.valid("json");
+      const { type, waiting_on, ...fields } = c.req.valid("json");
+      const input = { ...fields, waitingOn: waiting_on };
       const options = {
         idempotencyKey: c.req.valid("header")["idempotency-key"],
       };
@@ -217,8 +227,9 @@ export function itemRoutes(service: Service) {
         c.var.actor,
         c.req.valid("param").key,
         { ...patch, assigneeId: assignee, waitingOn: waiting_on },
+        { idempotencyKey: c.req.valid("header")["idempotency-key"] },
       );
-      return c.json(withSkippedLabels(toIssue(updated), updated), 200);
+      return c.json(withUpdateNotes(toIssue(updated), updated), 200);
     })
     .openapi(addComment, (c) =>
       c.json(

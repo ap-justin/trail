@@ -137,6 +137,19 @@ test("a first import creates every row and counts each kind as created", () => {
   ]);
 });
 
+test("an import takes a link as a plain url string, titled by its url", () => {
+  const payload = linearProject();
+  const [first] = payload.issues ?? [];
+  const url = "https://example.com/spec";
+  service.importProject(bot, {
+    ...payload,
+    issues: [{ ...first, links: [url] } as ImportIssue],
+  });
+  expect(service.getItem(bot, `${payload.key}-1`).links).toMatchObject([
+    { url, title: url },
+  ]);
+});
+
 /** Rows per table, so a re-run can be checked for duplicates. */
 function rowCounts() {
   const count = (table: string) =>

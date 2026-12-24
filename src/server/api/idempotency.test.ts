@@ -185,7 +185,7 @@ test("the same key with a different body is a 422 telling the bot to use a new k
     error: {
       code: "idempotency_key_reused",
       message:
-        'idempotency key "reused" was already used for a different request body or target: send a new key for a new create, or resend the first request unchanged to get its result',
+        'idempotency key "reused" was already used for a different request body or target: send a new key for a new write, or resend the first request unchanged to get its result',
     },
   });
   expect(eventCount()).toBe(events);
@@ -500,4 +500,33 @@ test("a product create stored before products had a kind replays with kind produ
   );
   expect(again.status).toBe(201);
   expect(await again.json()).toMatchObject({ id: made.id, kind: "product" });
+});
+
+test("PATCH /items/{key} with a comment, sent twice with one Idempotency-Key, posts it once and answers its id both times", async () => {
+  const item = (await (
+    await request("POST", "/api/v1/items", {
+      json: { type: "todo", product: "IDEM", title: "commented" },
+    })
+  ).json()) as Body;
+  const patch = () =>
+    app.request(`/api/v1/items/${item.key}`, {
+      method: "PATCH",
+      headers: {
+        authorization: `Bearer ${bot.key}`,
+        "content-type": "application/json",
+        "idempotency-key": "patch with comment",
+      },
+      body: JSON.stringify({ status: "done", comment: "shipped" }),
+    });
+  const first = await patch();
+  expect(first.status).toBe(200);
+  const answer = (await first.json()) as Body;
+  expect(answer).toMatchObject({ key: item.key, status: "done" });
+  expect(await (await patch()).json()).toEqual(answer);
+  const comments = (await (
+    await request("GET", `/api/v1/items/${item.key}/comments`)
+  ).json()) as Body;
+  expect(comments.items).toMatchObject([
+    { id: answer.commentId, body: "shipped" },
+  ]);
 });

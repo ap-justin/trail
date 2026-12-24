@@ -142,12 +142,15 @@ const pairs: {
       "assignee",
       "filed_for",
       "dependsOn",
+      "waiting_on",
+      "ask",
     ],
   },
+  { tool: "add_plan", rest: "post /plans", toolOnly: ["idempotency_key"] },
   {
     tool: "update_item",
     rest: "patch /items/{key}",
-    toolOnly: [...itemNames, "full"],
+    toolOnly: [...itemNames, "full", "idempotency_key"],
   },
   // REST always answers whole rows, so full is the tool's alone
   { tool: "list_items", rest: "get /items", toolOnly: ["full"] },

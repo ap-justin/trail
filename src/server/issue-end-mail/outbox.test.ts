@@ -184,6 +184,17 @@ test("the email keeps the owner bot's newest comment as the issue ended: not ano
   expect(rowsFor(key).map((r) => r.commentId)).toEqual([reason.id]);
 });
 
+test("the comment sent with the ending update is the one the email keeps", async () => {
+  const key = await fileForPerson();
+  await comment(key, "looking into it");
+  const { commentId } = await api("PATCH", `/items/${key}`, bot.key, {
+    status: "done",
+    comment: "fixed: the export flushes now",
+  });
+  expect(commentId).toBeTruthy();
+  expect(rowsFor(key).map((r) => r.commentId)).toEqual([commentId]);
+});
+
 test("a person who unsubscribed gets no new email", async () => {
   db.update(actor)
     .set({ issueEndMailOff: true })
