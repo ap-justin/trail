@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { WAITING_ON_MAX } from "./service/validate.js";
 
 const databaseSchema = z.object({
   DATABASE_PATH: z.string().min(1).default("./data/trail.db"),
@@ -46,6 +47,13 @@ const serverSchema = databaseSchema
     SLACK_SIGNING_SECRET: optional,
     SLACK_USER_TOKEN: optional,
     SLACK_PRODUCTS: optional,
+    // whom the MCP texts tell bots to ask, by the name waiting_on takes
+    TRAIL_ASK_PERSON: z
+      .string()
+      .trim()
+      .max(WAITING_ON_MAX)
+      .optional()
+      .transform((v) => (v === "" ? undefined : v)),
     // a Sky preview's test sign-in; never set on a real deploy. Only "1" turns it on
     TRAIL_PREVIEW_MODE: optional,
     // set on every Fly Machine, so preview mode can tell it is on a real deploy

@@ -29,6 +29,7 @@ export function createApp({
   pullRequests,
   unsubscribeKey,
   slack,
+  askPerson,
 }: {
   db: Db;
   bus: EventBus;
@@ -43,6 +44,8 @@ export function createApp({
   unsubscribeKey: UnsubscribeKey;
   /** Slack Events API auto-link handler; omitted when Slack env vars are unset */
   slack?: SlackAutoLinkHandle;
+  /** whom the MCP texts tell bots to ask; they name nobody without it */
+  askPerson?: string;
   /** the built SPA (dist/web); without it only the API answers */
   webDir?: string;
 }) {
@@ -81,7 +84,7 @@ export function createApp({
       now: webhooks.now,
     }),
   );
-  app.route("/mcp", mcpRoutes({ db, service }));
+  app.route("/mcp", mcpRoutes({ db, service, askPerson }));
   app.route(
     "/api/web",
     createWeb({ db, service, bus, auth, streams, now: webhooks.now }),

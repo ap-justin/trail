@@ -46,6 +46,7 @@ import {
 } from "../../shared/schemas.js";
 import { deprecations } from "../api/deprecations.js";
 import {
+  asksGoTo,
   COMMENT_HOLDS,
   ENDING_EMAIL,
   ITEM_RESULT,
@@ -367,6 +368,7 @@ export function registerTools(
   server: McpServer,
   service: Service,
   actor: KeyActor,
+  askPerson?: string,
 ): void {
   // every tool registers through here, so each refuses an unknown argument with its own help
   const register = <Schema extends z.ZodObject>(
@@ -524,7 +526,7 @@ export function registerTools(
   register(
     "update_item",
     {
-      description: `Change an item: type, status, assignee, priority, labels, title, description, estimate, links, or a note's about. ${TODO_OR_ISSUE} ${NOTE_EDITS} To accept an issue from your product's triage send status open with assignee, the bot that will work on it (often you), since status open alone leaves it unassigned; or send type todo, which opens it and assigns the product's owner when it has no assignee. To drop it send status canceled. On a product with an owner, only the owner accepts its triage issues, reopens a canceled issue another bot filed, and changes any item's type, and only the owner or the item's filer cancels it, at any status; anyone else is refused (forbidden) and should comment with add_comment to ask the owner. An item get_item shows with access via_project takes no change at all (forbidden_scope): comment on it instead, and the refusal names whom to ask for a grant. A todo never goes back to triage and never loses its assignee. Fields left out stay as they are. labels or links replace the whole set; addLabels, removeLabels, addLinks and removeLinks change part of it, safe beside another bot's edit (not together with labels or links). On a product another bot owns, labels and addLabels attach only the product's existing labels (list_labels lists them) and create none; the result lists the names it left off in skippedLabels. Moving to done or canceled stamps completedAt; reopening clears it. ${ITEM_RESULT} ${UPDATE_COMMENT} ${ENDING_EMAIL} ${WAITING_ON} ${PARKED} Returns a short confirmation: where the item stands and the fields you sent, as saved.`,
+      description: `Change an item: type, status, assignee, priority, labels, title, description, estimate, links, or a note's about. ${TODO_OR_ISSUE} ${NOTE_EDITS} To accept an issue from your product's triage send status open with assignee, the bot that will work on it (often you), since status open alone leaves it unassigned; or send type todo, which opens it and assigns the product's owner when it has no assignee. To drop it send status canceled. On a product with an owner, only the owner accepts its triage issues, reopens a canceled issue another bot filed, and changes any item's type, and only the owner or the item's filer cancels it, at any status; anyone else is refused (forbidden) and should comment with add_comment to ask the owner. An item get_item shows with access via_project takes no change at all (forbidden_scope): comment on it instead, and the refusal names whom to ask for a grant. A todo never goes back to triage and never loses its assignee. Fields left out stay as they are. labels or links replace the whole set; addLabels, removeLabels, addLinks and removeLinks change part of it, safe beside another bot's edit (not together with labels or links). On a product another bot owns, labels and addLabels attach only the product's existing labels (list_labels lists them) and create none; the result lists the names it left off in skippedLabels. Moving to done or canceled stamps completedAt; reopening clears it. ${ITEM_RESULT} ${UPDATE_COMMENT} ${ENDING_EMAIL} ${WAITING_ON}${asksGoTo(askPerson)} ${PARKED} Returns a short confirmation: where the item stands and the fields you sent, as saved.`,
       inputSchema: () =>
         itemUpdateSchema.extend({
           item: requiredItem,

@@ -345,13 +345,29 @@ test("project workflow computes stages, step ordering, counts, ready filter, and
   const readyList = (await readyRes.json()) as Body;
   expect(readyList.items.map((i: Body) => i.key)).toEqual([s3.key]);
 
-  // the project holds one item in each state, and each filter lists it alone
-  for (const [state, item] of Object.entries({
-    done: s1,
-    in_progress: s2,
-    ready: s3,
-    blocked: s4,
-    waiting_on: s5,
+  // two rules meet on each of these, and only the first to apply lists it
+  const waitsAndBlocked = await addTodo("WFA", "Needs Justin after Ship", {
+    dependsOn: [s4.key],
+  });
+  await request("PATCH", `/api/v1/items/${waitsAndBlocked.key}`, {
+    json: { waiting_on: "Justin", ask: "Approve launch" },
+  });
+  const startedAndBlocked = await addTodo("WFA", "Started before Ship", {
+    dependsOn: [s4.key],
+  });
+  await request("PATCH", `/api/v1/items/${startedAndBlocked.key}`, {
+    json: { status: "in_progress" },
+  });
+  await request("POST", `/api/v1/projects/${proj.slug}/items`, {
+    json: { items: [waitsAndBlocked.key, startedAndBlocked.key] },
+  });
+
+  for (const [state, items] of Object.entries({
+    done: [s1],
+    in_progress: [s2],
+    ready: [s3],
+    blocked: [startedAndBlocked, s4],
+    waiting_on: [waitsAndBlocked, s5],
   })) {
     const res = await request(
       "GET",
@@ -363,7 +379,7 @@ test("project workflow computes stages, step ordering, counts, ready filter, and
         i.key,
         i.workflowState,
       ]),
-    ).toEqual([[item.key, state]]);
+    ).toEqual(items.map((item) => [item.key, state]));
   }
 
   const scopedBot = createBot(db, "wfa-only", {

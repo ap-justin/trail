@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { bearerKey } from "../api/auth.js";
 import type { ApiEnv } from "../api/env.js";
 import { errorResponse, handleError } from "../api/errors.js";
-import { WAITING_ON } from "../api/items.js";
+import { asksGoTo, WAITING_ON } from "../api/items.js";
 import { IMPORT_MAX_BODY_BYTES, limitBody } from "../api/routes.js";
 import type { Db } from "../db/client.js";
 import type { Service } from "../service/index.js";
@@ -16,7 +16,15 @@ const instructions = `trail tracks products, their items, and projects across pr
  * Streamable HTTP at `/mcp`, stateless: each POST gets a fresh server and
  * transport, so no session outlives its request. Behind the same bot key as `/api/v1`.
  */
-export function mcpRoutes({ db, service }: { db: Db; service: Service }) {
+export function mcpRoutes({
+  db,
+  service,
+  askPerson,
+}: {
+  db: Db;
+  service: Service;
+  askPerson?: string;
+}) {
   const mcp = new Hono<ApiEnv>();
   mcp.onError(handleError);
   mcp.use(bearerKey(db));
@@ -25,9 +33,9 @@ export function mcpRoutes({ db, service }: { db: Db; service: Service }) {
   mcp.post("/", async (c) => {
     const server = new McpServer(
       { name: "trail", version: "1" },
-      { instructions },
+      { instructions: `${instructions}${asksGoTo(askPerson)}` },
     );
-    registerTools(server, service, c.var.actor);
+    registerTools(server, service, c.var.actor, askPerson);
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       // one JSON reply per POST, no SSE stream left open on a machine that sleeps

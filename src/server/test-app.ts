@@ -169,6 +169,7 @@ export function setupTestApp({
   webDir,
   webhooks: webhookOverrides = {},
   pullRequests: pullRequestOverrides = {},
+  askPerson,
 }: {
   auth?: Partial<AuthConfig>;
   /** replaces how webhooks resolve hosts and send; by default every name resolves to a public address and nothing is sent */
@@ -188,6 +189,8 @@ export function setupTestApp({
   webDir?: string;
   /** the GitHub token, fetch and clock of pull request refreshes, which run only on `pullRequests.tick()`; by default a fetch throws, which the refresher logs as a warning and counts as a failure */
   pullRequests?: Pick<PullRequestOptions, "token" | "fetch" | "now">;
+  /** whom the MCP texts tell bots to ask; nobody by default */
+  askPerson?: string;
 } = {}) {
   /** every sign-in email sent, in order; none leaves the process */
   const mail: MailMessage[] = [];
@@ -229,6 +232,7 @@ export function setupTestApp({
     webhooks,
     pullRequests,
     unsubscribeKey: deriveUnsubscribeKey(testAuthConfig.BETTER_AUTH_SECRET),
+    askPerson,
   });
   const bot = createBot(db, "tester");
   const github = fakeGitHub();

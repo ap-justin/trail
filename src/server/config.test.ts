@@ -210,3 +210,12 @@ test("an empty FLY_APP_NAME or FLY_MACHINE_ID doesn't count as Fly", () => {
     }).preview,
   ).toBe(true);
 });
+
+test("TRAIL_ASK_PERSON is a trimmed name, absent when blank, refused past the length waiting_on takes", () => {
+  const person = (TRAIL_ASK_PERSON?: string) =>
+    loadConfig({ ...required, TRAIL_ASK_PERSON }).TRAIL_ASK_PERSON;
+  expect(person(" Maya ")).toBe("Maya");
+  expect(person(" ")).toBeUndefined();
+  expect(person()).toBeUndefined();
+  expect(() => person("x".repeat(61))).toThrow(/TRAIL_ASK_PERSON/);
+});

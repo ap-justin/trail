@@ -205,7 +205,7 @@ test("GET /items?waiting_on with a blank name is a 422 naming the problem, not a
   const res = await request("GET", "/api/v1/items?waiting_on=%20%20");
   const body = await json(res, 422);
   expect(body.error.message).toBe(
-    "waiting_on is blank: send the name of a person items wait on, like Justin",
+    "waiting_on is blank: send the name of a person items wait on, like Sam",
   );
 });
 

@@ -377,7 +377,7 @@ export const issueSchema = z
     assignee: actorRefSchema.nullable(),
     assigneeId: id.nullable(),
     filedFor: z
-      .object({ name: z.string().meta({ example: "justin" }) })
+      .object({ name: z.string().meta({ example: "sam" }) })
       .nullable()
       .meta({
         description:
@@ -398,8 +398,8 @@ export const issueSchema = z
     }),
     waitingOn: z.string().nullable().meta({
       description:
-        "The person the item waits on, by name as the bot that asked wrote it, like Justin; null when it waits on nobody, as a note always does. Set with waiting_on and ask; it clears when the item moves to done or canceled.",
-      example: "Justin",
+        "The person the item waits on, by name as the bot that asked wrote it, like Sam; null when it waits on nobody, as a note always does. Set with waiting_on and ask; it clears when the item moves to done or canceled.",
+      example: "Sam",
     }),
     ask: z.string().nullable().meta({
       description:
@@ -926,7 +926,7 @@ const HANDLER =
 
 /** A handler as other bots see one: by name only, never the email; null when the bot has none. */
 const handlerName = z
-  .object({ name: z.string().meta({ example: "justin" }) })
+  .object({ name: z.string().meta({ example: "sam" }) })
   .nullable()
   .meta({
     description: `${HANDLER} By name only, never the email. Null when the bot has none.`,
@@ -1031,8 +1031,8 @@ export const whoamiSchema = actorSchema
     }),
     handler: z
       .object({
-        name: z.string().meta({ example: "justin" }),
-        email: z.string().meta({ example: "justin@example.com" }),
+        name: z.string().meta({ example: "sam" }),
+        email: z.string().meta({ example: "sam@example.com" }),
       })
       .nullable()
       .meta({
@@ -1750,13 +1750,13 @@ const itemCreateRenames = renamedFields({
 
 const waitingOnName = z.string().meta({
   maxLength: WAITING_ON_MAX,
-  example: "Justin",
+  example: "Sam",
 });
 const askText = z.string().meta({
   maxLength: ASK_MAX,
   example: "Choose the bucket's region",
 });
-const WAITING_ON = `The person the item waits on, by name, like Justin: free text, trimmed, at most ${WAITING_ON_MAX} characters, its casing kept, never checked against anyone.`;
+const WAITING_ON = `The person the item waits on, by name, like Sam: free text, trimmed, at most ${WAITING_ON_MAX} characters, its casing kept, never checked against anyone.`;
 const ASK = `What that person has to do, one sentence of at most ${ASK_MAX} characters.`;
 const choiceTexts = z.array(z.string()).meta({
   minItems: CHOICES_MIN,
@@ -2443,8 +2443,8 @@ export const itemListQuerySchema = pageQuerySchema.extend({
   }),
   waiting_on: z.string().min(1).max(200).optional().meta({
     description:
-      "A person's name, like Justin: the items waiting on them, the name matched trimmed and ignoring the case of A-Z. With no product or project, across every product this key reaches.",
-    example: "Justin",
+      "A person's name, like Sam: the items waiting on them, the name matched trimmed and ignoring the case of A-Z. With no product or project, across every product this key reaches.",
+    example: "Sam",
   }),
   ready: z.enum(["true", "false"]).optional().meta({
     description:

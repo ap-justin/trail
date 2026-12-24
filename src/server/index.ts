@@ -112,6 +112,7 @@ const server = serve(
       pullRequests,
       unsubscribeKey,
       slack,
+      askPerson: config.TRAIL_ASK_PERSON,
     }).fetch,
     port: config.PORT,
   },

@@ -350,7 +350,7 @@ test("get_project and GET /projects/{ref} say what progress counts and what its 
   ).toMatch(/negative when overdue/);
 });
 
-/** The waiting paragraph: what the two fields are, setting, clearing, the self-clear, notes, and asking Justin here. */
+/** The waiting paragraph: what the two fields are, setting, clearing, the self-clear and notes. */
 function expectWaitingGuidance(text: string | undefined, where: string) {
   expect(text, where).toMatch(
     /waiting_on and ask make an item wait on a person/,
@@ -361,9 +361,6 @@ function expectWaitingGuidance(text: string | undefined, where: string) {
     /clears itself when the item moves to done or canceled/,
   );
   expect(text, where).toMatch(/a note never waits/);
-  expect(text, where).toMatch(
-    /An item waiting on Justin is how a bot asks him for anything: log the ask here, not in chat/,
-  );
 }
 
 test("the instructions, update_item, list_items and PATCH /items/{key} say what waiting_on and ask are and how they set and clear", async () => {
@@ -408,5 +405,24 @@ test("create_webhook, update_webhook, POST /webhooks and PATCH /webhooks/{id} sa
     ["PATCH /webhooks/{id}", spec.paths["/webhooks/{id}"]?.patch?.description],
   ]) {
     expect(text, where).toMatch(/includeOwnEvents/);
+  }
+});
+
+test("with TRAIL_ASK_PERSON set, the instructions and update_item name whom to ask; without it, nobody", async () => {
+  const asking = setupTestApp({ askPerson: "Maya" });
+  const named = await mcpClients(asking.app).connect(asking.bot.key);
+  const unnamed = await connect(bot.key);
+  const texts = async (client: typeof named) => [
+    client.getInstructions(),
+    (await client.listTools()).tools.find((t) => t.name === "update_item")
+      ?.description,
+  ];
+  for (const text of await texts(named)) {
+    expect(text).toContain(
+      "An item waiting on Maya is how a bot asks them for anything: log the ask here, not in chat.",
+    );
+  }
+  for (const text of await texts(unnamed)) {
+    expect(text).not.toContain("is how a bot asks");
   }
 });
