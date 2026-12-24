@@ -679,13 +679,13 @@ test("without a token, a 401 fails its own pull request only", async () => {
   db.$client.close();
 });
 
-test("a pull request that keeps being refused gives its turn to the others for a day, then gets one", async () => {
+test("links GitHub keeps refusing wait behind the ones that answer, even when tried days before, and still get a turn", async () => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
-  let refusals = 0;
-  const { db, states } = isolated(async (input) => {
+  const refusals: string[] = [];
+  const { db, states, rowOf } = isolated(async (input) => {
     if (!String(input).includes("/private/"))
       return Response.json({ state: "open" });
-    refusals++;
+    refusals.push(String(input));
     return new Response(null, { status: 404 });
   });
   const minutes = async (count: number, urls: string[]) => {
@@ -695,16 +695,25 @@ test("a pull request that keeps being refused gives its turn to the others for a
       await states.tick();
     }
   };
-  const refused = pullUrl("private");
-  // refused, then again after 2, 4 and 8 minutes
-  await minutes(15, [refused]);
-  expect(refusals).toBe(4);
+  const refused = Array.from({ length: 20 }, () => pullUrl("private"));
+  const open = Array.from({ length: 15 }, () => pullUrl());
+  await minutes(150, refused);
+  expect(
+    Math.min(...refused.map((url) => rowOf(url).failures)),
+  ).toBeGreaterThan(3);
+
+  // unread for days while the others are fetched, they were tried longest ago by far
+  clock += 3 * 24 * 60 * MINUTE;
+  await minutes(15, open);
+  const back = clock;
+  refusals.length = 0;
+  await minutes(20, [...refused, ...open]);
+  for (const [, pr] of states.read(open)) {
+    expect(pr?.checkedAt.getTime()).toBeGreaterThan(back);
+  }
   // at one fetch a minute, more than ten open ones always leave one due
-  const urls = [refused, ...Array.from({ length: 15 }, () => pullUrl())];
-  await minutes(23 * 60, urls);
-  expect(refusals).toBe(4);
-  await minutes(2 * 60, urls);
-  expect(refusals).toBe(5);
+  await minutes(4 * 60, [...refused, ...open]);
+  expect(new Set(refusals).size).toBe(refused.length);
   db.$client.close();
 });
 

@@ -1,4 +1,15 @@
-import { and, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  or,
+  sql,
+} from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
 import {
@@ -27,6 +38,8 @@ const FETCHES_PER_MINUTE = { token: 20, anonymous: 1 } as const;
 const BACKOFF_CAP_MINUTES = 24 * 60;
 /** A pull request with more failures in a row than this and no state yet makes way for the others. */
 const HICCUP_FAILURES = 3;
+/** One pass in this many keeps those in line too, so that each still gets a turn. */
+const PLAIN_ORDER_EVERY = 10;
 const FETCH_TIMEOUT_MS = 10_000;
 /** GitHub's wait after a rate-limit answer that names no time. */
 const RATE_LIMIT_FALLBACK_MS = MINUTE;
@@ -101,6 +114,8 @@ export function createPullRequests(options: PullRequestOptions) {
   let started: number[] = [];
   /** no fetch starts before this; a rate limit or a rejected token set it */
   let pausedUntil = 0;
+  /** passes that had something to fetch */
+  let passes = 0;
   let running: Promise<void> | null = null;
   let timer: NodeJS.Timeout | null = null;
   const abort = new AbortController();
@@ -159,11 +174,11 @@ export function createPullRequests(options: PullRequestOptions) {
   /**
    * Up to `limit` unmerged urls read in the last day, stale, and past their backoff. The one tried
    * longest ago goes first, so that with more due than the limit allows each still gets its turn.
-   * One that keeps failing and never answered, like a private repo's without a token, goes in as if
-   * tried a day later: dozens of them would otherwise hold up the states people see for hours. One
-   * that has answered keeps its place, or an outage at GitHub would push it back a day too.
+   * With `refusedLast`, one that keeps failing and never answered, like a private repo's without a
+   * token, goes behind all the others: dozens of them would otherwise hold up the states people see
+   * for hours. One that has answered keeps its place, or an outage at GitHub would push it back too.
    */
-  function due(at: number, limit: number): string[] {
+  function due(at: number, limit: number, refusedLast: boolean): string[] {
     const backoffMinutes = sql`min(1 << min(${githubPullRequest.failures}, 11), ${BACKOFF_CAP_MINUTES})`;
     return db
       .select({ url: githubPullRequest.url })
@@ -190,8 +205,9 @@ export function createPullRequests(options: PullRequestOptions) {
         ),
       )
       .orderBy(
+        sql`${refusedLast ? 1 : 0} and ${githubPullRequest.state} is null and ${githubPullRequest.failures} > ${HICCUP_FAILURES}`,
         // null, never tried, sorts first
-        sql`${githubPullRequest.attemptedAt} + (${githubPullRequest.state} is null and ${githubPullRequest.failures} > ${HICCUP_FAILURES}) * ${BACKOFF_CAP_MINUTES * MINUTE}`,
+        asc(githubPullRequest.attemptedAt),
         desc(githubPullRequest.lastReadAt),
       )
       .limit(limit)
@@ -318,11 +334,12 @@ export function createPullRequests(options: PullRequestOptions) {
     if (room <= 0 || at < pausedUntil || abort.signal.aborted) return;
     let urls: string[];
     try {
-      urls = due(at, room);
+      urls = due(at, room, (passes + 1) % PLAIN_ORDER_EVERY !== 0);
     } catch (error) {
       console.error("pull request refresh failed", error);
       return;
     }
+    if (urls.length > 0) passes++;
     // one at a time, as GitHub asks, so a rate-limit answer stops the rest
     for (const url of urls) {
       if (now() < pausedUntil || abort.signal.aborted) return;
