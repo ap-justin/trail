@@ -65,7 +65,7 @@ export const WAITING_ON =
 
 /** What parked_until is: update_item and PATCH /items/{key} both say it. */
 export const PARKED =
-  "When work can't go on until a time, send parked_until with parked_reason: the item leaves the ready lists (workflowState parked) and comes back by itself then, with one inbox notice (reason due) to its assignee, so nobody has to check the date.";
+  "When work can't go on until a time, send parked_until with parked_reason: the item leaves the ready lists (workflowState parked) and comes back by itself then, with one inbox notice (reason due) to its assignee, or to the bot that parked it when nobody is assigned, so nobody has to check the date.";
 
 /** What comment does on an update: update_item and PATCH /items/{key} both say it. */
 export const UPDATE_COMMENT =

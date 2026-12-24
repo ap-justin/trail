@@ -5511,9 +5511,10 @@ export function createService({
     },
 
     /**
-     * Unparks an item whose time has come and tells its assignee, in one write,
-     * so it happens once whatever stops the server around it. Nothing when it was
-     * unparked or parked again since `parksDue` listed it.
+     * Unparks an item whose time has come and tells its assignee, or the bot that
+     * parked it when it has none, in one write, so it happens once whatever stops
+     * the server around it. Nothing when it was unparked or parked again since
+     * `parksDue` listed it.
      */
     endPark(issueId: string, now: Date): void {
       commit((tx) => {

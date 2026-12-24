@@ -11,8 +11,8 @@ export type ParkedWorkerOptions = {
 
 /**
  * Brings parked items back when their time comes. The time is on the item's own
- * row and the write that clears it queues the assignee's notice, so a pass only
- * has to find what is due.
+ * row and the write that clears it queues the notice, so a pass only has to find
+ * what is due.
  */
 export function createParkedWorker({
   service,
