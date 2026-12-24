@@ -303,7 +303,7 @@ describe("a sign-in link by email", () => {
     await askForLink();
     const field = screen.getByRole("textbox", { name: "Email" });
     await waitFor(() => expect(field).toHaveAttribute("aria-invalid", "true"));
-    expect(field).toHaveFocus();
+    await waitFor(() => expect(field).toHaveFocus());
     expect(
       screen.getByText("Enter an email address, like you@example.com."),
     ).toBeInTheDocument();

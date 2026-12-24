@@ -179,9 +179,11 @@ describe("marking it seen", () => {
     await user.keyboard("{Enter}");
     await waitFor(() => expect(strip()).toBeNull());
     expect(marked).toEqual([{ seq: 512 }]);
-    expect(
-      screen.getByRole("group", { name: "Filter the feed" }),
-    ).toHaveFocus();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("group", { name: "Filter the feed" }),
+      ).toHaveFocus(),
+    );
     expect(
       screen
         .getAllByRole("status")
@@ -196,6 +198,8 @@ describe("marking it seen", () => {
     serveMark({ finished: 1, groups: [group("done", trail, [8])] });
     await user.click(markButton());
     await waitFor(() => expect(linkNames(region)).toEqual(["TRL-8 Title 8"]));
+    // let the effects run: one of them would move the focus
+    await act(async () => {});
     expect(markButton()).toHaveFocus();
   });
 
@@ -255,12 +259,13 @@ describe("New on what waits on you", () => {
     waitingSetBy: alpha,
   });
   const waiting: WebWaitingOnYouView = {
-    total: 2,
+    total: 3,
     groups: [
       {
         product: trail,
         items: [
           ask("TRL-1", "2026-11-10T09:00:00.000Z"),
+          ask("TRL-3", "2026-11-10T10:00:00.000Z"),
           ask("TRL-2", "2026-11-10T11:00:00.000Z"),
         ],
       },
@@ -273,14 +278,18 @@ describe("New on what waits on you", () => {
       ) as HTMLElement,
     ).queryByText("New") !== null;
 
-  test("only an ask made since carries it, until it is marked seen", async () => {
+  test("only an ask made after askedAfter carries New, not one made at that exact time, until it is marked seen", async () => {
     const user = userEvent.setup();
     await openHome(
       { ...oneFinished, askedAfter: "2026-11-10T10:00:00.000Z" },
       waiting,
     );
     await openStrip();
-    expect([isNew("TRL-1"), isNew("TRL-2")]).toEqual([false, true]);
+    expect(["TRL-1", "TRL-3", "TRL-2"].map(isNew)).toEqual([
+      false,
+      false,
+      true,
+    ]);
     serveMark({ askedAfter: "2026-11-10T12:00:00.000Z" });
     await user.click(markButton());
     await waitFor(() => expect(isNew("TRL-2")).toBe(false));
@@ -310,7 +319,11 @@ describe("live", () => {
       seq: 512,
     });
     serveSinceLastVisit({ ...oneFinished, finished: 2, seq: 513 });
+    // the clock stands still, so a read put off until later never comes
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     stream.waiting(JSON.stringify({ productKey: "TRL" }));
+    act(() => vi.advanceTimersByTime(0));
+    vi.useRealTimers();
     await waitFor(() => expect(strip()).toHaveTextContent("2 finished"));
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
     const marked = serveMark();

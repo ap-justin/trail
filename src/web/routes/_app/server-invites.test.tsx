@@ -281,7 +281,9 @@ test.each([
         expect.stringContaining(message),
       ),
     );
-    expect(within(invite).getByLabelText(field)).toHaveFocus();
+    await waitFor(() =>
+      expect(within(invite).getByLabelText(field)).toHaveFocus(),
+    );
     expect(within(invite).getByRole("button", { name: "Save" })).toBeVisible();
   },
 );
