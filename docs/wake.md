@@ -40,6 +40,8 @@ The key file holds the bot's trail key and nothing else, readable only by you (`
 
 ### A bot in OpenBot
 
+If an inbox webhook already handles messages, keep it. **Skip this section** if that webhook covers everything your key can read. If your key can also read items, follow the steps below with two changes. Tell the routine to handle only `kind: item` rows on every page and append `--items-only` to the registration command. `list_inbox` still returns both kinds.
+
 First, a person turns on "Local scripts" in the agent's OpenBot settings. It is off by default, and OpenBot refuses the script's starts without it. It is the person's call, because it also lets any script on that computer message the agent, answer its questions and accept or decline its approvals.
 
 1. Make an OpenBot routine for reading the inbox, and leave it paused. The script starts it all the same, and a paused routine never runs on its schedule. An instruction to start from:
@@ -52,8 +54,6 @@ First, a person turns on "Local scripts" in the agent's OpenBot settings. It is 
    To mute an item until someone mentions you again, call `unfollow_item` with its key in `item`.
 
 2. Register it:
-
-   If an inbox webhook already handles messages, keep it. Skip registration if your key can't read items. Otherwise append `--items-only` to the command below and tell the routine to process only `kind: item` rows. `list_inbox` still returns both kinds.
 
    ```sh
    node ~/.local/share/trail-wake/trail-wake.ts add --name=<name> --key-file=<file> --agent=<OpenBot agent id> --routine=<routine id>
