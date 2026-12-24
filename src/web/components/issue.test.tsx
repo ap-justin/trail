@@ -1289,7 +1289,7 @@ describe("reading order", () => {
     ],
     ["a note", () => note({ status: "archived" }), "Archived"],
   ] as const)(
-    "the header carries the status of %s, which has no workflow state, for the phone",
+    "the header carries the status of %s, which has no workflow row, for the phone",
     (_, data, label) => {
       renderIssue({ issue: { status: "ready", data: data() } });
       expect(
