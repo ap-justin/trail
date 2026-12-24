@@ -31,6 +31,7 @@ import {
   issueDependency,
   issueLabel,
   issueLink,
+  itemInbox,
   label,
   noteAbout,
   noteStatuses,
@@ -44,7 +45,12 @@ import {
   type WebhookSubscriptionKind,
   webhookSubscription,
 } from "../db/schema.js";
-import type { ActivityEvent, EventBus, WorkflowNotice } from "../events/bus.js";
+import type {
+  ActivityEvent,
+  EventBus,
+  ItemNotice,
+  WorkflowNotice,
+} from "../events/bus.js";
 import type {
   PullRequestState,
   PullRequests,
@@ -83,6 +89,7 @@ import {
   normalImport,
   zeroCounts,
 } from "./import.js";
+import { enqueueItemNotices } from "./item-notices.js";
 import {
   type Actor,
   andList,
@@ -603,6 +610,14 @@ export type Follows = { products?: string[]; projects?: string[] };
 
 /** A created or updated webhook; `productAlias` when `projects` carried product keys, its deprecated use. */
 export type WebhookWritten = Webhook & { productAlias: boolean };
+
+function validateSkipInbox(kind: WebhookSubscriptionKind, skipInbox?: boolean) {
+  if (kind === "inbox" && skipInbox !== undefined) {
+    throw new ValidationError(
+      "An inbox webhook carries messages only. Omit skipInbox or use an activity webhook.",
+    );
+  }
+}
 
 const followsSent = (input: Follows) =>
   input.products !== undefined || input.projects !== undefined;
@@ -1161,22 +1176,26 @@ export function createService({
    * it may still have written: a swap no event can show records none.
    */
   function commit<T>(write: (tx: Tx) => Write<T>): T {
-    const { result, events, workflow } = db.transaction(
+    const { result, events, workflow, notices } = db.transaction(
       (tx) => {
         const { result, event, workflow } = write(tx);
         const events = event === null ? [] : [event].flat();
+        const notices: ItemNotice[] = [];
         // one insert per event: each reads max(seq) for its own
         const committed = events.map((e) => {
           const row = tx.insert(activityEvent).values(e).returning().get();
-          enqueueDeliveries(tx, row, webhooks.now());
+          const queued = enqueueItemNotices(tx, row);
+          enqueueDeliveries(tx, row, webhooks.now(), queued.sameItemRecipients);
+          for (const notice of queued.notices) notices.push(notice);
           enqueueIssueEndMail(tx, row, webhooks.now());
           return row;
         });
-        return { result, events: committed, workflow };
+        return { result, events: committed, workflow, notices };
       },
       { behavior: "immediate" },
     );
     for (const event of events) bus.publish(event);
+    for (const notice of notices) bus.publishItem(notice);
     // keyed by what decides who may see it: the product, else the project
     const moved = new Map(
       [...events.filter(movesWorkflow), ...(workflow ? [workflow] : [])].map(
@@ -6231,6 +6250,7 @@ export function createService({
         secret: string;
         kind?: WebhookSubscriptionKind;
         includeOwnEvents?: boolean;
+        skipInbox?: boolean;
       } & Follows,
     ): Promise<WebhookWritten> {
       const kind = input.kind ?? "activity";
@@ -6251,6 +6271,7 @@ export function createService({
           "an inbox webhook takes no includeOwnEvents (it only carries messages, never product events): leave includeOwnEvents out, or create a webhook with kind activity",
         );
       }
+      validateSkipInbox(kind, input.skipInbox);
       const includeOwnEvents =
         kind === "activity" && (input.includeOwnEvents ?? false);
       const follows =
@@ -6320,6 +6341,7 @@ export function createService({
             url: url.href,
             secret: input.secret,
             includeOwnEvents,
+            skipInbox: input.skipInbox ?? false,
             productIds,
             projectIds,
           });
@@ -6360,11 +6382,15 @@ export function createService({
       return requireWebhookAction(actor, id, "read a webhook").view;
     },
 
-    /** Changes the URL, followed products/projects, or includeOwnEvents; any update, an empty one too, ends a pause. */
+    /** Changes the URL, followed products/projects, or activity options; any update, an empty one too, ends a pause. */
     async updateWebhook(
       actor: ActingActor,
       id: string,
-      patch: { url?: string; includeOwnEvents?: boolean } & Follows,
+      patch: {
+        url?: string;
+        includeOwnEvents?: boolean;
+        skipInbox?: boolean;
+      } & Follows,
     ): Promise<WebhookWritten> {
       requireBot(actor, "update a webhook");
       const current = requireWebhookAction(actor, id, "update a webhook").view;
@@ -6378,6 +6404,7 @@ export function createService({
           `webhook ${id} is an inbox webhook, which takes no includeOwnEvents (it only carries messages, never product events): leave includeOwnEvents out, or create a webhook with kind activity`,
         );
       }
+      validateSkipInbox(current.kind, patch.skipInbox);
       const follows = followsSent(patch)
         ? webhookFollows(actor, patch)
         : undefined;
@@ -6418,12 +6445,19 @@ export function createService({
               );
             }
           }
-          if (url !== undefined || patch.includeOwnEvents !== undefined) {
+          if (
+            url !== undefined ||
+            patch.includeOwnEvents !== undefined ||
+            patch.skipInbox !== undefined
+          ) {
             tx.update(webhookSubscription)
               .set({
                 ...(url !== undefined && { url }),
                 ...(patch.includeOwnEvents !== undefined && {
                   includeOwnEvents: patch.includeOwnEvents,
+                }),
+                ...(patch.skipInbox !== undefined && {
+                  skipInbox: patch.skipInbox,
                 }),
               })
               .where(eq(webhookSubscription.id, id))
@@ -6537,6 +6571,33 @@ export function createService({
       return result.ok
         ? { delivered: true, status: result.status, error: null }
         : { delivered: false, status: result.status, error: result.error };
+    },
+
+    unfollowItem(actor: ActingActor, item: string): { following: false } {
+      requireBot(actor, "unfollow an item");
+      requireAction(actor, "read", "unfollow an item", () =>
+        resolveIssueRow(db, item, actor),
+      );
+      return db.transaction(
+        (tx) => {
+          const { id: issueId } = resolveIssueRow(tx, item, actor);
+          tx.insert(itemInbox)
+            .values({ botId: actor.id, issueId, following: false })
+            .onConflictDoUpdate({
+              target: [itemInbox.botId, itemInbox.issueId],
+              set: {
+                following: false,
+                noticeId: null,
+                reason: null,
+                createdAt: null,
+                readAt: null,
+              },
+            })
+            .run();
+          return { following: false as const };
+        },
+        { behavior: "immediate" },
+      );
     },
 
     ...messaging,

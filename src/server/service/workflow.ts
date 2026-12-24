@@ -378,7 +378,7 @@ export function buildProjectWorkflow(
  * caller sees it, in one query. An item whose status or wait decides its
  * workflow state alone is left out.
  */
-function blockedAmong(
+export function blockedAmong(
   db: Tx | Db,
   items: readonly {
     id: string;

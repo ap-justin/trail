@@ -1239,6 +1239,45 @@ export const activityEvent = sqliteTable(
   ],
 );
 
+export const inboxReasons = [
+  "assigned",
+  "comment",
+  "mention",
+  "ready",
+  "ended",
+] as const;
+
+/** A bot may mute an item before its first notice. Each new notice replaces the previous one. */
+export const itemInbox = sqliteTable(
+  "item_inbox",
+  {
+    botId: text("bot_id")
+      .notNull()
+      .references(() => actor.id),
+    issueId: text("issue_id")
+      .notNull()
+      .references(() => issue.id),
+    // null follows the item's roles, true follows a mention, false mutes until the next mention
+    following: integer("following", { mode: "boolean" }),
+    noticeId: text("notice_id"),
+    reason: text("reason", { enum: inboxReasons }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }),
+    readAt: integer("read_at", { mode: "timestamp_ms" }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.botId, t.issueId] }),
+    check("item_inbox_following_check", sql`${c(t.following)} in (0, 1)`),
+    check("item_inbox_reason_check", oneOf(t.reason, inboxReasons)),
+    check(
+      "item_inbox_notice_check",
+      sql`(${c(t.noticeId)} is null and ${c(t.reason)} is null and ${c(t.createdAt)} is null and ${c(t.readAt)} is null) or (${c(t.noticeId)} is not null and ${c(t.reason)} is not null and ${c(t.createdAt)} is not null)`,
+    ),
+    uniqueIndex("item_inbox_notice_unique").on(t.noticeId),
+    index("item_inbox_issue_idx").on(t.issueId),
+    index("item_inbox_bot_created_idx").on(t.botId, t.createdAt, t.noticeId),
+  ],
+);
+
 /**
  * A message's two bots as an unordered pair, lower id first. CASE, not two-argument
  * min()/max(): drizzle-kit splits an index expression at its commas.
@@ -1369,6 +1408,9 @@ export const webhookSubscription = sqliteTable(
     includeOwnEvents: integer("include_own_events", { mode: "boolean" })
       .notNull()
       .default(false),
+    skipInbox: integer("skip_inbox", { mode: "boolean" })
+      .notNull()
+      .default(false),
     // the signing secret, AES-256-GCM under a key derived from the server's own secret (webhooks/secret.ts);
     // never the plain secret, and never read back out through the API
     secretCipher: text("secret_cipher").notNull(),
@@ -1396,6 +1438,10 @@ export const webhookSubscription = sqliteTable(
     check(
       "webhook_subscription_include_own_events_check",
       sql`${c(t.includeOwnEvents)} = 0 or (${c(t.includeOwnEvents)} = 1 and ${c(t.kind)} = 'activity')`,
+    ),
+    check(
+      "webhook_subscription_skip_inbox_check",
+      sql`${c(t.skipInbox)} = 0 or (${c(t.skipInbox)} = 1 and ${c(t.kind)} = 'activity')`,
     ),
     check(
       "webhook_subscription_failures_check",

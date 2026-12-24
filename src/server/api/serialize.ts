@@ -23,6 +23,7 @@ import type {
   SentMessageView,
   ServerInviteView as ServerInviteResponse,
   StatusUpdateView,
+  UnifiedEntryView,
   WebhookView,
   WhoamiView,
 } from "../../shared/schemas.js";
@@ -54,7 +55,10 @@ import type {
 } from "../service/index.js";
 import { isNoteStatus } from "../service/index.js";
 import { type KeyScope, scopeView } from "../service/keys.js";
-import { MESSAGE_PREVIEW_CHARS } from "../service/messages.js";
+import {
+  MESSAGE_PREVIEW_CHARS,
+  type UnifiedEntry,
+} from "../service/messages.js";
 import type { ServerInviteView } from "../service/server-invites.js";
 import { buildLogHint, type Surface } from "./build-log.js";
 
@@ -367,6 +371,7 @@ export function toWebhook(row: Webhook): WebhookView {
     products: row.products,
     projects: row.projects,
     includeOwnEvents: row.includeOwnEvents,
+    ...(row.skipInbox && { skipInbox: true as const }),
     paused: row.pausedAt !== null,
     pausedAt: row.pausedAt?.toISOString() ?? null,
     consecutiveFailures: row.consecutiveFailures,
@@ -422,6 +427,19 @@ export function toInboxEntry(row: Message): InboxEntryView {
     replyTo: row.replyToId,
     expectsReply: row.expectsReply,
     ...previewOf(row.text),
+    createdAt: row.createdAt.toISOString(),
+    readAt: row.readAt?.toISOString() ?? null,
+  };
+}
+
+export function toUnifiedEntry(row: UnifiedEntry): UnifiedEntryView {
+  if (row.kind === "message") return { kind: row.kind, ...toInboxEntry(row) };
+  return {
+    kind: row.kind,
+    id: row.id,
+    key: row.key,
+    title: row.title,
+    reason: row.reason,
     createdAt: row.createdAt.toISOString(),
     readAt: row.readAt?.toISOString() ?? null,
   };

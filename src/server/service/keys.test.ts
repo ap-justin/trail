@@ -815,6 +815,7 @@ describe("inboxOnly keys and createBot title", () => {
       messaging: messagingAll,
     });
     expect(liveKeyScope(db, row.id)).toEqual({
+      actions: [],
       products: [],
       projects: [],
       inboxOnly: true,

@@ -218,6 +218,13 @@
       "when": 1798018669889,
       "tag": "0030_message_doorbell",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1798077839628,
+      "tag": "0031_item_inbox",
+      "breakpoints": true
     }
   ]
 }

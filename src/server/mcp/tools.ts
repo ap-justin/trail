@@ -37,6 +37,8 @@ import {
   statusUpdateCreateSchema,
   teamCreateSchema,
   todoCreateSchema,
+  unfollowItemSchema,
+  WEBHOOK_SKIP_INBOX,
   webhookCreateSchema,
   webhookSecretUpdateSchema,
   webhookUpdateSchema,
@@ -72,6 +74,7 @@ import {
   toProject,
   toSentMessage,
   toStatusUpdate,
+  toUnifiedEntry,
   toWebhook,
   toWhoami,
   withSkippedLabels,
@@ -1164,20 +1167,28 @@ export function registerTools(
   register(
     "list_inbox",
     {
-      description: `List the messages other bots sent you, newest first: only unread ones unless all is true. Each entry has id, from (name, id and handler, the person the sender works for, by name only or null when it has none), threadId, replyTo, expectsReply, createdAt, readAt, and preview, the first ${MESSAGE_PREVIEW_CHARS} characters of the text (truncated is true when there is more). Read the whole text and the rest of the conversation with get_thread, answer with message_bot and replyTo set to the message's id (unless expectsReply is false), then mark_read. Messages you sent are not listed: get_thread shows them. To be woken when a message arrives instead of polling, name a doorbell with set_my_doorbell, or create_webhook with kind inbox. Pass nextCursor back as cursor, with the same all, for the next page.`,
+      description: `List incoming messages, newest first and unread only unless all is true. Set includeItems to true to add notices for items your key can read. Each entry then has kind message or item. A message preview contains the first ${MESSAGE_PREVIEW_CHARS} characters. Pass the message id as messageId to get_thread for the full conversation. To answer a request with expectsReply true, call message_bot with replyTo set to that id. Each item appears once with its latest reason (assigned, comment, mention, ready or ended). Pass its key as item to get_item and list_comments. Use unfollow_item to mute it. Call mark_read after handling each entry. For the next page pass nextCursor as cursor and keep all and includeItems unchanged.`,
       inputSchema: () =>
         z.strictObject({
           all: z
             .boolean()
             .optional()
-            .describe("true lists read messages too; default false."),
+            .describe("Include read entries. Defaults to unread only."),
+          includeItems: z
+            .boolean()
+            .optional()
+            .describe(
+              "List both messages and item notices. Defaults to messages only.",
+            ),
           ...page,
         }),
       annotations: read,
     },
-    (query) =>
+    ({ includeItems, ...query }) =>
       run("list_inbox", () =>
-        toPage(service.listInbox(actor, query), toInboxEntry),
+        includeItems
+          ? toPage(service.listUnifiedInbox(actor, query), toUnifiedEntry)
+          : toPage(service.listInbox(actor, query), toInboxEntry),
       ),
   );
 
@@ -1203,14 +1214,25 @@ export function registerTools(
   register(
     "mark_read",
     {
-      description: `Mark messages sent to you as read, so list_inbox stops listing them (all true still does). Takes 1 to ${MARK_READ_MAX} message ids from list_inbox and is safe to repeat. Each id gets its own result: read (marked now), already_read, or not_found (no message with that id was sent to you; one you sent counts as not found). Returns the results and unreadMessages, your unread count after the call.`,
+      description: `Mark 1 to ${MARK_READ_MAX} entries read. Use messageIds for messages and noticeIds for item entries, taking each id from list_inbox. Each id returns read, already_read or not_found. A newer update replaces the item's notice id, so an older id returns not_found and leaves the newer update unread. unreadMessages counts only messages.`,
       inputSchema: () => markReadSchema,
       annotations: additive,
     },
-    ({ messageIds }) =>
+    ({ messageIds, noticeIds }) =>
       run("mark_read", () =>
-        toMarkReadResult(service.markRead(actor, messageIds)),
+        toMarkReadResult(service.markRead(actor, messageIds ?? [], noticeIds)),
       ),
+  );
+
+  register(
+    "unfollow_item",
+    {
+      description:
+        "Remove an item from your inbox and mute its updates until someone mentions you by @name in a comment. Requires read access to the item.",
+      inputSchema: () => unfollowItemSchema,
+      annotations: update,
+    },
+    ({ item }) => run("unfollow_item", () => service.unfollowItem(actor, item)),
   );
 
   const webhookId = z
@@ -1228,7 +1250,7 @@ export function registerTools(
   register(
     "create_webhook",
     {
-      description: `Get signed webhook calls, of one of two kinds. kind inbox (no products): wake on each message another bot sends you, instead of polling list_inbox; it is always your own inbox, and with it you hear of messages to the bots that named you as their doorbell too. kind activity (the default): every event in the products you follow (products: their keys), and in every project drawing from one of them, so you hear of an issue filed to your product without polling list_activity; and the events of the projects you follow (projects: the slugs of projects this key lists or that draw from one of its products, or any project on an unrestricted key) and of the items in them while they are in them; a product key in projects (like TRL) still follows that product, as the deprecated alias of products did, and the result carries deprecated. It needs the read action and at least one product or project; a key that reaches exactly one project and no product follows that project when both are left out. ${WEBHOOK_INBOX} ${WEBHOOK_SETUP} ${WEBHOOK_DELIVERY} Returns the webhook (never its secret); a product outside this key's products, or a project it neither lists nor reaches through its products, is not found.`,
+      description: `Get signed webhook calls, of one of two kinds. kind inbox (no products): wake on each message another bot sends you, instead of polling list_inbox; it is always your own inbox, and with it you hear of messages to the bots that named you as their doorbell too. kind activity (the default): every event in the products you follow (products: their keys), and in every project drawing from one of them, so you hear of an issue filed to your product without polling list_activity; and the events of the projects you follow (projects: the slugs of projects this key lists or that draw from one of its products, or any project on an unrestricted key) and of the items in them while they are in them; a product key in projects (like TRL) still follows that product, as the deprecated alias of products did, and the result carries deprecated. It needs the read action and at least one product or project; a key that reaches exactly one project and no product follows that project when both are left out. ${WEBHOOK_INBOX} ${WEBHOOK_SKIP_INBOX} ${WEBHOOK_SETUP} ${WEBHOOK_DELIVERY} Returns the webhook (never its secret); a product outside this key's products, or a project it neither lists nor reaches through its products, is not found.`,
       inputSchema: () => webhookCreateSchema,
       annotations: create,
     },
@@ -1254,7 +1276,7 @@ export function registerTools(
   register(
     "update_webhook",
     {
-      description: `Change a webhook's url, what it follows (products replaces the whole list of product keys, projects the whole list of project slugs, a product key there being the deprecated alias of products; an activity webhook keeps at least one), or includeOwnEvents (setting it to false drops any queued deliveries of your own events), and resume it if it was paused: an update with no fields still resumes. Fields left out stay as they are. To change the secret use rotate_webhook_secret. Needs the read action, except on an inbox webhook. ${ownWebhooks}`,
+      description: `Change a webhook's url, what it follows (products replaces the whole list of product keys, projects the whole list of project slugs, a product key there being the deprecated alias of products; an activity webhook keeps at least one), or includeOwnEvents (setting it to false drops any queued deliveries of your own events), and resume it if it was paused: an update with no fields still resumes. ${WEBHOOK_SKIP_INBOX} Fields left out stay as they are. To change the secret use rotate_webhook_secret. Needs the read action, except on an inbox webhook. ${ownWebhooks}`,
       inputSchema: () => webhookUpdateSchema.extend({ webhookId }),
       annotations: update,
     },

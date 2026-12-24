@@ -34,7 +34,7 @@ export const HEARTBEAT_MS = 15_000;
 const REPLAY_MAX = 500;
 // events queued for a client that isn't reading; past this it is told to refetch, and dropped
 const QUEUE_MAX = 1000;
-/** Per-actor caps on open streams, by kind, each counted apart: `messages` are bots', the rest people's. */
+/** Item-only and message streams share one cap per bot. People have separate feed and actor caps. */
 export const STREAMS_PER_ACTOR = {
   // a few feed pages plus a reconnect's overlap: each stream projects every event
   // through the one SQLite connection, and re-checks its session
@@ -47,11 +47,11 @@ export const STREAMS_PER_ACTOR = {
   messages: 3,
 } as const;
 
-type StreamKind = keyof typeof STREAMS_PER_ACTOR;
+type StreamKind = keyof typeof STREAMS_PER_ACTOR | "items";
 
 /**
  * The event streams open in this process: per actor, at most
- * STREAMS_PER_ACTOR of each kind; all ended by `end()`.
+ * STREAMS_PER_ACTOR per group. `end()` closes all of them.
  */
 export class LiveStreams {
   readonly #ending = new AbortController();
@@ -70,7 +70,14 @@ export class LiveStreams {
   admit(actorId: string, kind: StreamKind) {
     const slot = `${kind}:${actorId}`;
     const open = this.#open.get(slot) ?? 0;
-    if (open >= STREAMS_PER_ACTOR[kind]) return undefined;
+    const other =
+      kind === "items" ? "messages" : kind === "messages" ? "items" : undefined;
+    const shared = other ? (this.#open.get(`${other}:${actorId}`) ?? 0) : 0;
+    if (
+      open + shared >=
+      STREAMS_PER_ACTOR[kind === "items" ? "messages" : kind]
+    )
+      return undefined;
     this.#open.set(slot, open + 1);
     return async (body: () => Promise<void>) => {
       const running = body();

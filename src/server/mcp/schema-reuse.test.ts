@@ -62,6 +62,7 @@ const TOOLS = [
   "set_my_photo",
   "set_my_title",
   "test_webhook",
+  "unfollow_item",
   "update_issue",
   "update_item",
   "update_product",

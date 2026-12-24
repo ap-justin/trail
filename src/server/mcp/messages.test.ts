@@ -585,3 +585,37 @@ test("create_webhook with kind inbox subscribes the bot's inbox, whatever the ke
     });
   }
 });
+
+test("a stale acknowledgement leaves the latest comment unread, and unfollow mutes it until a mention", async () => {
+  const { alpha, beta } = await pair();
+  await call(alpha.client, "create_product", { key: "WAK", name: "Wake" });
+  const { key: item } = await call(alpha.client, "add_todo", {
+    product: "WAK",
+    title: "Draft",
+    assignee: beta.actor.id,
+  });
+  const comment = (body: string) =>
+    call(alpha.client, "add_comment", { item, body });
+  const inbox = async () =>
+    (await call(beta.client, "list_inbox", { includeItems: true })).items;
+  expect((await call(beta.client, "list_inbox")).items).toEqual([]);
+  const [assignment] = await inbox();
+  await comment("A new draft");
+  const stale = await call(beta.client, "mark_read", {
+    noticeIds: [assignment.id],
+  });
+  expect(stale.results[0].result).toBe("not_found");
+  expect(await inbox()).toMatchObject([
+    { key: item, reason: "comment", kind: "item" },
+  ]);
+  expect(await call(beta.client, "unfollow_item", { item })).toEqual({
+    following: false,
+  });
+  await comment("Another change");
+  expect(await inbox()).toEqual([]);
+  await comment(`Ready for @${beta.actor.displayName}`);
+  const [mention] = await inbox();
+  expect(mention.reason).toBe("mention");
+  await call(beta.client, "mark_read", { noticeIds: [mention.id] });
+  expect(await inbox()).toEqual([]);
+});

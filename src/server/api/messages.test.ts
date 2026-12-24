@@ -401,6 +401,74 @@ test("mark read takes at most 100 ids, and no key is a 401", async () => {
     messageIds: Array.from({ length: 101 }, (_, i) => `m${i}`),
   });
   expect(tooMany.status).toBe(422);
+  const mixed = await alpha.api("POST", "/messages/read", {
+    messageIds: Array.from({ length: 100 }, (_, i) => `m${i}`),
+    noticeIds: ["another"],
+  });
+  expect(mixed.status).toBe(422);
   const anonymous = await request("GET", "/api/v1/messages", { key: null });
   expect(anonymous.status).toBe(401);
+});
+
+test("REST opts into a mixed inbox and marks both kinds read together", async () => {
+  const { alpha, beta } = bots();
+  await alpha.api("POST", "/products", { key: "MIX", name: "Mixed" });
+  const todo = await alpha.api("POST", "/items", {
+    type: "todo",
+    product: "MIX",
+    title: "Review",
+    assignee: beta.actor.id,
+  });
+  expect(todo.status).toBe(201);
+  await alpha.api("POST", "/messages", {
+    to: beta.actor.id,
+    text: "See the draft",
+  });
+  const { body: legacy } = await beta.api("GET", "/messages");
+  expect(legacy.items).toHaveLength(1);
+  expect(legacy.items[0]).not.toHaveProperty("kind");
+  const mixed = async () =>
+    (await beta.api("GET", "/messages?includeItems=true")).body.items as Body[];
+  const rows = await mixed();
+  expect(rows).toHaveLength(2);
+  expect(rows).toContainEqual({ kind: "message", ...legacy.items[0] });
+  const item = rows.find((entry) => entry.kind === "item");
+  expect(item).toEqual({
+    kind: "item",
+    key: todo.body.key,
+    id: expect.any(String),
+    title: "Review",
+    reason: "assigned",
+    readAt: null,
+    createdAt: expect.any(String),
+  });
+  const marked = await beta.api("POST", "/messages/read", {
+    messageIds: [legacy.items[0].id],
+    noticeIds: [item?.id],
+  });
+  expect(marked.body.results.map((row: Body) => row.result)).toEqual([
+    "read",
+    "read",
+  ]);
+  expect(await mixed()).toEqual([]);
+  expect((await beta.api("POST", "/messages/read", {})).status).toBe(422);
+  expect(
+    (await beta.api("POST", "/inbox/unfollow", { item: todo.body.key })).body,
+  ).toEqual({ following: false });
+  expect(
+    (
+      await alpha.api("POST", `/items/${todo.body.key}/comments`, {
+        body: "Quiet update",
+      })
+    ).status,
+  ).toBe(201);
+  expect(await mixed()).toEqual([]);
+});
+
+test("unfollow requires a bot key and a named item within its reach", async () => {
+  const path = "/api/v1/inbox/unfollow";
+  const json = { item: "MIS-1" };
+  expect((await request("POST", path, { key: null, json })).status).toBe(401);
+  expect((await request("POST", path, { json: {} })).status).toBe(422);
+  expect((await request("POST", path, { json })).status).toBe(404);
 });

@@ -10,6 +10,7 @@ import {
 import { projectKey, setupTestApp, testWebhookSettings } from "../test-app.js";
 import { buildEnvelope } from "../webhooks/payload.js";
 import { createWebhookWorker } from "../webhooks/worker.js";
+import { createService } from "./index.js";
 import { createBot, replaceKeyScope } from "./keys.js";
 
 // the app and the worker share one clock that stands still until a test moves it
@@ -19,7 +20,17 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-const { db, bus, app, bot, request, published, addBot } = setupTestApp({
+const {
+  db,
+  bus,
+  app,
+  bot,
+  request,
+  published,
+  addBot,
+  webhooks,
+  pullRequests,
+} = setupTestApp({
   webhooks: { now },
 });
 const sent: string[] = [];
@@ -425,6 +436,31 @@ test("an event and its deliveries are written in one transaction: a failed queue
   ).toBe(0);
 });
 
+test("a failed notice insert rolls back the item and its activity without waking the assignee", async () => {
+  const product = await newProject();
+  const assignee = addBot(`rollback-${product}`).actor;
+  const activity = () => api("GET", `/activity?product=${product}`);
+  const before = await activity();
+  db.$client.exec(
+    "create trigger refuse_notice before insert on item_inbox begin select raise(abort, 'notice failed'); end",
+  );
+  const woke: string[] = [];
+  const stop = bus.subscribeItems(({ recipientId }) => woke.push(recipientId));
+  try {
+    const res = await request("POST", "/api/v1/items", {
+      json: { product, type: "todo", title: "Draft", assignee: assignee.id },
+    });
+    expect(res.status).toBe(500);
+  } finally {
+    stop();
+    db.$client.exec("drop trigger refuse_notice");
+  }
+  expect((await api("GET", `/items?product=${product}`)).items).toEqual([]);
+  expect(await activity()).toEqual(before);
+  expect(service.listUnifiedInbox(assignee).items).toEqual([]);
+  expect(woke).toEqual([]);
+});
+
 test("replacing a key with inboxOnly keeps its inbox webhook delivering and stops its activity webhook", async () => {
   answer = 200;
   const prod = await newProject();
@@ -477,4 +513,153 @@ test("replacing a key with inboxOnly keeps its inbox webhook delivering and stop
   expect(sent.some((s) => s.includes("trail.message.received"))).toBe(true);
   expect(actDelivery?.status).toBe("failed");
   expect(actDelivery?.lastError).toMatch(/lacks the read action/);
+});
+
+const service = createService({ db, bus, webhooks, pullRequests });
+const endpoint = {
+  url: "https://bot.example.com/overlap",
+  secret: "whsec_service_0123456789abcdef",
+};
+
+test("skipInbox skips only an opted-in subscriber's overlapping event and leaves triage and queued deliveries alone", async () => {
+  const owner = bot.actor;
+  const peer = addBot("peer-overlap").actor;
+  const writer = addBot("writer-overlap").actor;
+  const product = projectKey();
+  service.createProduct(owner, { key: product, name: product });
+  const item = service.addTodo(owner, { product, title: "Triage" });
+  const input = { ...endpoint, products: [product] };
+  const hook = await service.createWebhook(owner, {
+    ...input,
+    skipInbox: true,
+  });
+  const plain = await service.createWebhook(owner, {
+    ...input,
+    url: "https://bot.example.com/ordinary",
+  });
+  const other = await service.createWebhook(peer, {
+    ...input,
+    skipInbox: true,
+  });
+  const deliveries = (id: string) =>
+    db
+      .select()
+      .from(webhookDelivery)
+      .where(eq(webhookDelivery.subscriptionId, id))
+      .orderBy(webhookDelivery.seq)
+      .all()
+      .map((d) => d.type);
+  const woke: string[] = [];
+  const stop = bus.subscribeItems(({ recipientId }) => woke.push(recipientId));
+  try {
+    service.addComment(writer, { issueId: item.id, body: "Please check." });
+    expect(woke).toEqual([owner.id]);
+    expect(deliveries(hook.id)).toEqual([]);
+    expect(deliveries(plain.id)).toEqual(["trail.comment.created"]);
+    expect(deliveries(other.id)).toEqual(["trail.comment.created"]);
+    expect(hook.skipInbox).toBe(true);
+    expect(plain.skipInbox).toBe(false);
+    service.fileIssue(writer, { product, title: "Needs triage" });
+    expect(deliveries(hook.id)).toEqual([
+      "trail.issue.created",
+      "trail.item.created",
+    ]);
+    expect(woke).toEqual([owner.id]);
+    await service.updateWebhook(owner, hook.id, { skipInbox: false });
+    service.addComment(writer, { issueId: item.id, body: "Again." });
+    expect(deliveries(hook.id)).toContain("trail.comment.created");
+    await service.updateWebhook(owner, hook.id, { skipInbox: true });
+    service.addComment(writer, { issueId: item.id, body: "Last." });
+    expect(deliveries(hook.id)).toEqual([
+      "trail.issue.created",
+      "trail.item.created",
+      "trail.comment.created",
+    ]);
+    service.unfollowItem(owner, item.key);
+    woke.length = 0;
+    const queued = deliveries(hook.id);
+    service.addComment(writer, { issueId: item.id, body: "While muted." });
+    expect(woke).toEqual([]);
+    expect(deliveries(hook.id)).toEqual([...queued, "trail.comment.created"]);
+    service.addComment(writer, {
+      issueId: item.id,
+      body: `@${owner.displayName} please check.`,
+    });
+    expect(woke).toEqual([owner.id]);
+    expect(deliveries(hook.id)).toEqual([...queued, "trail.comment.created"]);
+  } finally {
+    stop();
+  }
+});
+
+test("inbox webhooks reject skipInbox on both create and update even when false", async () => {
+  const owner = bot.actor;
+  const input = { ...endpoint, kind: "inbox" as const };
+  await expect(
+    service.createWebhook(owner, { ...input, skipInbox: false }),
+  ).rejects.toThrow(/skipInbox/);
+  const hook = await service.createWebhook(owner, input);
+  await expect(
+    service.updateWebhook(owner, hook.id, { skipInbox: true }),
+  ).rejects.toThrow(/skipInbox/);
+});
+
+test("skipInbox preserves project membership when the same write also assigns the item", async () => {
+  const owner = bot.actor;
+  const product = projectKey();
+  service.createProduct(owner, { key: product, name: product });
+  const { slug } = service.createProject(owner, {
+    name: "Overlap",
+    products: [product],
+  });
+  const hook = await service.createWebhook(owner, {
+    ...endpoint,
+    projects: [slug],
+    skipInbox: true,
+  });
+  service.fileIssue(addBot("project-writer").actor, {
+    product,
+    project: slug,
+    assignee: owner.id,
+    title: "Assigned",
+  });
+  expect(
+    db
+      .select({ type: webhookDelivery.type })
+      .from(webhookDelivery)
+      .where(eq(webhookDelivery.subscriptionId, hook.id))
+      .all(),
+  ).toEqual([{ type: "trail.project.item_added" }]);
+});
+
+test("skipInbox keeps the prerequisite update when a different item becomes ready", async () => {
+  const writer = bot.actor;
+  const assignee = addBot("dependent-assignee").actor;
+  const product = projectKey();
+  service.createProduct(writer, { key: product, name: product });
+  const prerequisite = service.addTodo(writer, { product, title: "Draft" });
+  const dependent = service.addTodo(writer, {
+    product,
+    title: "Review",
+    assignee: assignee.id,
+    dependsOn: [prerequisite.key],
+  });
+  const hook = await service.createWebhook(assignee, {
+    ...endpoint,
+    products: [product],
+    skipInbox: true,
+  });
+
+  service.updateItem(writer, prerequisite.id, { status: "done" });
+  expect(service.listUnifiedInbox(assignee).items).toMatchObject([
+    { key: dependent.key, reason: "ready" },
+  ]);
+  expect(
+    db
+      .select({ type: webhookDelivery.type })
+      .from(webhookDelivery)
+      .where(eq(webhookDelivery.subscriptionId, hook.id))
+      .orderBy(webhookDelivery.seq)
+      .all(),
+  ).toEqual([{ type: "trail.issue.updated" }, { type: "trail.item.updated" }]);
 });

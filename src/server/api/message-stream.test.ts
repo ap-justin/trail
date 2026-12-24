@@ -1,8 +1,13 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { createBot, revokeKey } from "../service/keys.js";
+import {
+  authenticateKey,
+  createBot,
+  replaceKeyScope,
+  revokeKey,
+} from "../service/keys.js";
 import { readEventStream, setupTestApp } from "../test-app.js";
 
-const { app, db, request, addBot, endStreams } = setupTestApp();
+const { app, db, request, addBot, addProject, endStreams } = setupTestApp();
 
 afterEach(() => {
   vi.useRealTimers();
@@ -22,7 +27,9 @@ async function openStream(key: string) {
   expect(await stream.next()).toEqual({ comment: "connected" });
   const first = await stream.next();
   expect(first?.event).toBe("unread");
-  return { ...stream, unread: JSON.parse(first?.data ?? "").messages };
+  const snapshot = JSON.parse(first?.data ?? "");
+  expect(snapshot).toEqual({ messages: expect.any(Array) });
+  return { ...stream, unread: snapshot.messages };
 }
 
 async function send(from: { key: string }, to: string, text = "hello") {
@@ -188,6 +195,106 @@ test(`a bot's stream past ${STREAMS_PER_BOT} open at once is a 429, another bot'
     streams.push(readEventStream(res));
   });
   for (const stream of streams) await stream.cancel();
+});
+
+async function withItems(key: string, mode: "true" | "only") {
+  const res = await request("GET", `${PATH}?includeItems=${mode}`, { key });
+  expect(res.status).toBe(200);
+  const stream = readEventStream(res);
+  expect(await stream.next()).toEqual({ comment: "connected" });
+  const first = await stream.next();
+  expect(first?.event).toBe("unread");
+  return { ...stream, snapshot: JSON.parse(first?.data ?? "") };
+}
+
+async function assignments(sender: { key: string }, product: string) {
+  const created = await request("POST", "/api/v1/products", {
+    key: sender.key,
+    json: { key: product, name: product },
+  });
+  expect(created.status).toBe(201);
+  return async (assignee: string) => {
+    const res = await request("POST", "/api/v1/items", {
+      key: sender.key,
+      json: { type: "todo", title: "Review", product, assignee },
+    });
+    expect(res.status).toBe(201);
+  };
+}
+
+test("the stream checks current read access on the snapshot and on each item", async () => {
+  const sender = addBot("access-sender");
+  const owner = addBot("access-owner");
+  const assign = await assignments(sender, "ACL");
+  const actor = authenticateKey(db, owner.key);
+  if (!actor) throw new Error("expected an active key");
+  await assign(owner.actor.id);
+  replaceKeyScope(db, actor.keyId, { actions: ["issues"] });
+  const stream = await withItems(owner.key, "true");
+  try {
+    expect(stream.snapshot).toEqual({ messages: [], items: [] });
+    replaceKeyScope(db, actor.keyId, {});
+    await assign(owner.actor.id);
+    const item = await stream.next();
+    expect(item?.event).toBe("item");
+    expect(JSON.parse(item?.data ?? "")).toEqual({ id: expect.any(String) });
+    replaceKeyScope(db, actor.keyId, { products: [addProject().key] });
+    await assign(owner.actor.id);
+    const dm = await send(sender, owner.actor.id);
+    expect(await stream.next()).toEqual(notice(dm, owner.actor));
+  } finally {
+    await stream.cancel();
+  }
+});
+
+test("doorbells hear messages but no item notices for the bots that named them", async () => {
+  const sender = addBot("separate-sender");
+  const owner = addBot("separate-owner");
+  const bell = addBot("separate-bell");
+  await name(owner, bell.actor.id);
+  const assign = await assignments(sender, "BELL");
+  await assign(owner.actor.id);
+  const stream = await withItems(bell.key, "true");
+  try {
+    expect(stream.snapshot).toEqual({ messages: [], items: [] });
+    await assign(owner.actor.id);
+    const dm = await send(sender, owner.actor.id);
+    expect(await stream.next()).toEqual(notice(dm, owner.actor));
+  } finally {
+    await stream.cancel();
+  }
+});
+
+test("an item-only stream does not advertise a message wake or carry messages, and shares the cap", async () => {
+  const sender = addBot("only-sender");
+  const owner = addBot("only-owner");
+  const assign = await assignments(sender, "ONLY");
+  await assign(owner.actor.id);
+  await send(sender, owner.actor.id);
+  const stream = await withItems(owner.key, "only");
+  try {
+    expect(stream.snapshot).toEqual({
+      messages: [],
+      items: [{ id: expect.any(String) }],
+    });
+    const res = await request("POST", "/api/v1/messages", {
+      key: sender.key,
+      json: { to: owner.actor.id, text: "Hello" },
+    });
+    expect(await res.json()).toMatchObject({ wakes: false });
+    await assign(owner.actor.id);
+    expect((await stream.next())?.event).toBe("item");
+    const others = [];
+    try {
+      for (let i = 1; i < STREAMS_PER_BOT; i++)
+        others.push(await openStream(owner.key));
+      expect((await open(owner.key)).status).toBe(429);
+    } finally {
+      for (const other of others) await other.cancel();
+    }
+  } finally {
+    await stream.cancel();
+  }
 });
 
 test("a HEAD answers like GET with no body and holds no place", async () => {

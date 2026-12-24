@@ -6,6 +6,7 @@ import {
   botAccessRequestKinds,
   botAccessRequestStatuses,
   type IssueStatus,
+  inboxReasons,
   issueStatuses,
   issueTypes,
   messagingModes,
@@ -1033,6 +1034,13 @@ const webhookKind = z.enum(webhookSubscriptionKinds).meta({
     "activity: the events of the products and projects it follows. inbox: only messages, trail.message.received for each one another bot sends you and trail.message.waiting for each one to a bot that named you as its doorbell; it follows no products or projects.",
 });
 
+export const WEBHOOK_SKIP_INBOX =
+  "On an activity webhook only, set skipInbox to true to skip new events that also notify your bot in its inbox about the same item. A ready notice for a dependent item leaves the prerequisite's update in place. Enable this only with an inbox listener covering the same scope. Defaults to false. Queued deliveries stay in place.";
+const webhookSkipInbox = z
+  .boolean()
+  .optional()
+  .meta({ description: WEBHOOK_SKIP_INBOX });
+
 export const webhookSchema = z
   .object({
     id,
@@ -1045,6 +1053,10 @@ export const webhookSchema = z
     projects: z.array(z.string()).meta({
       description:
         "The slugs of the projects it follows, A to Z; empty when it follows none.",
+    }),
+    skipInbox: z.literal(true).optional().meta({
+      description:
+        "Present only when this webhook skips events that also notify its bot in the inbox about the same item.",
     }),
     includeOwnEvents: z.boolean().meta({
       description:
@@ -1105,7 +1117,7 @@ export const webhookCreateSchema = z
   .strictObject({
     kind: webhookKind.optional().meta({
       description:
-        "activity (the default) for the events of products and projects; inbox for the messages other bots send you, with products, projects and includeOwnEvents left out.",
+        "activity (the default) for the events of products and projects; inbox for the messages other bots send you, with products, projects, includeOwnEvents and skipInbox left out.",
     }),
     url: webhookUrl,
     secret: webhookSecret,
@@ -1114,6 +1126,7 @@ export const webhookCreateSchema = z
     }),
     projects: webhookProjects.optional(),
     includeOwnEvents: webhookIncludeOwnEvents.optional(),
+    skipInbox: webhookSkipInbox,
   })
   .openapi("WebhookCreate");
 
@@ -1123,6 +1136,7 @@ export const webhookUpdateSchema = z
     products: webhookProducts.optional(),
     projects: webhookProjects.optional(),
     includeOwnEvents: webhookIncludeOwnEvents.optional(),
+    skipInbox: webhookSkipInbox,
   })
   .openapi("WebhookUpdate");
 
@@ -1218,6 +1232,28 @@ export const inboxEntrySchema = z
   })
   .openapi("InboxEntry");
 
+export const unifiedEntrySchema = z.union([
+  z.object({ kind: z.literal("message"), ...inboxEntrySchema.shape }),
+  z
+    .object({
+      kind: z.literal("item"),
+      id: id.meta({
+        description:
+          "The notice id for mark_read. A newer update gets a new id.",
+      }),
+      key: z.string(),
+      title: z.string(),
+      reason: z.enum(inboxReasons),
+      createdAt: timestamp,
+      readAt: timestamp.nullable(),
+    })
+    .openapi("ItemNotice"),
+]);
+
+export const unfollowItemSchema = z.strictObject({
+  item: z.string().min(1).meta({ description: "The item's key, like ATL-3." }),
+});
+
 export const myDoorbellUpdateSchema = z
   .strictObject({
     bot: z.string().min(1).meta({
@@ -1263,9 +1299,14 @@ export const markReadSchema = z
       .array(id)
       .min(1)
       .max(MARK_READ_MAX)
+      .optional()
       .meta({
         description: `1 to ${MARK_READ_MAX} ids of messages sent to you, from list_inbox.`,
       }),
+    noticeIds: z.array(id).min(1).max(MARK_READ_MAX).optional().meta({
+      description:
+        "Ids of item notices from list_inbox with includeItems true.",
+    }),
   })
   .openapi("MarkRead");
 
@@ -1276,7 +1317,7 @@ export const markReadResultSchema = z
         id,
         result: z.enum(["read", "already_read", "not_found"]).meta({
           description:
-            "read: marked now. already_read: it was. not_found: no message with this id was sent to you (one you sent counts as not found).",
+            "read: marked now. already_read: it was. not_found: no matching incoming message or visible current item notice.",
         }),
         readAt: timestamp.nullable(),
       }),
@@ -2079,12 +2120,16 @@ export const productListQuerySchema = pageQuerySchema.extend({
 });
 
 export const inboxQuerySchema = pageQuerySchema.extend({
+  includeItems: z.enum(["true", "false"]).optional().meta({
+    description:
+      "Add notices for items your key can read. Each item appears once, with its latest reason. Each entry then has kind message or item.",
+  }),
   cursor: z.string().optional().meta({
     description:
-      "The previous page's nextCursor; bound to the all it was issued under.",
+      "Pass nextCursor from a page with the same all and includeItems.",
   }),
   all: z.enum(["true", "false"]).optional().meta({
-    description: "true lists read messages too; by default only unread ones.",
+    description: "true includes read entries. The default is unread only.",
   }),
 });
 
@@ -2176,6 +2221,7 @@ export type ActorView = z.infer<typeof actorSchema>;
 export type WhoamiView = z.infer<typeof whoamiSchema>;
 export type WebhookView = z.infer<typeof webhookSchema>;
 export type MessageView = z.infer<typeof messageSchema>;
+export type UnifiedEntryView = z.infer<typeof unifiedEntrySchema>;
 export type InboxEntryView = z.infer<typeof inboxEntrySchema>;
 export type SentMessageView = z.infer<typeof sentMessageSchema>;
 export type MarkReadResultView = z.infer<typeof markReadResultSchema>;
