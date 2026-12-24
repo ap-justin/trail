@@ -50,6 +50,7 @@ test("finds visible items by title, visible products by name and visible project
         ask: null,
         waitingSince: null,
         choices: null,
+        parkedUntil: null,
       },
     ],
     products: [{ key: visible.key, name: "Rocket launch" }],
@@ -111,6 +112,7 @@ test("an item row carries whom it waits on, the ask and since when", async () =>
       ask: "Pick a pad",
       waitingSince: set.waitingSince,
       choices: null,
+      parkedUntil: null,
     },
   ]);
 });

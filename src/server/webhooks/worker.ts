@@ -8,6 +8,7 @@ import {
   webhookSubscription,
 } from "../db/schema.js";
 import type { ActivityEvent, EventBus } from "../events/bus.js";
+import { isDue } from "../service/item-notices.js";
 import { MESSAGE_WAITING, unreadHeardBy } from "../service/messages.js";
 import { eventForReach, namesItems } from "../service/visible.js";
 import {
@@ -370,7 +371,11 @@ export function createWebhookWorker(options: WebhookWorkerOptions) {
       .where(eq(activityEvent.id, delivery.eventId))
       .get();
     if (!event) return { keyId: null };
-    if (!sub.includeOwnEvents && event.actorId === sub.actorId)
+    if (
+      !sub.includeOwnEvents &&
+      event.actorId === sub.actorId &&
+      !isDue(event.payload)
+    )
       return { refused: { reason: OWN_EVENT, tell: false } };
     if (leftFollowedProjects(db, sub.id, event))
       return { refused: { reason: LEFT_PROJECT, tell: false } };

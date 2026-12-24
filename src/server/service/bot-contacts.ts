@@ -3,8 +3,9 @@ import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import type { Db } from "../db/client.js";
 import { activityEvent, actor, comment, issue, message } from "../db/schema.js";
 import { compareNames } from "./bot-reach.js";
+import { notDue } from "./item-notices.js";
 
-/** When each bot last changed something or sent a message, by bot id; null for one that has done neither. With `botId`, that bot's alone. */
+/** When each bot last changed something or sent a message, by bot id; null for one that has done neither. An item it parked coming back by itself doesn't count. With `botId`, that bot's alone. */
 export function lastActiveTimes(
   db: Db,
   botId?: string,
@@ -13,7 +14,7 @@ export function lastActiveTimes(
   const newestEvent = db
     .select({ at: activityEvent.createdAt })
     .from(activityEvent)
-    .where(eq(activityEvent.actorId, actor.id))
+    .where(and(eq(activityEvent.actorId, actor.id), notDue))
     .orderBy(desc(activityEvent.seq))
     .limit(1);
   const newestSent = db

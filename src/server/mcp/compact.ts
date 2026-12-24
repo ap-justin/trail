@@ -37,6 +37,7 @@ export function toCompactItem(row: Issue) {
     ask: row.ask,
     ...(row.choices && { choices: row.choices }),
     ...(row.result !== null && { result: row.result }),
+    ...(row.parkedUntil && { parkedUntil: row.parkedUntil.toISOString() }),
     blockedBy: row.blockedBy.map((b) => b.key),
     // without it, an item blocked only by items out of reach would read as blocked by nothing
     ...(row.hiddenBlockers > 0 && { hiddenBlockers: row.hiddenBlockers }),
@@ -73,6 +74,8 @@ const changedBy: Record<keyof ItemUpdate, (keyof IssueView)[]> = {
   waiting_on: ["ask", "choices"],
   ask: ["ask", "choices"],
   choices: ["choices"],
+  parked_until: ["parkedReason"],
+  parked_reason: ["parkedReason"],
   comment: [],
   // every confirmation carries a result the item has; a null sent comes back as null too
   result: ["result"],
@@ -96,6 +99,7 @@ export function toUpdateConfirmation(
       workflowState: view.workflowState,
       waitingOn: view.waitingOn,
       ...(view.result !== null && { result: view.result }),
+      ...(view.parkedUntil && { parkedUntil: view.parkedUntil }),
       updatedAt: view.updatedAt,
       ...Object.fromEntries(changed.map((field) => [field, view[field]])),
     },

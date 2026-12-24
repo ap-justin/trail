@@ -27,6 +27,7 @@ import {
 } from "@/components/workflow-state";
 import type { WebProductRefView, WorkflowCountsView } from "@/lib/api-types";
 import { paths } from "@/lib/paths";
+import { formatUntil } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
 export type ProjectPageView = "workflow" | "list";
@@ -48,6 +49,7 @@ const countsOf = (steps: WorkflowStep[]): WorkflowCountsView => {
     inProgress: of("in_progress"),
     ready: of("ready"),
     blocked: of("blocked"),
+    parked: of("parked"),
     waitingOn: of("waiting_on"),
   };
 };
@@ -93,8 +95,9 @@ export function ProjectViewToggle({
 
 /**
  * The steps' state and product filters: segments and a chip from lg, two equal selects
- * below. The counts follow the product filter. The states go once every step is done, and
- * the products when the project draws from one.
+ * below, and the state's select in a column too narrow for its segments. The counts
+ * follow the product filter. The states go once every step is done, and the products
+ * when the project draws from one.
  */
 export function StepFilterControls({
   steps,
@@ -134,7 +137,7 @@ export function StepFilterControls({
               if (chosen)
                 setState(chosen === "all" ? null : (chosen as UnfinishedState));
             }}
-            className="max-lg:hidden @2xl:ml-auto"
+            className="max-lg:hidden @max-lg:hidden @2xl:ml-auto"
           >
             <ToggleGroupItem value="all">{`All ${total}`}</ToggleGroupItem>
             {states.map((state) => (
@@ -160,7 +163,7 @@ export function StepFilterControls({
             }))}
             value={filters.state}
             onChange={setState}
-            className="min-w-0 flex-1 lg:hidden"
+            className="min-w-0 flex-1 lg:@lg:hidden"
           />
         </>
       )}
@@ -187,6 +190,19 @@ function WaitingAsk({ step }: { step: WorkflowStep }) {
       <p className="font-medium">{`Waiting on ${step.waitingOn}`}</p>
       {step.ask && <p className="mt-0.5 leading-normal">{step.ask}</p>}
     </div>
+  );
+}
+
+/** When a parked step comes back, and why it can't go on before. */
+function ParkedUntil({ step }: { step: WorkflowStep }) {
+  if (step.parkedUntil === null) return null;
+  return (
+    <p className="max-w-150 text-xs leading-normal wrap-anywhere text-muted-foreground">
+      <span className="font-medium text-foreground">
+        {`Parked until ${formatUntil(step.parkedUntil, new Date())}`}
+      </span>
+      : {step.parkedReason}
+    </p>
   );
 }
 
@@ -252,6 +268,7 @@ const lineCell = "flex h-lh min-w-0 items-center";
 function StepRow({ step }: { step: WorkflowStep }) {
   const done = step.status === "done";
   const waiting = step.workflowState === "waiting_on" && step.waitingOn;
+  const parked = step.parkedUntil !== null;
   const blocked = !done && step.blockedBy.length + step.hiddenBlockers > 0;
   const blockerKeys = new Set(step.blockedBy.map((b) => b.key));
   const after = step.dependsOn.filter((key) => !blockerKeys.has(key));
@@ -277,9 +294,10 @@ function StepRow({ step }: { step: WorkflowStep }) {
       <span className={cn(lineCell, "lg:@2xl:col-start-5 lg:@2xl:row-start-1")}>
         <WorkflowStateWord state={step.workflowState} />
       </span>
-      {(waiting || blocked) && (
+      {(waiting || parked || blocked) && (
         <div className="col-span-2 col-start-2 flex min-w-0 flex-col gap-1.25 lg:@2xl:col-span-1 lg:@2xl:col-start-4 lg:@2xl:gap-1">
           {waiting && <WaitingAsk step={step} />}
+          {parked && <ParkedUntil step={step} />}
           {blocked && <Blockers step={step} />}
         </div>
       )}

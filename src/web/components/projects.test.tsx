@@ -42,6 +42,7 @@ const counts = (overrides: Partial<WorkflowCountsView> = {}) => ({
   inProgress: 0,
   ready: 0,
   blocked: 0,
+  parked: 0,
   waitingOn: 0,
   ...overrides,
 });

@@ -297,6 +297,7 @@ export function ByProduct({
                 inProgress: product.inProgress,
                 ready: product.open,
                 blocked: 0,
+                parked: 0,
                 waitingOn: 0,
               }}
               className="mt-1.5 h-1.5"

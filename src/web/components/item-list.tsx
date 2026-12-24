@@ -7,6 +7,7 @@ import { EmptyState } from "@/components/states";
 import {
   hasAsk,
   type ItemType,
+  ParkedMark,
   PriorityLabel,
   priorityLabel,
   StatusIcon,
@@ -599,6 +600,8 @@ export function ItemTable({
                   {/* half the cell at most: a long name truncates and the title keeps the rest */}
                   <WaitingMark item={item} className="max-w-1/2 shrink-0" />
                 </span>
+                {/* on its own line: a date beside the title would cut most titles short */}
+                <ParkedMark item={item} className="mt-1 flex w-fit" />
                 <WaitingAsk item={item} className="mt-0.5 whitespace-normal" />
               </TableCell>
               {work && (
@@ -629,10 +632,10 @@ export function ItemTable({
 
 /**
  * Below 1024px, two lines a row beside the status glyph: the title; then the type glyph,
- * key, waiting marker, assignee, priority, labels and age in grey; a waiting item's ask
- * under them. The whole row is the link, named by key and title and described by its
- * type, wait, status, assignee, priority, labels and ask. A group with a product gets a
- * heading.
+ * key, waiting or parked marker, assignee, priority, labels and age in grey; a waiting
+ * item's ask under them. The whole row is the link, named by key and title and described
+ * by its type, wait or park, status, assignee, priority, labels and ask. A group with a
+ * product gets a heading.
  */
 export function ItemRows({
   groups,
@@ -702,7 +705,7 @@ export function ItemRows({
                         </span>
                         <KeyText>{item.key}</KeyText>{" "}
                         <span id={metaId} className="contents">
-                          <WaitingMark item={item} />{" "}
+                          <WaitingMark item={item} /> <ParkedMark item={item} />{" "}
                           <span className="sr-only">
                             {statusLabel(item.status)}
                           </span>{" "}

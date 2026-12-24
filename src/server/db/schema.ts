@@ -743,6 +743,10 @@ export const issue = sqliteTable(
     choices: text("choices", { mode: "json" }).$type<string[]>(),
     // how a done or canceled item ended, as plain text; a later change of status clears it
     result: text("result"),
+    // when the item can go on, why not before, and the bot that parked it: all three or none
+    parkedUntil: integer("parked_until", { mode: "timestamp_ms" }),
+    parkedReason: text("parked_reason"),
+    parkedBy: text("parked_by").references(() => actor.id),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
     completedAt: integer("completed_at", { mode: "timestamp_ms" }),
@@ -802,6 +806,19 @@ export const issue = sqliteTable(
       "issue_note_waiting_check",
       sql`${c(t.type)} <> 'note' or ${c(t.waitingOn)} is null`,
     ),
+    // only work still to do is parked, so every write that ends an item or puts it in triage unparks it
+    check(
+      "issue_parked_status_check",
+      sql`${c(t.parkedUntil)} is null or ${oneOf(t.status, ["open", "in_progress"])}`,
+    ),
+    check(
+      "issue_parked_reason_check",
+      sql`length(${c(t.parkedReason)}) between 1 and 280`,
+    ),
+    check(
+      "issue_parked_set_check",
+      sql`(${c(t.parkedUntil)} is null) = (${c(t.parkedReason)} is null) and (${c(t.parkedUntil)} is null) = (${c(t.parkedBy)} is null)`,
+    ),
     uniqueIndex("issue_product_external_ref_unique")
       .on(t.productId, t.externalRef)
       .where(sql`${c(t.externalRef)} is not null`),
@@ -824,6 +841,10 @@ export const issue = sqliteTable(
     index("issue_waiting_on_idx")
       .on(sql`${c(t.waitingOn)} collate nocase`)
       .where(sql`${c(t.waitingOn)} is not null`),
+    // serves the parked worker's lookup of what is due
+    index("issue_parked_until_idx")
+      .on(t.parkedUntil)
+      .where(sql`${c(t.parkedUntil)} is not null`),
   ],
 );
 
@@ -1271,6 +1292,7 @@ export const inboxReasons = [
   "mention",
   "ready",
   "ended",
+  "due",
 ] as const;
 
 /** A bot may mute an item before its first notice. Each new notice replaces the previous one. */

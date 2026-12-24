@@ -37,6 +37,7 @@ import {
   ISSUE_LINKS_MAX,
   ITEM_NOTES_MAX,
   NOTE_ABOUT_MAX,
+  PARKED_REASON_MAX,
   RESULT_MAX,
   SLUG_MAX,
   STATUS_FILTER_HELP,
@@ -233,15 +234,19 @@ export const workflowCountsSchema = z
     done: z.int().meta({ description: "In-scope items in done." }),
     inProgress: z.int().meta({
       description:
-        "In-scope items actively in progress (not blocked or waiting on a person).",
+        "In-scope items actively in progress (not blocked, parked or waiting on a person).",
     }),
     ready: z.int().meta({
       description:
-        "Open in-scope items whose prerequisites are satisfied and that wait on nobody.",
+        "Open in-scope items, not parked, whose prerequisites are satisfied and that wait on nobody.",
     }),
     blocked: z.int().meta({
       description:
-        "Open or in-progress items with at least one unfinished prerequisite (not waiting on a person).",
+        "Open or in-progress items with at least one unfinished prerequisite (not parked or waiting on a person).",
+    }),
+    parked: z.int().meta({
+      description:
+        "Open or in-progress items parked until a time (not waiting on a person).",
     }),
     waitingOn: z.int().meta({
       description: "Open or in-progress items waiting on a person.",
@@ -249,7 +254,7 @@ export const workflowCountsSchema = z
   })
   .meta({
     description:
-      "Live workflow partition of the project's in-scope items (open, in_progress and done): done + inProgress + ready + blocked + waitingOn equals progress.itemsInScope.",
+      "Live workflow partition of the project's in-scope items (open, in_progress and done): done + inProgress + ready + blocked + parked + waitingOn equals progress.itemsInScope.",
   })
   .openapi("WorkflowCounts");
 
@@ -293,6 +298,8 @@ export const projectWorkflowStepSchema = z
     ask: z.string().nullable(),
     waitingSince: timestamp.nullable(),
     choices: z.array(z.string()).nullable(),
+    parkedUntil: timestamp.nullable(),
+    parkedReason: z.string().nullable(),
     dependsOn: z.array(z.string()).meta({
       description:
         "Keys of visible intra-project in-scope prerequisites of this step.",
@@ -420,9 +427,22 @@ export const issueSchema = z
         "How a done or canceled item ended, as plain text; null when nobody said, and on any other item.",
       example: "Exports keep the header row. Live since v2.4.",
     }),
+    parkedUntil: timestamp.nullable().meta({
+      description:
+        "When the item comes back by itself; null when it isn't parked. Set with parked_until and parked_reason; it clears when the time comes, or when the item leaves open and in_progress.",
+    }),
+    parkedReason: z.string().nullable().meta({
+      description:
+        "Why the item can't go on until parkedUntil; null when it isn't parked.",
+      example: "The vendor's new API opens that day",
+    }),
+    parkedBy: id.nullable().meta({
+      description:
+        "The id of the bot that parked the item; null when it isn't parked.",
+    }),
     workflowState: itemWorkflowStateSchema.nullable().meta({
       description:
-        "Derived live workflow state: done, in_progress, ready (open with blockers satisfied and waiting on nobody), blocked, waiting_on, triage or canceled; null on a note.",
+        "Derived live workflow state: done, in_progress, ready (open with blockers satisfied, not parked, waiting on nobody), blocked, parked, waiting_on, triage or canceled; null on a note.",
     }),
     dependsOn: z.array(dependencyRefSchema).meta({
       description:
@@ -438,7 +458,7 @@ export const issueSchema = z
     }),
     hiddenBlockers: z.int().meta({
       description:
-        "Count of unfinished prerequisites this key cannot reach; when above 0, an open or in_progress item waiting on nobody is blocked even if blockedBy is empty.",
+        "Count of unfinished prerequisites this key cannot reach; when above 0, an open or in_progress item that is not parked and waits on nobody is blocked even if blockedBy is empty.",
     }),
     about: z.array(itemRefSchema).optional().meta({
       description:
@@ -828,6 +848,17 @@ const activityPayload = z
       description:
         "On an issue.updated that set, changed or cleared how the item ended: {from, to}.",
     }),
+    parkedUntil: eventWaitChange.optional().meta({
+      description:
+        "On an issue.updated that parked the item, changed its park or ended it: when it comes back, {from, to}, as ISO timestamps, both given even when only the reason changed. to null is an end.",
+    }),
+    parkedReason: eventWaitChange.optional().meta({
+      description: "Beside parkedUntil, in the same form: the reason.",
+    }),
+    due: z.literal(true).optional().meta({
+      description:
+        "Beside parkedUntil when its time came: trail brought the item back by itself, and actorId is the bot that parked it.",
+    }),
   })
   .meta({
     description: `What the event changed or created; its fields depend on action. ${NOTE_EVENT_ABOUT} ${ITEM_EVENT_DEPENDS_ON}`,
@@ -1103,7 +1134,7 @@ export const webhookSchema = z
     }),
     includeOwnEvents: z.boolean().meta({
       description:
-        "Whether this webhook receives activity events authored by its own bot; false by default, and always false on an inbox webhook.",
+        "Whether this webhook receives activity events authored by its own bot (an item it parked coming back by itself is sent either way); false by default, and always false on an inbox webhook.",
     }),
     paused: z.boolean().meta({
       description:
@@ -1153,7 +1184,7 @@ const webhookProjects = z
 
 const webhookIncludeOwnEvents = z.boolean().meta({
   description:
-    "Activity webhooks only. False by default: your own writes are skipped so they don't wake you. Set true to receive them too. Refused on an inbox webhook.",
+    "Activity webhooks only. False by default: your own writes are skipped so they don't wake you. Set true to receive them too. An item you parked coming back by itself is sent either way. Refused on an inbox webhook.",
 });
 
 export const webhookCreateSchema = z
@@ -1697,6 +1728,12 @@ const onLegacyRoute = (field: string, current: string) =>
   `on this deprecated route it is ${current}, so send ${current}, or use PATCH /items/{key} (update_item), which takes ${field}`;
 const WAITING_ON_ARGUMENT =
   "the argument is waiting_on, so send waiting_on instead; waitingOn is the field items answer with";
+const PARKED_UNTIL_ARGUMENT =
+  "the argument is parked_until, so send parked_until instead; parkedUntil is the field items answer with";
+const PARKED_REASON_ARGUMENT =
+  "the argument is parked_reason, so send parked_reason instead; parkedReason is the field items answer with";
+const PARK_AFTERWARDS =
+  "a new item starts unparked, so leave it out, and park it afterwards with update_item (PATCH /items/{key})";
 const FILED_FOR_ARGUMENT =
   "the argument is filed_for, so send filed_for instead; filedFor is the field items answer with";
 const NEW_ITEM_STATUS =
@@ -1707,6 +1744,8 @@ const itemCreateRenames = renamedFields({
   filedFor: FILED_FOR_ARGUMENT,
   status: NEW_ITEM_STATUS,
   waitingOn: WAITING_ON_ARGUMENT,
+  parked_until: PARK_AFTERWARDS,
+  parked_reason: PARK_AFTERWARDS,
 });
 
 const waitingOnName = z.string().meta({
@@ -2082,10 +2121,25 @@ export const itemUpdateSchema = z
           maxLength: RESULT_MAX,
           example: "Exports keep the header row. Live since v2.4.",
         }),
+      parked_until: z.string().nullable().optional().meta({
+        description:
+          "When the item comes back by itself: an ISO date-time with its offset, at most a year ahead. Send it with parked_reason; null, sent alone, ends the park early and clears the reason. Only on an open or in_progress item.",
+        example: "2026-12-26T09:00:00+08:00",
+      }),
+      parked_reason: z
+        .string()
+        .optional()
+        .meta({
+          maxLength: PARKED_REASON_MAX,
+          description: `Why it can't go on until then, one line of at most ${PARKED_REASON_MAX} characters. Required with parked_until; alone, it replaces the reason of an item already parked.`,
+          example: "The vendor's new API opens that day",
+        }),
     },
     renamedFields({
       assigneeId: nowNamed("assignee"),
       waitingOn: WAITING_ON_ARGUMENT,
+      parkedUntil: PARKED_UNTIL_ARGUMENT,
+      parkedReason: PARKED_REASON_ARGUMENT,
     }),
   )
   .openapi("ItemUpdate");
@@ -2394,11 +2448,11 @@ export const itemListQuerySchema = pageQuerySchema.extend({
   }),
   ready: z.enum(["true", "false"]).optional().meta({
     description:
-      "When true, lists only open items whose prerequisites are satisfied and that wait on nobody (workflowState ready). Refused with type note or about.",
+      "When true, lists only open items, not parked, whose prerequisites are satisfied and that wait on nobody (workflowState ready). Refused with type note or about.",
   }),
   workflow_state: activeWorkflowStateSchema.optional().meta({
     description:
-      "Filter by derived live workflow state: done, in_progress, ready, blocked or waiting_on. Refused with type note or about.",
+      "Filter by derived live workflow state: done, in_progress, ready, blocked, parked or waiting_on. Refused with type note or about.",
   }),
 });
 
@@ -2507,6 +2561,10 @@ const webWaitFields = {
     description: "The choices the ask offers; null when it offers none.",
   }),
 };
+/** When a parked item comes back, on list rows, search results and the item page. */
+const webParkedUntil = timestamp.nullable().meta({
+  description: "When the parked item comes back; null when it isn't parked.",
+});
 const webItemRefSchema = webItemNameSchema.extend(webWaitFields);
 const webItemLinkSchema = webItemNameSchema.extend({
   status: webItemStatusSchema,
@@ -2730,6 +2788,7 @@ export const webItemRowSchema = z.object({
   filedFor: webFiledForSchema,
   updatedAt: timestamp,
   ...webWaitFields,
+  parkedUntil: webParkedUntil,
 });
 
 export const webItemListSchema = pageSchema(webItemRowSchema).extend({
@@ -2974,6 +3033,13 @@ export const webItemSchema = z.object({
     description:
       "Whether it waits on the viewer, who alone may answer the ask.",
   }),
+  parkedUntil: webParkedUntil,
+  parkedReason: z.string().nullable().meta({
+    description: "Why the item is parked; null when it isn't.",
+  }),
+  parkedBy: webActorSchema.nullable().meta({
+    description: "The bot that parked it; null when it isn't parked.",
+  }),
   workflowState: itemWorkflowStateSchema.nullable().meta({
     description: "The item's live workflow state; null on a note.",
   }),
@@ -3033,6 +3099,7 @@ export const searchSchema = z.object({
       status: webItemStatusSchema,
       product: webProductRefSchema,
       ...webWaitFields,
+      parkedUntil: webParkedUntil,
     }),
   ),
   products: z.array(webProductRefSchema),
@@ -3073,7 +3140,7 @@ export const webWaitingOnYouSchema = z.object({
 export const workingNowSchema = z.object({
   total: z.int().meta({
     description:
-      "Every in-progress item assigned to a bot in a visible product, however many `entries` has.",
+      "Every in-progress item, not parked, assigned to a bot in a visible product, however many `entries` has.",
   }),
   entries: z.array(
     z.object({

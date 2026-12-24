@@ -133,6 +133,31 @@ describe("properties", () => {
   });
 });
 
+describe("a parked item", () => {
+  const parkedUntil = new Date(
+    new Date().getFullYear(),
+    11,
+    26,
+    9,
+  ).toISOString();
+  const parked = issue({
+    workflowState: "parked",
+    parkedUntil,
+    parkedReason: "The price check runs then",
+    parkedBy: alpha,
+  });
+
+  test("says until when, why and which bot parked it, with nothing to press", () => {
+    renderIssue({ issue: { status: "ready", data: parked } });
+    const region = screen.getByRole("region", {
+      name: "Parked until Dec 26, 09:00",
+    });
+    expect(region).toHaveTextContent("The price check runs then");
+    expect(region).toHaveTextContent(`Parked by ${alpha.name}`);
+    expect(within(region).queryByRole("button")).toBeNull();
+  });
+});
+
 describe("links", () => {
   test("a non-web URL is shown as text, never a live anchor", () => {
     renderIssue({

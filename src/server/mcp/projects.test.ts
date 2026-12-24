@@ -44,6 +44,7 @@ test("create_project defaults to the caller's one product and to the caller as l
       inProgress: 0,
       ready: 0,
       blocked: 0,
+      parked: 0,
       waitingOn: 0,
     },
     notes: { current: 0, archived: 0 },

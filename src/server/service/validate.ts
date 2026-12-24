@@ -155,6 +155,47 @@ export function validAsk(raw: string): string {
   return ask;
 }
 
+/** In characters, as the issue_parked_reason_check CHECK counts them. */
+export const PARKED_REASON_MAX = 280;
+/** A year, a leap one too, so the same day next year is always in reach. */
+export const PARKED_DAYS_MAX = 366;
+
+/** A parked_reason as stored: trimmed, one line, 1 to `PARKED_REASON_MAX` characters. */
+export function validParkedReason(raw: string): string {
+  const reason = raw.trim();
+  if (reason === "") {
+    throw new ValidationError(
+      "parked_reason is blank: send one line on why the item can't go on before then, like The price check runs on Jan 5",
+    );
+  }
+  const length = characters(reason);
+  if (length > PARKED_REASON_MAX) {
+    throw new ValidationError(
+      `parked_reason is ${length} characters, and one holds at most ${PARKED_REASON_MAX}: send one line, and put the detail in a comment (add_comment)`,
+    );
+  }
+  if (/[\r\n\u2028\u2029]/.test(reason)) {
+    throw new ValidationError(
+      "parked_reason must be one line: take the line breaks out, and put the detail in a comment (add_comment)",
+    );
+  }
+  return reason;
+}
+
+/** Refuses a parked_until that is not after `now`, or further off than `PARKED_DAYS_MAX`. */
+export function checkParkedUntil(until: Date, now: Date): void {
+  if (until <= now) {
+    throw new ValidationError(
+      `parked_until ${until.toISOString()} has passed, and it is ${now.toISOString()} now: send a later time, or leave the item unparked if it can go on`,
+    );
+  }
+  if (until.getTime() - now.getTime() > PARKED_DAYS_MAX * 24 * 3_600_000) {
+    throw new ValidationError(
+      `parked_until ${until.toISOString()} is over a year away: send a time within a year of now, and move it on then if the item still can't go on`,
+    );
+  }
+}
+
 /** An ask's choices as stored: `CHOICES_MIN` to `CHOICES_MAX` trimmed labels, no two the same in any case. */
 export function validChoices(raw: string[]): string[] {
   if (raw.length < CHOICES_MIN || raw.length > CHOICES_MAX) {

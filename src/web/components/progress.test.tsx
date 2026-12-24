@@ -27,6 +27,7 @@ function renderSummary(
         inProgress: shown.itemsInProgress,
         ready: shown.itemsOpen,
         blocked: 0,
+        parked: 0,
         waitingOn: 0,
         ...states,
       }}

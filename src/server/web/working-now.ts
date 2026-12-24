@@ -1,5 +1,5 @@
 import { createRoute } from "@hono/zod-openapi";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { workingNowSchema } from "../../shared/schemas.js";
 import { jsonContent } from "../api/routes.js";
 import type { Db } from "../db/client.js";
@@ -17,7 +17,7 @@ const workingNow = createRoute({
   responses: {
     200: jsonContent(
       workingNowSchema,
-      `Up to ${WORKING_NOW_MAX} in-progress items assigned to a bot in a visible product, most recently updated first, and how many there are in all`,
+      `Up to ${WORKING_NOW_MAX} in-progress items, not parked, assigned to a bot in a visible product, most recently updated first, and how many there are in all`,
     ),
   },
 });
@@ -45,6 +45,7 @@ export function workingNowRoutes(db: Db) {
         and(
           amongProducts(issue.productId, visibleIds(c.var.member)),
           eq(issue.status, "in_progress"),
+          isNull(issue.parkedUntil),
         ),
       )
       .orderBy(desc(issue.updatedAt), desc(issue.id))

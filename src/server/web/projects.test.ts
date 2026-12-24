@@ -92,6 +92,7 @@ describe("GET /projects", () => {
         inProgress: 0,
         ready: 2,
         blocked: 0,
+        parked: 0,
         waitingOn: 0,
       },
       updatedAt: expect.any(String),
@@ -571,6 +572,7 @@ describe("a project's workflow", () => {
       inProgress: 0,
       ready: 0,
       blocked: 2,
+      parked: 0,
       waitingOn: 1,
     });
     expect(

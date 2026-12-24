@@ -49,6 +49,7 @@ test("MCP tools manage item dependencies, ready queries, project ordering and li
     inProgress: 0,
     ready: 2,
     blocked: 1,
+    parked: 0,
     waitingOn: 0,
   });
   expect(
@@ -86,6 +87,7 @@ test("MCP tools manage item dependencies, ready queries, project ordering and li
     inProgress: 0,
     ready: 2,
     blocked: 0,
+    parked: 0,
     waitingOn: 0,
   });
   // the done step is only counted, and the others keep their numbers

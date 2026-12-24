@@ -264,7 +264,20 @@ describe("a key stored before items had products and types", () => {
       .where(eq(issueTable.id, itemId))
       .get();
     if (!row) throw new Error(`no item ${itemId}`);
-    const { productId, type, ...unchanged } = row;
+    const { productId, type, ...today } = row;
+    // the columns later migrations added
+    const {
+      result,
+      waitingOn,
+      ask,
+      waitingSince,
+      waitingSetBy,
+      choices,
+      parkedUntil,
+      parkedReason,
+      parkedBy,
+      ...unchanged
+    } = today;
     db.transaction((tx) =>
       storeResult(
         tx,
@@ -314,6 +327,11 @@ describe("a key stored before items had products and types", () => {
     expect(body.id).toBe(first.id);
     expect(body.key).toBe(first.key);
     expect(body.product).toBe("IDEM");
+    expect(body).toMatchObject({
+      result: null,
+      waitingOn: null,
+      parkedUntil: null,
+    });
     expect(db.select().from(issueTable).all().length).toBe(items);
   });
 

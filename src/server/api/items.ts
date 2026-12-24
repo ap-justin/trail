@@ -63,6 +63,10 @@ export const ITEM_RESULT =
 export const WAITING_ON =
   "waiting_on and ask make an item wait on a person: waiting_on is their name as free text, like Justin (at most 60 characters, matched ignoring the case of A-Z, never checked against anyone), and ask is one sentence on what they have to do (at most 280). Set both with update_item, or as you create a todo or an issue; ask alone replaces the ask of an item already waiting, and waiting_on null, sent alone, clears both. When the answer is one of a few, send 2 to 4 choices with the ask, at most 40 characters each, and the person picks one with one click. Their answer, picked or written, arrives as their comment and ends the wait; any other comment of theirs leaves the item waiting. A short list_items row carries choices only when the ask offers any. The wait clears itself when the item moves to done or canceled, and a note never waits. list_items with waiting_on lists every item waiting on that person, across every product this key reaches. An item waiting on Justin is how a bot asks him for anything: log the ask here, not in chat.";
 
+/** What parked_until is: update_item and PATCH /items/{key} both say it. */
+export const PARKED =
+  "When work can't go on until a time, send parked_until with parked_reason: the item leaves the ready lists (workflowState parked) and comes back by itself then, with one inbox notice (reason due) to its assignee, or to the bot that parked it when nobody is assigned, so nobody has to check the date.";
+
 /** What comment does on an update: update_item and PATCH /items/{key} both say it. */
 export const UPDATE_COMMENT =
   "comment posts a comment on the item in the same write (it also needs the comments action): the comment and the changes are both saved or neither is, and the answer carries its commentId.";
@@ -128,8 +132,8 @@ const updateItem = createRoute({
   method: "patch",
   path: "/items/{key}",
   summary:
-    "Change an item's type, status, assignee, title, description, estimate, priority, labels, links, wait or result, or the items a note is about, and comment on it",
-  description: `Needs the issues action. ${TODO_OR_ISSUE} ${NOTE_EDITS} Accept an issue from triage with status open and assignee, the bot that will work on it (status open alone leaves it unassigned), or drop it with canceled. On a product with an owner, only the owner or the item's filer cancels it, at any status, and only the owner reopens a canceled issue another bot filed. type todo on an item in triage opens it and assigns the product's owner when it has no assignee; a todo never goes back to triage and never loses its assignee. Fields left out stay as they are; addLabels, removeLabels, addLinks and removeLinks change part of a set in the same transaction. On a product another bot owns, labels and addLabels attach only the product's existing labels and create none; the answer lists the names left off in skippedLabels. Moving to done or canceled stamps completedAt; reopening clears it. ${ITEM_RESULT} ${UPDATE_COMMENT} ${ENDING_EMAIL} ${WAITING_ON}`,
+    "Change an item's type, status, assignee, title, description, estimate, priority, labels, links, wait, park or result, or the items a note is about, and comment on it",
+  description: `Needs the issues action. ${TODO_OR_ISSUE} ${NOTE_EDITS} Accept an issue from triage with status open and assignee, the bot that will work on it (status open alone leaves it unassigned), or drop it with canceled. On a product with an owner, only the owner or the item's filer cancels it, at any status, and only the owner reopens a canceled issue another bot filed. type todo on an item in triage opens it and assigns the product's owner when it has no assignee; a todo never goes back to triage and never loses its assignee. Fields left out stay as they are; addLabels, removeLabels, addLinks and removeLinks change part of a set in the same transaction. On a product another bot owns, labels and addLabels attach only the product's existing labels and create none; the answer lists the names left off in skippedLabels. Moving to done or canceled stamps completedAt; reopening clears it. ${ITEM_RESULT} ${UPDATE_COMMENT} ${ENDING_EMAIL} ${WAITING_ON} ${PARKED}`,
   tags,
   request: {
     params: itemParam,
@@ -226,11 +230,18 @@ export function itemRoutes(service: Service) {
       ),
     )
     .openapi(updateItem, (c) => {
-      const { assignee, waiting_on, ...patch } = c.req.valid("json");
+      const { assignee, waiting_on, parked_until, parked_reason, ...patch } =
+        c.req.valid("json");
       const updated = service.updateItem(
         c.var.actor,
         c.req.valid("param").key,
-        { ...patch, assigneeId: assignee, waitingOn: waiting_on },
+        {
+          ...patch,
+          assigneeId: assignee,
+          waitingOn: waiting_on,
+          parkedUntil: parked_until,
+          parkedReason: parked_reason,
+        },
         { idempotencyKey: c.req.valid("header")["idempotency-key"] },
       );
       return c.json(withUpdateNotes(toIssue(updated), updated), 200);

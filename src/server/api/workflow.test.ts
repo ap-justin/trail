@@ -309,6 +309,7 @@ test("project workflow computes stages, step ordering, counts, ready filter, and
     inProgress: 1,
     ready: 1,
     blocked: 1,
+    parked: 0,
     waitingOn: 1,
   });
   expect(ordered.workflowCounts).toEqual(ordered.workflow.counts);

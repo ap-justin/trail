@@ -230,6 +230,7 @@ function SearchingShell({ onSearch }: { onSearch: (q: string) => void }) {
                     status: "open",
                     product: { key: "TRL", name: "trail" },
                     waitingOn: null,
+                    parkedUntil: null,
                     ask: null,
                     waitingSince: null,
                     choices: null,

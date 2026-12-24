@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { newId } from "../db/id.js";
 import {
   activityEvent,
@@ -49,6 +49,7 @@ const fields = {
   status: issue.status,
   type: issue.type,
   waitingOn: issue.waitingOn,
+  parkedUntil: issue.parkedUntil,
 };
 
 type Item = Pick<typeof issue.$inferSelect, keyof typeof fields>;
@@ -57,10 +58,9 @@ function commentTargets(
   tx: Tx,
   item: Item,
   body: string,
-  previousAssigneeId: string | null,
+  alsoTell: readonly string[],
 ): Target[] {
-  const recipients = new Set([item.createdBy]);
-  if (previousAssigneeId) recipients.add(previousAssigneeId);
+  const recipients = new Set([item.createdBy, ...alsoTell]);
   if (item.assigneeId) recipients.add(item.assigneeId);
   const authors = tx
     .selectDistinct({ authorId: comment.authorId })
@@ -86,11 +86,13 @@ function commentTargets(
 function readyTargets(tx: Tx, candidates: Item[]): Target[] {
   const blocked = blockedAmong(tx, candidates);
   const result: Target[] = [];
-  for (const { id, assigneeId, status, waitingOn } of candidates) {
+  for (const candidate of candidates) {
+    const { id, assigneeId, status, waitingOn, parkedUntil } = candidate;
     if (
       assigneeId &&
       (status === "open" || status === "in_progress") &&
       waitingOn === null &&
+      parkedUntil === null &&
       !blocked.has(id)
     ) {
       result.push({ issueId: id, botId: assigneeId, reason: "ready" });
@@ -118,21 +120,40 @@ function filedAsIssue(tx: Tx, item: Item): boolean {
 /** The events an item's own notice can stand for; its project joins and leaves are news of their own. */
 const NOTICE_ACTIONS = ["comment.created", "issue.created", "issue.updated"];
 
+/** Whether the event is an item coming back because its parked time came, which nobody did just then. */
+export const isDue = (payload: ActivityEvent["payload"]) =>
+  payload.due === true;
+/** The events `isDue` says no to, as a query's condition. */
+export const notDue = sql`json_extract(${activityEvent.payload}, '$.due') is not 1`;
+
 function targets(
   tx: Tx,
-  { action, payload }: ActivityEvent,
+  { action, actorId, payload }: ActivityEvent,
   issueId: string,
-  previousAssigneeId: string | null,
+  alsoTell: readonly string[],
 ): Target[] {
-  const { status, waitingOn, assigneeId, body } = payload;
-  if (action !== "comment.created" && !assigneeId && !status && !waitingOn)
+  const { status, waitingOn, parkedUntil, assigneeId, body } = payload;
+  const due = isDue(payload);
+  if (
+    action !== "comment.created" &&
+    !assigneeId &&
+    !status &&
+    !waitingOn &&
+    !parkedUntil
+  )
     return [];
   const item = tx.select(fields).from(issue).where(eq(issue.id, issueId)).get();
   if (!item) return [];
   if (action === "comment.created") {
     return typeof body === "string"
-      ? commentTargets(tx, item, body, previousAssigneeId)
+      ? commentTargets(tx, item, body, alsoTell)
       : [];
+  }
+
+  if (due) {
+    // nobody assigned: the bot that parked it, so that its coming back reaches someone
+    const botId = item.assigneeId ?? actorId;
+    return [{ issueId, botId, reason: "due" }];
   }
 
   const result: Target[] = [];
@@ -158,7 +179,9 @@ function targets(
       .all();
     return result.concat(readyTargets(tx, dependents));
   }
-  if (waitingOn && !assigneeId) return readyTargets(tx, [item]);
+  if ((waitingOn || parkedUntil) && !assigneeId) {
+    return readyTargets(tx, [item]);
+  }
   return result;
 }
 
@@ -182,13 +205,15 @@ export type Told = Pick<Target, "botId" | "issueId">;
 /**
  * Queues the event's notices. `told` collects who was told of which item across
  * one write's events: a later event still updates the bot's one entry for the
- * item, and `sameItemRecipients` names everyone told of it so far.
+ * item, and `sameItemRecipients` names everyone told of it so far. `alsoTell`
+ * names bots a comment notifies though the item's row no longer does: the
+ * assignee it was taken from, the bot whose ask it answers.
  */
 export function enqueueItemNotices(
   tx: Tx,
   event: ActivityEvent,
   told: Told[],
-  previousAssigneeId: string | null = null,
+  alsoTell: readonly string[] = [],
 ) {
   const notices: (ItemNotice & { issueId: string })[] = [];
   if (!NOTICE_ACTIONS.includes(event.action)) {
@@ -205,8 +230,9 @@ export function enqueueItemNotices(
       .map(({ botId }) => botId),
   });
   if (typeof eventItemId !== "string") return queued();
-  const pending = targets(tx, event, eventItemId, previousAssigneeId).filter(
-    ({ botId }) => botId !== event.actorId,
+  const pending = targets(tx, event, eventItemId, alsoTell).filter(
+    // a bot isn't told of what it did, but an item it parked coming back is news to it too
+    ({ botId }) => botId !== event.actorId || isDue(event.payload),
   );
   if (!pending.length) return queued();
   const ids = pending.map((row) => row.botId);

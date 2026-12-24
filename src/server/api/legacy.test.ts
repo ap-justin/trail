@@ -357,7 +357,14 @@ test("a slug no product key matches names the project, its answers carrying no l
       ...project,
       progress: expect.objectContaining({ itemsInScope: 0 }),
       workflow: {
-        counts: { done: 0, inProgress: 0, ready: 0, blocked: 0, waitingOn: 0 },
+        counts: {
+          done: 0,
+          inProgress: 0,
+          ready: 0,
+          blocked: 0,
+          parked: 0,
+          waitingOn: 0,
+        },
         steps: [],
       },
     },

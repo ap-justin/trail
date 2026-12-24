@@ -63,12 +63,22 @@ export function formatWaitedLong(iso: string, now: Date): string {
   return `${count} ${unit.word}${count === 1 ? "" : "s"}`;
 }
 
+function clock24(date: Date): string {
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
 /** `Nov 10, 14:05`: 24-hour, no year. */
 export function formatAbsolute(iso: string): string {
   const date = new Date(iso);
-  const hh = String(date.getHours()).padStart(2, "0");
-  const mm = String(date.getMinutes()).padStart(2, "0");
-  return `${monthDay.format(date)}, ${hh}:${mm}`;
+  return `${monthDay.format(date)}, ${clock24(date)}`;
+}
+
+/** A time ahead: `Dec 26, 09:00`, or `Jan 5, 2027, 09:00` outside the current year. */
+export function formatUntil(iso: string, now: Date): string {
+  const date = new Date(iso);
+  return `${formatDay(date, now)}, ${clock24(date)}`;
 }
 
 /** A feed day header: `Today`, `Yesterday`, then `Nov 10`. */
