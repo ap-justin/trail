@@ -82,7 +82,7 @@ export function mintOwnerOf<T extends { actor: Actor }>(
           .where(eq(actor.id, target.ownerId))
           .get();
         throw new ConflictError(
-          `${target.key} is already owned by ${owner ? botLabel(owner) : target.ownerId}, so no key was made: run this again without the owner option, then \`trail products set-owner ${target.key} <bot>\` if the new owner should replace it`,
+          `${target.key} is already owned by ${owner ? botLabel(owner) : target.ownerId}, so nothing was created: run this again without --owner-of, then \`trail products set-owner ${target.key} <bot>\` if the new owner should replace it`,
         );
       }
       const minted = mint(tx);

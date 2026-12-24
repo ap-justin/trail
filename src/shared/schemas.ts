@@ -988,7 +988,7 @@ export const whoamiSchema = actorSchema
           .nullable()
           .meta({
             description:
-              "What this key may do: read, issues (add todos, file issues, update items, create and change projects), comments, status_updates and admin (create, update and import products, create labels). Empty when inboxOnly is true, null when unrestricted.",
+              "What this key may do: read, issues (add todos, file issues, update items, create and change projects, create your team, change the name, description and repoUrl of a product you own), comments, status_updates and admin (create and import products, change any product, create labels). Empty when inboxOnly is true, null when unrestricted.",
             example: ["read", "issues", "comments"],
           }),
         inboxOnly: z.literal(true).optional().meta({

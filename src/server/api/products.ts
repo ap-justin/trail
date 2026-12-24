@@ -119,7 +119,7 @@ const updateProduct = createRoute({
     200: jsonContent(productSchema, "The updated product"),
     403: jsonContent(
       errorSchema,
-      "The key lacks the admin action, and the caller isn't the product's owner, the key lacks the issues action too, or the call sends owner or kind (code forbidden_action), or owner changes the owner of a product another bot owns (code forbidden)",
+      "The key lacks the admin action, and one of these holds: the caller isn't the product's owner, the key lacks the issues action too, or the call sends owner or kind (code forbidden_action). Or owner changes the owner of a product another bot owns (code forbidden)",
     ),
     ...writeErrors,
     ...notFoundError,

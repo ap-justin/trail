@@ -2802,7 +2802,7 @@ export function createService({
     if (ownerId !== actor.id) {
       const owner = actorRefs(tx, [ownerId]).get(ownerId)?.name ?? "its owner";
       throw new ForbiddenActionError(
-        `this key may not update ${key}: only ${owner}, its owner, may change its ${may}, and anyone else needs the admin action. Ask ${owner} to make the change, or whoever minted the key for one with the admin action.`,
+        `this key may not update ${key}: only ${owner}, its owner, may change its ${may}, and anyone else needs the admin action. Ask ${owner} to change those, or whoever minted the key for one with the admin action.`,
       );
     }
     const adminOnly = (Object.keys(patch) as (keyof ProductPatch)[]).filter(

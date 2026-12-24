@@ -366,7 +366,7 @@ function printKey(
     !listed.scope.products.includes(created.product)
   ) {
     io.stderr.write(
-      `trail: this key's scope doesn't list ${created.product}, so the bot can't work on it with this key\n`,
+      `trail: this key's scope doesn't list ${created.product}, so with this key the bot reaches at most the items its projects hold there\n`,
     );
   }
   io.stderr.write("store this key now: it can't be shown again\n");
