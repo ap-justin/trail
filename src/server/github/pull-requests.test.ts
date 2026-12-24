@@ -708,6 +708,34 @@ test("a pull request that keeps being refused gives its turn to the others for a
   db.$client.close();
 });
 
+test("after an outage at GitHub, every pull request that answered before is fresh again within the hour", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  let down = false;
+  const { db, states } = isolated(async () =>
+    down
+      ? new Response(null, { status: 502 })
+      : Response.json({ state: "open" }),
+  );
+  const urls = Array.from({ length: 15 }, () => pullUrl());
+  const minutes = async (count: number) => {
+    for (let i = 0; i < count; i++) {
+      clock += MINUTE;
+      states.read(urls);
+      await states.tick();
+    }
+  };
+  await minutes(15);
+  down = true;
+  await minutes(90);
+  down = false;
+  const back = clock;
+  await minutes(60);
+  for (const [, pr] of states.read(urls)) {
+    expect(pr?.checkedAt.getTime()).toBeGreaterThan(back);
+  }
+  db.$client.close();
+});
+
 test("of two never fetched, the most recently read pull request is fetched first", async () => {
   const calls: string[] = [];
   const { db, states } = isolated(async (input) => {
