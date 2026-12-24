@@ -16,6 +16,7 @@ import { peopleRoutes } from "./people.js";
 import { productRoutes } from "./products.js";
 import { projectRoutes } from "./projects.js";
 import { searchRoutes } from "./search.js";
+import { sinceLastVisitRoutes } from "./since-last-visit.js";
 import { waitingOnRoutes } from "./waiting-on.js";
 import { workingNowRoutes } from "./working-now.js";
 
@@ -54,6 +55,7 @@ export function createWeb({
   web.route("/", feedRoutes(db));
   web.route("/", workingNowRoutes(db));
   web.route("/", waitingOnRoutes(db));
+  web.route("/", sinceLastVisitRoutes(db));
   web.route("/", searchRoutes(db));
   web.route("/", peopleRoutes(db, bus));
   web.route("/", botRoutes(db, streams));

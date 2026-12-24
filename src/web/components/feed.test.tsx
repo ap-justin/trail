@@ -14,6 +14,7 @@ import {
   maya,
   membershipEntry,
   noAnswers,
+  nothingSince,
   productStatusUpdateEntry,
   projectEntry,
   projectImportedEntry,
@@ -56,6 +57,7 @@ function feedProps(overrides: Partial<FeedViewProps> = {}): FeedViewProps {
     onTypeFilterChange: vi.fn(),
     onRetry: vi.fn(),
     answers: noAnswers,
+    sinceLastVisit: nothingSince,
     now,
     ...overrides,
   };
@@ -137,13 +139,16 @@ describe("N new pill", () => {
 });
 
 describe("announcing new activity", () => {
+  // the New since strip announces a mark in a region of its own, above this one
+  const liveRegion = () => screen.getAllByRole("status").at(-1);
+
   test("the live region is there before anything arrives, then names the pending count", () => {
     const props = feedProps();
     const { rerender } = render(<FeedView {...props} />);
-    const region = screen.getByRole("status");
+    const region = liveRegion();
     expect(region).toHaveTextContent(/^$/);
     rerender(<FeedView {...props} pendingCount={3} />);
-    expect(screen.getByRole("status")).toBe(region);
+    expect(liveRegion()).toBe(region);
     expect(region).toHaveTextContent("3 new entries");
   });
 
@@ -157,7 +162,7 @@ describe("announcing new activity", () => {
         freshIds={new Set(["e0"])}
       />,
     );
-    expect(screen.getByRole("status")).toHaveTextContent("1 new entry");
+    expect(liveRegion()).toHaveTextContent("1 new entry");
   });
 });
 

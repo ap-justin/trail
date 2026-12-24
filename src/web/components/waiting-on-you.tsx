@@ -1,12 +1,16 @@
-import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { ActorAvatar } from "@/components/actor";
 import { AnswerAsk, AnswerNotice, focusIsLost } from "@/components/answer-ask";
 import { RowLink } from "@/components/app-link";
 import { GroupHeading } from "@/components/item-list";
+import { ShowMore } from "@/components/show-more";
 import { TypeIcon, WaitingAsk } from "@/components/status";
 import { KeyText } from "@/components/text";
-import type { WebWaitingOnYouView } from "@/lib/api-types";
+import { Badge } from "@/components/ui/badge";
+import type {
+  WebSinceLastVisitView,
+  WebWaitingOnYouView,
+} from "@/lib/api-types";
 import { paths } from "@/lib/paths";
 import { formatAbsolute, formatWaited, formatWaitedLong } from "@/lib/time";
 import {
@@ -15,6 +19,7 @@ import {
   outcomeOf,
   type SentAnswer,
 } from "@/lib/use-answer-ask";
+import { isNewAsk } from "@/lib/use-since-last-visit";
 import { cn } from "@/lib/utils";
 
 /** Rows shown until Show more, besides any further down that is being answered. */
@@ -54,11 +59,14 @@ function useArrivedKeys(view: WebWaitingOnYouView | undefined) {
  */
 export function WaitingOnYou({
   waitingOnYou,
+  sinceLastVisit,
   answers,
   now,
   className,
 }: {
   waitingOnYou: WebWaitingOnYouView | undefined;
+  /** What the viewer has seen: an ask made after it reads New, none before it loads. */
+  sinceLastVisit?: WebSinceLastVisitView;
   answers: Answers;
   now: Date;
   className?: string;
@@ -148,7 +156,6 @@ export function WaitingOnYou({
     const shown = group.items.filter((item) => open || !folded.has(item.key));
     return shown.length > 0 ? [{ ...group, shown }] : [];
   });
-  const Chevron = open ? ChevronUpIcon : ChevronDownIcon;
   return (
     <section
       ref={sectionRef}
@@ -198,6 +205,7 @@ export function WaitingOnYou({
                 <WaitingRow
                   key={item.key}
                   item={item}
+                  isNew={isNewAsk(sinceLastVisit, item.waitingSince)}
                   answers={{ ...answers, send, onDraft }}
                   fresh={arrived.has(item.key)}
                   now={now}
@@ -208,19 +216,15 @@ export function WaitingOnYou({
         ))}
       </div>
       {folded.size > 0 && (
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls={listId}
-          onClick={() => {
-            setOpen(!open);
+        <ShowMore
+          count={folded.size}
+          open={open}
+          listId={listId}
+          onOpenChange={(next) => {
+            setOpen(next);
             setJustClosed(new Set());
           }}
-          className="mx-4 inline-flex h-11 items-center gap-1 rounded-sm pr-1 font-medium text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring max-lg:focus-visible:-outline-offset-2 lg:mx-2 lg:mt-1 lg:h-7 lg:px-1 lg:focus-visible:outline-offset-2"
-        >
-          {open ? "Show fewer" : `Show ${folded.size} more`}
-          <Chevron aria-hidden="true" className="size-3.5" />
-        </button>
+        />
       )}
     </section>
   );
@@ -258,11 +262,13 @@ function Waited({
  */
 function WaitingRow({
   item,
+  isNew,
   answers,
   fresh,
   now,
 }: {
   item: WaitingItem;
+  isNew: boolean;
   answers: Answers;
   fresh: boolean;
   now: Date;
@@ -291,6 +297,7 @@ function WaitingRow({
           <span aria-hidden="true" className="min-w-0 truncate max-lg:hidden">
             {item.title}
           </span>
+          {isNew && <Badge variant="secondary">New</Badge>}
           <Waited
             iso={item.waitingSince}
             now={now}

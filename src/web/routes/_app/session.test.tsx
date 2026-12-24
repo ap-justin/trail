@@ -10,6 +10,7 @@ import {
   renderApp,
   serveFeed,
   serveInProgress,
+  serveSinceLastVisit,
   serveWaitingOnYou,
   signedInAs,
 } from "@/test/app";
@@ -29,6 +30,7 @@ async function onFeed() {
 function serveNoProjectsFeed() {
   serveInProgress();
   serveWaitingOnYou();
+  serveSinceLastVisit();
   server.use(
     http.get("/api/web/feed", () =>
       HttpResponse.json({
@@ -202,6 +204,7 @@ describe("session", () => {
     serveInProgress();
     serveWaitingOnYou();
     serveWaitingOnYou();
+    serveSinceLastVisit();
     serveFeed();
     const { router, queryClient } = renderApp("/");
     expect(await screen.findByText("No activity yet")).toBeInTheDocument();

@@ -35,6 +35,7 @@ export type {
   WebProjectPageView,
   WebProjectRefView,
   WebProjectView,
+  WebSinceLastVisitView,
   WebStatusCountsView,
   WebStatusUpdatePageView,
   WebStatusUpdateView,

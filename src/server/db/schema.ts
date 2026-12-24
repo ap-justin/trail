@@ -1245,6 +1245,20 @@ export const activityEvent = sqliteTable(
   ],
 );
 
+/** How far each signed-in person has seen the activity log, for the home page's "New since" strip. */
+export const activitySeen = sqliteTable(
+  "activity_seen",
+  {
+    actorId: text("actor_id")
+      .primaryKey()
+      .references(() => actor.id),
+    // 0 when the log was empty
+    seq: integer("seq").notNull(),
+    seenAt: integer("seen_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [check("activity_seen_seq_check", sql`${c(t.seq)} >= 0`)],
+);
+
 export const inboxReasons = [
   "assigned",
   "comment",

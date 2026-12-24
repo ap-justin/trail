@@ -17,6 +17,7 @@ import {
   maya,
   noAnswers,
   notesRead,
+  nothingSince,
   product,
   statusUpdate,
   trail,
@@ -73,6 +74,7 @@ function renderFeed(overrides: Partial<FeedViewProps> = {}) {
       onTypeFilterChange={vi.fn()}
       onRetry={vi.fn()}
       answers={noAnswers}
+      sinceLastVisit={nothingSince}
       now={now}
       {...overrides}
     />,

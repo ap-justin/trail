@@ -951,7 +951,15 @@ const waitingMessage = (productKey: string) => ({
   data: JSON.stringify({ productKey }),
 });
 
-/** The named events up to and including the next `event`: entries and comment lines left out. */
+const progressMessage = (productKey: string) => ({
+  event: "progress",
+  data: JSON.stringify({ productKey }),
+});
+
+/**
+ * The named events up to and including the next `event`: entries and comment lines left out,
+ * and `progress`, which follows most work events, unless it is the one awaited.
+ */
 async function untilNamed(
   stream: Awaited<ReturnType<typeof openStream>>,
   event: string,
@@ -960,8 +968,10 @@ async function untilNamed(
   for (;;) {
     const message = await nextMessage(stream);
     if (message === null) return named;
-    if (message.event !== undefined) named.push(message);
-    if (message.event === event) return named;
+    if (message.event === event) return [...named, message];
+    if (message.event !== undefined && message.event !== "progress") {
+      named.push(message);
+    }
   }
 }
 
@@ -1121,6 +1131,93 @@ test("one work event per product per batch, however many of its events the batch
   expect(await untilWork(stream)).toStrictEqual([workMessage(alpha.key)]);
   // a second alpha event would come before beta's
   expect(await untilWork(stream)).toStrictEqual([workMessage(beta.key)]);
+  await stream.cancel();
+});
+
+test("a progress event, with no id, follows an item finished from open, renamed while done, reopened, and started", async () => {
+  const alpha = addProject("alpha");
+  const key = await todo(alpha.key, "alpha work");
+  const stream = await openStream(await addMember("progress", [alpha.id]));
+  await patchItem(key, { status: "done" });
+  expect(await stream.nextEntry()).toMatchObject({ kind: "status_changed" });
+  expect(await nextMessage(stream)).toStrictEqual(progressMessage(alpha.key));
+  await patchItem(key, { title: "alpha work, renamed" });
+  expect(await nextMessage(stream)).toStrictEqual(progressMessage(alpha.key));
+  await patchItem(key, { status: "open" });
+  expect(await stream.nextEntry()).toMatchObject({ kind: "status_changed" });
+  expect(await nextMessage(stream)).toStrictEqual(progressMessage(alpha.key));
+  await patchItem(key, { status: "in_progress" });
+  expect(await untilNamed(stream, "progress")).toStrictEqual([
+    workMessage(alpha.key),
+    progressMessage(alpha.key),
+  ]);
+  await stream.cancel();
+});
+
+test("a progress event follows a product rename and an import, since either can change what is listed", async () => {
+  const alpha = addProject("alpha");
+  const stream = await openStream(
+    await addMember("progress-product", [alpha.id]),
+  );
+  const renamed = await request("PATCH", `/api/v1/products/${alpha.key}`, {
+    json: { name: "alpha, renamed" },
+  });
+  expect(renamed.status).toBe(200);
+  expect(await untilNamed(stream, "progress")).toContainEqual(
+    progressMessage(alpha.key),
+  );
+  await stream.cancel();
+
+  const importOf = (status: string) =>
+    request("POST", "/api/v1/import", {
+      json: {
+        externalRef: "LIN-PROGRESS",
+        key: "IMPPROG",
+        name: "Imported for progress",
+        issues: [
+          {
+            externalRef: "lin-progress-1",
+            title: "carried over",
+            status,
+            createdAt: "2026-01-02T03:04:05.000Z",
+            comments: [],
+          },
+        ],
+      },
+    });
+  const first = await importOf("Todo");
+  expect(first.status).toBe(200);
+  const { project } = (await first.json()) as { project: { id: string } };
+  const importing = await openStream(
+    await addMember("progress-import", [project.id]),
+  );
+  expect((await importOf("Done")).status).toBe(200);
+  expect(await untilNamed(importing, "progress")).toContainEqual(
+    progressMessage("IMPPROG"),
+  );
+  await importing.cancel();
+});
+
+test("no progress event for a new item, a title edit or a cancel of an open item, a comment, or a product the member can't see", async () => {
+  const alpha = addProject("alpha");
+  const beta = addProject("beta");
+  const hidden = addProject("hidden");
+  const hiddenKey = await todo(hidden.key, "out of sight");
+  const sentinel = await todo(beta.key, "beta work");
+  const stream = await openStream(
+    await addMember("progress-quiet", [alpha.id, beta.id]),
+  );
+  const key = await todo(alpha.key, "alpha work");
+  await patchItem(key, { title: "alpha work, renamed" });
+  await request("POST", `/api/v1/items/${key}/comments`, {
+    json: { body: "just talk" },
+  });
+  await patchItem(key, { status: "canceled" });
+  await patchItem(hiddenKey, { status: "done" });
+  await patchItem(sentinel, { status: "done" });
+  expect(await untilNamed(stream, "progress")).toStrictEqual([
+    progressMessage(beta.key),
+  ]);
   await stream.cancel();
 });
 

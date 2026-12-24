@@ -37,6 +37,7 @@ test("migrate builds every table STRICT on an empty file", () => {
   expect(tables).toEqual([
     { name: "account", strict: 1 },
     { name: "activity_event", strict: 1 },
+    { name: "activity_seen", strict: 1 },
     { name: "actor", strict: 1 },
     { name: "actor_photo", strict: 1 },
     { name: "api_key", strict: 1 },

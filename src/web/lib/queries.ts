@@ -55,6 +55,7 @@ export const keys = {
   feed: (filter: FeedFilter) => ["feed", filter] as const,
   workingNow: ["working-now"] as const,
   waitingOnYou: ["waiting-on-you"] as const,
+  sinceLastVisit: ["since-last-visit"] as const,
   search: (q: string) => ["search", q] as const,
   botAccess: (id: string) => ["bot-access", id] as const,
   people: ["people"] as const,
@@ -286,6 +287,14 @@ export const waitingOnYouQuery = queryOptions({
   refetchOnWindowFocus: false,
 });
 
+/** What was finished and started since the viewer last marked it seen, for the feed. */
+export const sinceLastVisitQuery = queryOptions({
+  queryKey: keys.sinceLastVisit,
+  queryFn: api.sinceLastVisit,
+  // the feed's stream re-reads it on `progress` and `waiting` events
+  refetchOnWindowFocus: false,
+});
+
 // "always": a read made offline fails and can be tried again, rather than waiting out of
 // sight for the connection; it turns off the reread on reconnect, so that is set back on
 const botsNetwork = {
@@ -341,9 +350,9 @@ export function createQueryClient(config: QueryClientConfig = {}) {
   const askedAt = new WeakMap<object, number>();
   const askedAfter = (query: object, earlier: object) =>
     (askedAt.get(query) ?? 0) > (askedAt.get(earlier) ?? 0);
-  // the feed, Working now and waiting-on-you never refetch on focus, so when `/me` grants or
+  // the feed and the strips above it never refetch on focus, so when `/me` grants or
   // takes away a project, this re-reads them: the feed's rows and filter options come from
-  // `/feed`, and no `work` or `waiting` event follows a membership change. A read asked after
+  // `/feed`, and no `work`, `waiting` or `progress` event follows a membership change. A read asked after
   // this `/me` one already follows the access it reports, as the feed's `access` handler asks
   // for them after it
   let projectsSeen: string | undefined;
@@ -366,6 +375,10 @@ export function createQueryClient(config: QueryClientConfig = {}) {
       });
       void client.invalidateQueries({
         queryKey: keys.waitingOnYou,
+        predicate: askedBeforeMe,
+      });
+      void client.invalidateQueries({
+        queryKey: keys.sinceLastVisit,
         predicate: askedBeforeMe,
       });
     }

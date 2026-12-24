@@ -15,6 +15,7 @@ import {
   TypeSelect,
 } from "@/components/filter-select";
 import { MarkdownText } from "@/components/markdown-text";
+import { SinceYourLastVisit } from "@/components/since-last-visit";
 import {
   FeedEmpty,
   FeedError,
@@ -56,6 +57,7 @@ import {
 } from "@/lib/time";
 import type { Answers } from "@/lib/use-answer-ask";
 import { useMinuteClock } from "@/lib/use-minute-clock";
+import type { SinceLastVisit } from "@/lib/use-since-last-visit";
 import { cn } from "@/lib/utils";
 
 export type FeedConnection = "open" | "reconnecting";
@@ -92,6 +94,8 @@ export type FeedViewProps = {
   workingNow?: WebWorkingNowView;
   /** `GET /api/web/waiting-on-you`, above Working now; it hides while undefined, or while `total` is 0 and no answer has a notice up. */
   waitingOnYou?: WebWaitingOnYouView;
+  /** What is new since the viewer last marked it seen, between Waiting on you and Working now. */
+  sinceLastVisit: SinceLastVisit;
   /** The viewer's answers to what waits on them. */
   answers: Answers;
   /** The viewer is a member with no product, so an empty feed is about access, not quiet. */
@@ -164,7 +168,15 @@ export function FeedView(props: FeedViewProps) {
         <div ref={topRef} />
         <WaitingOnYou
           waitingOnYou={props.waitingOnYou}
+          sinceLastVisit={props.sinceLastVisit.view}
           answers={props.answers}
+          now={now}
+          className="pt-3 pb-3 lg:pt-0 lg:pb-5"
+        />
+        <SinceYourLastVisit
+          sinceLastVisit={props.sinceLastVisit}
+          waitingOnYou={props.waitingOnYou}
+          onSeen={() => filtersRef.current?.focus()}
           now={now}
           className="pt-3 pb-3 lg:pt-0 lg:pb-5"
         />
