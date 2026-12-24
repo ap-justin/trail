@@ -3773,6 +3773,7 @@ export const botAccessOwnerRequestSchema = z
       name: z.string(),
       label: actorLabel,
       title: actorTitle,
+      photoUrl,
       keyPrefix: z.string().nullable(),
       currentScope: botAccessScopeViewSchema.nullable(),
     }),
@@ -3799,6 +3800,7 @@ export const botAccessOwnerRequestSchema = z
         id,
         name: actorName,
         title: actorTitle,
+        photoUrl,
       }),
     ),
     invite: serverInviteRef.nullable().meta({
@@ -3869,6 +3871,7 @@ export const serverInviteSchema = z
         actorId: id,
         name: actorName,
         title: actorTitle,
+        photoUrl,
         keyPrefix: z.string(),
         joinedAt: timestamp,
         revokedAt: timestamp.nullable(),

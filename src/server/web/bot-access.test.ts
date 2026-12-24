@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vitest";
 import { project, projectProduct } from "../db/schema.js";
 import { createBot, revokeKey } from "../service/keys.js";
+import { setActorPhoto } from "../service/photos.js";
 import { setProductOwner } from "../service/product-admin.js";
 import { setupTestApp } from "../test-app.js";
+import { PNG } from "../test-images.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: loose JSON bodies for assertions
 type Body = Record<string, any>;
@@ -94,6 +96,7 @@ describe("web /api/web/bot-access routes", () => {
       title: "Team lead",
       label: "lead-private",
     }).actor;
+    const { photoUrl } = setActorPhoto(db, colliding.id, PNG);
     const linked = db
       .insert(project)
       .values({
@@ -155,6 +158,7 @@ describe("web /api/web/bot-access routes", () => {
       id: colliding.id,
       name: "Colliding Bot",
       title: "Team lead",
+      photoUrl,
     });
 
     // No userCode at all -> 422, and the request is still there to decide
@@ -222,7 +226,12 @@ describe("web /api/web/bot-access routes", () => {
         messaging: { mode: "send", peers: "scoped", bots: ["Colliding Bot"] },
       },
       availableBots: expect.arrayContaining([
-        { id: colliding.id, name: "Colliding Bot", title: "Team lead" },
+        {
+          id: colliding.id,
+          name: "Colliding Bot",
+          title: "Team lead",
+          photoUrl,
+        },
       ]),
     });
 
@@ -258,6 +267,7 @@ describe("web /api/web/bot-access routes", () => {
       name: "Labelled Wire Bot",
       label: "labelled-wire",
       title: "Wire Check",
+      photoUrl: null,
       keyPrefix: null,
       currentScope: null,
     });

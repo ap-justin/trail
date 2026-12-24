@@ -294,8 +294,10 @@ function WaitingAskCallout({
       <p id={askId} className="break-words">
         {ask}
       </p>
-      <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
-        <ActorAvatar actor={waitingSetBy} size="xs" />
+      <p className="mt-1 flex gap-x-1.5 text-xs text-muted-foreground">
+        <span className="flex h-lh shrink-0 items-center">
+          <ActorAvatar actor={waitingSetBy} size="xs" />
+        </span>
         <span className="min-w-0 wrap-anywhere">
           Asked by {waitingSetBy.name} ·{" "}
           <time dateTime={waitingSince}>{formatAbsolute(waitingSince)}</time> ·
@@ -367,8 +369,10 @@ function ParkedCallout({ issue }: { issue: WebItemView }) {
         </time>
       </p>
       <p className="break-words">{parkedReason}</p>
-      <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
-        <ActorAvatar actor={parkedBy} size="xs" />
+      <p className="mt-1 flex gap-x-1.5 text-xs text-muted-foreground">
+        <span className="flex h-lh shrink-0 items-center">
+          <ActorAvatar actor={parkedBy} size="xs" />
+        </span>
         <span className="min-w-0 wrap-anywhere">Parked by {parkedBy.name}</span>
       </p>
     </section>
@@ -900,7 +904,7 @@ function changePhrase(
           {strong(entry.to.name)}
         </>
       ) : (
-        "unassigned this issue"
+        `unassigned this ${entry.item.type}`
       );
     case "estimate_changed":
       return entry.to === null ? (

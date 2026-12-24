@@ -26,15 +26,17 @@ export const peers = {
 
 export function BotAvatar({
   name,
+  photoUrl,
   large = false,
 }: {
   name: string;
+  photoUrl: string | null;
   large?: boolean;
 }) {
   return (
     <ActorAvatar
       size={large ? "lg" : "xs"}
-      actor={{ kind: "bot", name, photoUrl: null }}
+      actor={{ kind: "bot", name, photoUrl }}
     />
   );
 }
@@ -157,7 +159,7 @@ function AddBot({
                 value={bot}
                 className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-2 wrap-anywhere data-highlighted:bg-accent lg:min-h-8"
               >
-                <BotAvatar name={bot.name} />
+                <BotAvatar name={bot.name} photoUrl={bot.photoUrl} />
                 <span>
                   {bot.name}
                   {bot.title && (
@@ -256,7 +258,7 @@ export function MessagingEditor({
                 key={bot.id}
                 className="flex min-h-8 flex-wrap items-center gap-2 py-1"
               >
-                <BotAvatar name={bot.name} />
+                <BotAvatar name={bot.name} photoUrl={bot.photoUrl} />
                 <span className="font-medium">{bot.name}</span>
                 {owned.map((p) => (
                   <span className="text-xs text-muted-foreground" key={p.key}>
@@ -289,7 +291,7 @@ export function MessagingEditor({
                 key={bot.id}
                 className="mb-2 flex min-h-11 items-center gap-2 lg:min-h-7"
               >
-                <BotAvatar name={bot.name} />
+                <BotAvatar name={bot.name} photoUrl={bot.photoUrl} />
                 <span className="min-w-0 font-medium">{bot.name}</span>
                 {bot.title && (
                   <span className="min-w-0 text-xs text-muted-foreground">

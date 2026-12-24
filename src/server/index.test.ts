@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { request as httpRequest } from "node:http";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -169,6 +170,40 @@ test("in preview mode the real server answers the sign-in route only for a loopb
   });
   expect(seen.loopback?.status).toBe(200);
   expect(JSON.parse(seen.loopback?.body ?? "{}")).toEqual({ redirectTo: "/" });
+}, 30_000);
+
+/** Whether something accepts a connection at this address and port. */
+function answersAt(host: string, port: number) {
+  return new Promise<boolean>((resolve) => {
+    const socket = connect({ host, port });
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once("error", () => resolve(false));
+  });
+}
+
+test("a boot in preview mode listens on 127.0.0.1 and no other address", async () => {
+  const seen: Record<string, boolean> = {};
+  await boot(
+    { ...valid, TRAIL_PREVIEW_MODE: "1" },
+    "preview-address",
+    async (port) => {
+      seen.ipv4 = await answersAt("127.0.0.1", port);
+      seen.ipv6 = await answersAt("::1", port);
+    },
+  );
+  expect(seen).toEqual({ ipv4: true, ipv6: false });
+}, 30_000);
+
+test("a boot takes the address to listen on from HOST", async () => {
+  const seen: Record<string, boolean> = {};
+  await boot({ ...valid, HOST: "127.0.0.1" }, "host", async (port) => {
+    seen.ipv4 = await answersAt("127.0.0.1", port);
+    seen.ipv6 = await answersAt("::1", port);
+  });
+  expect(seen).toEqual({ ipv4: true, ipv6: false });
 }, 30_000);
 
 test("a boot logs one line that a leftover TRAIL_PREVIEW_PASSWORD is ignored, and still starts", async () => {

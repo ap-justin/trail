@@ -17,4 +17,4 @@ Read .agents/rules/kru.md for Kru seats, skills, MCPs, and verify gates.
 
 **Browser Support:** Baseline Widely available
 
-Hosting: one Fly machine, SQLite on a volume; the server stays a plain Node process reading `DATABASE_PATH` and `PORT`.
+Hosting: one Fly machine, SQLite on a volume; the server stays a plain Node process reading `DATABASE_PATH` and `PORT` (and `HOST`, unset on Fly).

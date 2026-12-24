@@ -510,7 +510,7 @@ function BotRow({
     >
       <div className="flex min-w-0 items-center gap-2 max-lg:contents">
         <span className="flex max-lg:col-start-1 max-lg:row-span-3 max-lg:row-start-1 max-lg:self-start">
-          <BotAvatar name={bot.name} />
+          <BotAvatar name={bot.name} photoUrl={bot.photoUrl} />
         </span>
         <p className="min-w-0 truncate max-lg:col-start-2 max-lg:row-start-1">
           <span

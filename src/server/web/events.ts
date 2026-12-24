@@ -678,6 +678,9 @@ export function eventRoutes(
       }
     };
 
+    // Hono drops a HEAD's body unread, so a stream opened for one would hold its place for good
+    if (c.req.method === "HEAD")
+      return c.body(null, 200, { "content-type": "text/event-stream" });
     const run = streams.admit(member.actor.id, kind);
     if (run === undefined) {
       const which = kind === "feed" ? "live" : "actors-only";

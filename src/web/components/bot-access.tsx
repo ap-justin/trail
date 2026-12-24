@@ -474,7 +474,7 @@ function Approved({
   return (
     <article className="mx-auto grid w-full max-w-140 gap-4 px-4 py-4 wrap-anywhere lg:px-6 lg:py-12">
       <header className="flex gap-3">
-        <BotAvatar name={name} large />
+        <BotAvatar name={name} photoUrl={bot.photoUrl} large />
         <div>
           <SuccessHeading>
             {signup ? "Access approved for" : "Permissions updated for"} {name}
@@ -936,7 +936,7 @@ function Form({
             </header>
           ) : (
             <header className="flex items-start gap-3">
-              <BotAvatar name={bot.name} large />
+              <BotAvatar name={bot.name} photoUrl={bot.photoUrl} large />
               <div>
                 <h2 className="text-lg leading-tight font-semibold lg:text-xl">
                   {signup ? "Approve" : "Update permissions for"} {bot.name}
@@ -1127,7 +1127,7 @@ function Form({
           {!signup && !invite && (
             <Details label="Bot">
               <span className="flex items-center gap-1.5">
-                <BotAvatar name={bot.name} />
+                <BotAvatar name={bot.name} photoUrl={bot.photoUrl} />
                 {bot.name}
               </span>
             </Details>

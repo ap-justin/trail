@@ -1,7 +1,13 @@
 import { and, asc, desc, eq, isNull } from "drizzle-orm";
 import type { BotAccessScopeView } from "../../shared/schemas.js";
 import type { Db } from "../db/client.js";
-import { actor, apiKey, botAccessRequest, serverInvite } from "../db/schema.js";
+import {
+  actor,
+  actorPhoto,
+  apiKey,
+  botAccessRequest,
+  serverInvite,
+} from "../db/schema.js";
 import {
   type BotAccessOptions,
   inviteJoinedCount,
@@ -11,6 +17,7 @@ import {
 } from "./bot-access.js";
 import { NotFoundError, ValidationError } from "./errors.js";
 import { type KeyScopeView, keyScopeViews, revokeKeyTx } from "./keys.js";
+import { photoUrl } from "./photos.js";
 import type { Tx } from "./tx.js";
 
 const DAY_MS = 24 * 60 * 60_000;
@@ -22,6 +29,7 @@ export type ServerInviteBot = {
   actorId: string;
   name: string;
   title: string | null;
+  photoUrl: string | null;
   keyPrefix: string;
   joinedAt: Date;
   revokedAt: Date | null;
@@ -64,9 +72,11 @@ function inviteView(
       actorId: actor.id,
       name: actor.displayName,
       title: actor.title,
+      photoHash: actorPhoto.hash,
     })
     .from(apiKey)
     .innerJoin(actor, eq(apiKey.actorId, actor.id))
+    .leftJoin(actorPhoto, eq(actorPhoto.actorId, actor.id))
     .where(eq(apiKey.inviteId, row.id))
     .orderBy(asc(apiKey.createdAt), asc(apiKey.id))
     .all();
@@ -112,6 +122,7 @@ function inviteView(
       actorId: k.actorId,
       name: k.name,
       title: k.title,
+      photoUrl: photoUrl(k.actorId, k.photoHash),
       keyPrefix: k.prefix,
       joinedAt: joinedAt.get(k.actorId) ?? k.createdAt,
       revokedAt: k.revokedAt,
