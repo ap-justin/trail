@@ -179,25 +179,50 @@ export function wakesOnMessage(
   botId: string,
   listening: (botId: string) => boolean,
 ): boolean {
-  const doorbellId = db
-    .select({ id: actor.doorbellId })
+  const bot = db
+    .select({ id: actor.id, doorbellId: actor.doorbellId })
     .from(actor)
     .where(eq(actor.id, botId))
-    .get()?.id;
-  const hearers = doorbellId ? [botId, doorbellId] : [botId];
-  return (
-    hearers.some(listening) ||
-    db
-      .select()
-      .from(webhookSubscription)
-      .where(
-        and(
-          inArray(webhookSubscription.actorId, hearers),
-          eq(webhookSubscription.kind, "inbox"),
-          isNull(webhookSubscription.pausedAt),
-        ),
-      )
-      .all()
-      .some((sub) => "keyId" in deliveryKey(db, sub, null))
-  );
+    .get();
+  return !!bot && wakingBots(db, [bot], listening).has(botId);
+}
+
+export function wakingBots(
+  db: Db,
+  bots: Pick<typeof actor.$inferSelect, "id" | "doorbellId">[],
+  listening: (botId: string) => boolean,
+): Set<string> {
+  const hearers = ({ id, doorbellId }: (typeof bots)[number]) =>
+    doorbellId ? [id, doorbellId] : [id];
+  const awake = new Set<string>();
+  const pending = new Set<string>();
+  for (const bot of bots) {
+    const ids = hearers(bot);
+    if (ids.some(listening)) {
+      awake.add(bot.id);
+      continue;
+    }
+    for (const id of ids) pending.add(id);
+  }
+  if (pending.size === 0) return awake;
+  const hooks = db
+    .select()
+    .from(webhookSubscription)
+    .where(
+      and(
+        inArray(webhookSubscription.actorId, [...pending]),
+        eq(webhookSubscription.kind, "inbox"),
+        isNull(webhookSubscription.pausedAt),
+      ),
+    )
+    .all();
+  const active = new Set<string>();
+  for (const sub of hooks) {
+    if (!active.has(sub.actorId) && "keyId" in deliveryKey(db, sub, null))
+      active.add(sub.actorId);
+  }
+  for (const bot of bots) {
+    if (hearers(bot).some((id) => active.has(id))) awake.add(bot.id);
+  }
+  return awake;
 }

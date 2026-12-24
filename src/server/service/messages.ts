@@ -22,6 +22,7 @@ import {
   webhookSubscription,
 } from "../db/schema.js";
 import type { EventBus } from "../events/bus.js";
+import { wakesOnMessage } from "./bot-reach.js";
 import {
   ForbiddenError,
   NoReplyWantedError,
@@ -82,6 +83,8 @@ export type Message = {
   readAt: Date | null;
 };
 export type SentMessage = {
+  wakes: boolean;
+  newerMessages: { id: string; preview: string }[];
   message: Message;
   thread: { id: string; messageCount: number };
 };
@@ -293,10 +296,12 @@ const noMessage = (ref: string, field = "message") =>
 export function createMessaging({
   db,
   bus,
+  listening = () => false,
   now,
 }: {
   db: Db;
   bus: EventBus;
+  listening?: (botId: string) => boolean;
   now: () => number;
 }) {
   /** The actor with the id `ref`, else the bot of that name, ignoring the case of A-Z. */
@@ -473,6 +478,27 @@ export function createMessaging({
     }
   }
 
+  function messagesBetween(tx: Tx, parent: Message | undefined, sent: Message) {
+    if (!parent) return [];
+    return tx
+      .select({
+        id: message.id,
+        preview: sql<string>`substr(${message.text}, 1, ${MESSAGE_PREVIEW_CHARS})`,
+      })
+      .from(message)
+      .where(
+        and(
+          eq(message.threadId, sent.threadId),
+          eq(message.senderId, sent.to.id),
+          eq(message.recipientId, sent.from.id),
+          gt(message.seq, parent.seq),
+          lt(message.seq, sent.seq),
+        ),
+      )
+      .orderBy(asc(message.seq))
+      .all();
+  }
+
   function threadSize(tx: Tx, threadId: string): number {
     return (
       tx
@@ -569,6 +595,13 @@ export function createMessaging({
             if (replay !== undefined) {
               // Sends cached before handler names shipped have no handler field.
               replay.message.from.handler ??= null;
+              // Older sends have no wake snapshot. Only the previews can be reconstructed as of the send.
+              replay.wakes ??= wakesOnMessage(db, to.id, listening);
+              replay.newerMessages ??= messagesBetween(
+                tx,
+                parent,
+                replay.message,
+              );
               return { sent: replay, committed: null };
             }
           }
@@ -595,8 +628,11 @@ export function createMessaging({
             .returning()
             .get();
           enqueueInbox(tx, row, at);
+          const sentMessage = ownMessage(tx, caller, id);
           const result: SentMessage = {
-            message: ownMessage(tx, caller, id),
+            wakes: wakesOnMessage(db, to.id, listening),
+            newerMessages: messagesBetween(tx, parent, sentMessage),
+            message: sentMessage,
             thread: {
               id: row.threadId,
               messageCount: threadSize(tx, row.threadId),

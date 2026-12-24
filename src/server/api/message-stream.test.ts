@@ -65,6 +65,46 @@ test("a doorbell hears of a message to a bot that named it, by id and recipient 
   await stream.cancel();
 });
 
+test("send and the bot list reflect a connected message stream, while retries keep the original result", async () => {
+  const sender = addBot("stream-sender");
+  const { key } = sender;
+  const recipient = addBot("stream-recipient");
+  const forwarded = addBot("stream-forwarded");
+  await name(forwarded, recipient.actor.id);
+  const listed = async () => {
+    const res = await request("GET", "/api/v1/bots", { key });
+    const { items } = (await res.json()) as {
+      items: { id: string; wakes: boolean }[];
+    };
+    return [recipient, forwarded, sender].map(
+      ({ actor }) => items.find((bot) => bot.id === actor.id)?.wakes,
+    );
+  };
+  const post = async (id: string) => {
+    const res = await request("POST", "/api/v1/messages", {
+      key,
+      json: { to: recipient.actor.id, text: "Hello" },
+      headers: { "idempotency-key": id },
+    });
+    expect(res.status).toBe(201);
+    return res.json();
+  };
+  const stream = await openStream(recipient.key);
+  const sent = await post("connected");
+  expect(sent).toMatchObject({ wakes: true });
+  expect(sent).not.toHaveProperty("wakeAdvice");
+  expect(await listed()).toEqual([true, true, false]);
+  await stream.cancel();
+  await vi.waitFor(async () =>
+    expect(await listed()).toEqual([false, false, false]),
+  );
+  expect(await post("connected")).toEqual(sent);
+  expect(await post("disconnected")).toMatchObject({
+    wakes: false,
+    wakeAdvice: expect.stringContaining("another way"),
+  });
+});
+
 test("connecting lists what is unread, oldest first, for the bot and those that named it", async () => {
   const [asker, bell] = [addBot("list-asker"), addBot("list-bell")];
   const [opted, stranger] = [addBot("list-opted"), addBot("list-stranger")];

@@ -199,18 +199,33 @@ test("an Idempotency-Key replays the first send", async () => {
   expect((await beta.api("GET", "/messages")).body.items).toHaveLength(1);
 });
 
-test("a send cached before handler names still returns the full sender shape", async () => {
+test("a legacy replay still names the sender and reports only messages between replyTo and the original send", async () => {
   const { alpha, beta } = bots();
   const headers = { "idempotency-key": "legacy-send" };
-  const body = { to: beta.actor.id, text: "Handoff" };
+  const root = await beta.api("POST", "/messages", {
+    to: alpha.actor.id,
+    text: "Ready?",
+  });
+  const update = (text: string) =>
+    beta.api("POST", "/messages", { replyTo: root.body.message.id, text });
+  const parent = await update("Checking");
+  const newer = await update("Hold");
+  const body = { replyTo: parent.body.message.id, text: "Handoff" };
   const first = await alpha.api("POST", "/messages", body, headers);
   expect(first.status).toBe(201);
+  expect(first.body.newerMessages).toEqual([
+    { id: newer.body.message.id, preview: "Hold" },
+  ]);
+  await update("Done");
   const bySender = eq(idempotencyKey.actorId, alpha.actor.id);
   const stored = db.select().from(idempotencyKey).where(bySender).get();
   const response = stored?.response as Body;
   delete response.message.from.handler;
+  delete response.wakes;
+  delete response.newerMessages;
   db.update(idempotencyKey).set({ response }).where(bySender).run();
   const replay = await alpha.api("POST", "/messages", body, headers);
+  expect(replay.body).toEqual(first.body);
   expect(replay.body.message.from).toEqual({
     id: alpha.actor.id,
     name: alpha.actor.displayName,

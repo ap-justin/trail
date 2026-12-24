@@ -1113,11 +1113,16 @@ test("listBots pages every bot oldest first, never a human", () => {
   const ids = all.map((a) => a.id);
   expect(ids.indexOf(first.id)).toBe(0);
   expect(ids.indexOf(labelled.id)).toBe(1);
-  expect(all[1]).toEqual({ ...labelled, photoUrl: null, handler: null });
+  expect(all[1]).toEqual({
+    ...labelled,
+    photoUrl: null,
+    handler: null,
+    wakes: false,
+  });
   expect(ids).toContain(bot.id);
 });
 
-describe("a page of projects or products", () => {
+describe("a page of bots, projects or products", () => {
   /** How many statements `read` prepares on the database connection. */
   function statementsOf(read: () => unknown): number {
     const prepare = vi.spyOn(db.$client, "prepare");
@@ -1128,6 +1133,17 @@ describe("a page of projects or products", () => {
       prepare.mockRestore();
     }
   }
+
+  test("listing bots without inbox hooks checks wake status in one batch", () => {
+    for (let n = 0; n < 20; n++) createBot(db, `batched bot ${n}`);
+    const bots = (limit: number) =>
+      statementsOf(() => {
+        const page = service.listBots(human, { limit });
+        expect(page.items).toHaveLength(limit);
+        expect(page.items[0]?.wakes).toBe(false);
+      });
+    expect(bots(20)).toBe(bots(5));
+  });
 
   test("is read in as many statements for 50 rows as for 5", () => {
     const lead = createBot(db, "batched lead").actor;

@@ -321,6 +321,12 @@ export function toWhoami(row: Whoami, scope: KeyScope): WhoamiView {
   };
 }
 
+function wakeInfo(wakes: boolean) {
+  return wakes
+    ? { wakes }
+    : { wakes, wakeAdvice: "For urgent messages, reach the bot another way." };
+}
+
 export function toBot(row: Bot): BotView {
   return {
     id: row.id,
@@ -329,6 +335,7 @@ export function toBot(row: Bot): BotView {
     photoUrl: row.photoUrl,
     title: row.title,
     handler: row.handler,
+    ...wakeInfo(row.wakes),
   };
 }
 
@@ -388,7 +395,12 @@ export function toMessage(row: Message): MessageView {
 export function toSentMessage(row: SentMessage): SentMessageView {
   return {
     message: toMessage(row.message),
+    newerMessages: row.newerMessages.map(({ id, preview }) => ({
+      id,
+      preview,
+    })),
     thread: { id: row.thread.id, messageCount: row.thread.messageCount },
+    ...wakeInfo(row.wakes),
   };
 }
 

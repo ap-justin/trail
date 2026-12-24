@@ -604,6 +604,8 @@ test("whoami answers the key's bot and list_bots pages every bot with id, name, 
     id: labelled.actor.id,
     name: "mcp whoami",
     label: "agent-mcp",
+    wakes: false,
+    wakeAdvice: expect.stringContaining("another way"),
     photoUrl: null,
     title: null,
     handler: null,
@@ -617,6 +619,8 @@ test("whoami answers the key's bot and list_bots pages every bot with id, name, 
       "name",
       "photoUrl",
       "title",
+      "wakeAdvice",
+      "wakes",
     ]);
   }
 });
