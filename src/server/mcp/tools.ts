@@ -1396,7 +1396,7 @@ export function registerTools(
   register(
     "update_webhook",
     {
-      description: `Change a webhook's url, what it follows (products replaces the whole list of product keys, projects the whole list of project slugs, a product key there being the deprecated alias of products; an activity webhook keeps at least one), or includeOwnEvents (setting it to false drops any queued deliveries of your own events), and resume it if it was paused: an update with no fields still resumes. ${WEBHOOK_SKIP_INBOX} Fields left out stay as they are. To change the secret use rotate_webhook_secret. Needs the read action, except on an inbox webhook. ${ownWebhooks}`,
+      description: `Change a webhook's url, what it follows (products replaces the whole list of product keys, projects the whole list of project slugs, a product key there being the deprecated alias of products; an activity webhook keeps at least one), or includeOwnEvents (setting it to false drops any queued deliveries of your own events, except an item you parked coming back by itself), and resume it if it was paused: an update with no fields still resumes. ${WEBHOOK_SKIP_INBOX} Fields left out stay as they are. To change the secret use rotate_webhook_secret. Needs the read action, except on an inbox webhook. ${ownWebhooks}`,
       inputSchema: () => webhookUpdateSchema.extend({ webhookId }),
       annotations: update,
     },

@@ -45,8 +45,8 @@ const inboxIndexes =
 let db: Db;
 const before: Record<string, object[]> = {};
 
-// a database as it stood before parking: every kind of inbox entry, and a comment
-// that a rebuild of issue would drop
+// a database as it stood before parking: inbox entries unread, read, muted and
+// without a notice, and a comment on an item
 beforeAll(() => {
   db = openDatabase(join(dir, "parked.db"));
   migrate(db, through(34));

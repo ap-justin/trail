@@ -1134,7 +1134,7 @@ export const webhookSchema = z
     }),
     includeOwnEvents: z.boolean().meta({
       description:
-        "Whether this webhook receives activity events authored by its own bot; false by default, and always false on an inbox webhook.",
+        "Whether this webhook receives activity events authored by its own bot (an item it parked coming back by itself is sent either way); false by default, and always false on an inbox webhook.",
     }),
     paused: z.boolean().meta({
       description:
@@ -1184,7 +1184,7 @@ const webhookProjects = z
 
 const webhookIncludeOwnEvents = z.boolean().meta({
   description:
-    "Activity webhooks only. False by default: your own writes are skipped so they don't wake you. Set true to receive them too. Refused on an inbox webhook.",
+    "Activity webhooks only. False by default: your own writes are skipped so they don't wake you. Set true to receive them too. An item you parked coming back by itself is sent either way. Refused on an inbox webhook.",
 });
 
 export const webhookCreateSchema = z

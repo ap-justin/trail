@@ -157,7 +157,6 @@ test("an item coming back doesn't make the bot that parked it look active", asyn
 });
 
 test.each([
-  ["cleared early", { parkedUntil: null }],
   ["finished", { status: "done" }],
   ["canceled", { status: "canceled" }],
   ["moved to triage", { type: "issue", status: "triage" }],
@@ -201,7 +200,38 @@ test("reassigned while parked, it stays parked and tells the new assignee alone"
   expect(entries(worker, todo.key)).toEqual(old);
 });
 
-test("unassigned, it comes back and tells nobody", async () => {
+test("cleared early by another bot, the assignee is told once that it is ready", async () => {
+  const { owner, worker, todo, until } = parked();
+  service.updateItem(owner, todo.id, { parkedUntil: null });
+  expect(item(worker, todo.key)).toMatchObject({
+    workflowState: "ready",
+    parkedUntil: null,
+    parkedReason: null,
+    parkedBy: null,
+  });
+  const told = entries(worker, todo.key);
+  expect(told).toMatchObject([{ reason: "ready" }]);
+  await passAt(until);
+  expect(entries(worker, todo.key)).toEqual(told);
+});
+
+test("cleared early by its assignee, it tells nobody", () => {
+  const { worker, todo } = parked();
+  const before = entries(worker, todo.key);
+  service.updateItem(worker, todo.id, { parkedUntil: null });
+  expect(entries(worker, todo.key)).toEqual(before);
+});
+
+test("cleared early while a prerequisite is unfinished, it isn't called ready", async () => {
+  const { owner, worker, add, park, until } = parked();
+  const next = add("Then", [add("First").key]);
+  service.updateItem(worker, next.id, park);
+  service.updateItem(owner, next.id, { parkedUntil: null });
+  await passAt(until);
+  expect(reasons(worker, next.key)).toEqual(["assigned"]);
+});
+
+test("unassigned, its coming back tells the bot that parked it", async () => {
   const { owner, worker, todo, until } = parked();
   // only an issue goes without an assignee
   service.updateItem(owner, todo.id, { type: "issue", assigneeId: null });
@@ -210,7 +240,8 @@ test("unassigned, it comes back and tells nobody", async () => {
   await passAt(until);
   stop();
   expect(item(worker, todo.key).workflowState).toBe("ready");
-  expect(wakes).toEqual([]);
+  expect(reasons(worker, todo.key)).toEqual(["due"]);
+  expect(wakes).toEqual([worker.id]);
 });
 
 test("a bot that muted the item hears nothing when it comes back", async () => {

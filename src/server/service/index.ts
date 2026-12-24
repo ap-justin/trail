@@ -1056,7 +1056,7 @@ function parkAfter(
     throw new ValidationError(
       next.type === "note"
         ? `${next.key} ${row.type === "note" ? "is" : "becomes"} a note, and a note is never parked: leave parked_until and parked_reason out`
-        : `${next.key} ${row.status === next.status ? "is" : "becomes"} ${next.status}, and only an open or in_progress item can be parked: ${next.status === "triage" ? "accept it with status open to park it" : "send status open with parked_until and parked_reason to reopen it parked"}`,
+        : `${next.key} ${row.status === next.status ? "is" : "becomes"} ${next.status}, and only an open or in_progress item can be parked: ${next.status === "triage" ? "accept it with status open to park it" : "send status open with parked_until and parked_reason to park it"}`,
     );
   }
   const parkedUntil = sent.parkedUntil ?? row.parkedUntil;
@@ -3710,7 +3710,14 @@ export function createService({
       .get() as { type: IssueType };
     return hydrateOne(
       db,
-      { ...NOT_WAITING, ...NOT_PARKED, ...stored, productId: projectId, type },
+      {
+        ...NOT_WAITING,
+        ...NOT_PARKED,
+        ...stored,
+        result: null,
+        productId: projectId,
+        type,
+      },
       actor,
     );
   }

@@ -128,18 +128,18 @@ export const notDue = sql`json_extract(${activityEvent.payload}, '$.due') is not
 
 function targets(
   tx: Tx,
-  { action, payload }: ActivityEvent,
+  { action, actorId, payload }: ActivityEvent,
   issueId: string,
   alsoTell: readonly string[],
 ): Target[] {
-  const { status, waitingOn, assigneeId, body } = payload;
+  const { status, waitingOn, parkedUntil, assigneeId, body } = payload;
   const due = isDue(payload);
   if (
     action !== "comment.created" &&
     !assigneeId &&
     !status &&
     !waitingOn &&
-    !due
+    !parkedUntil
   )
     return [];
   const item = tx.select(fields).from(issue).where(eq(issue.id, issueId)).get();
@@ -151,9 +151,9 @@ function targets(
   }
 
   if (due) {
-    return item.assigneeId
-      ? [{ issueId, botId: item.assigneeId, reason: "due" }]
-      : [];
+    // nobody assigned: the bot that parked it, so that its coming back reaches someone
+    const botId = item.assigneeId ?? actorId;
+    return [{ issueId, botId, reason: "due" }];
   }
 
   const result: Target[] = [];
@@ -179,7 +179,9 @@ function targets(
       .all();
     return result.concat(readyTargets(tx, dependents));
   }
-  if (waitingOn && !assigneeId) return readyTargets(tx, [item]);
+  if ((waitingOn || parkedUntil) && !assigneeId) {
+    return readyTargets(tx, [item]);
+  }
   return result;
 }
 
