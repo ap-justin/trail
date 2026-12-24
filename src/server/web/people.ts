@@ -28,6 +28,7 @@ import {
 } from "../service/errors.js";
 import { clearHandlersOfInvite } from "../service/keys.js";
 import { photoUrl, photoUrlOf } from "../service/photos.js";
+import { productIdsByKey } from "../service/product-keys.js";
 import type { Tx } from "../service/tx.js";
 import { createWebRouter, ownerOnly } from "./env.js";
 
@@ -104,18 +105,14 @@ const noInvite = (invitee: Invitee) =>
 function productIdsOf(tx: Tx, keys: string[]): string[] {
   const wanted = [...new Set(keys.map((k) => k.toUpperCase()))];
   if (wanted.length === 0) return [];
-  const rows = tx
-    .select({ id: product.id, key: product.key })
-    .from(product)
-    .where(inArray(product.key, wanted))
-    .all();
-  const missing = wanted.filter((k) => !rows.some((r) => r.key === k));
+  const found = productIdsByKey(tx, wanted);
+  const missing = wanted.filter((k) => !found.has(k));
   if (missing.length > 0) {
     throw new ValidationError(
       `no product ${missing.join(", ")}: pass the keys of existing products`,
     );
   }
-  return rows.map((r) => r.id);
+  return [...new Set(found.values())];
 }
 
 function setMemberships(tx: Tx, inviteId: number, productIds: string[]) {

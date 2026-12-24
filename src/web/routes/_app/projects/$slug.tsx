@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Navigate, redirect } from "@tanstack/react-router";
-import { AppPage, useChrome } from "@/app/chrome";
+import { AppPage } from "@/app/chrome";
 import { NotFoundPage } from "@/app/not-found-page";
 import { RowsMissing } from "@/app/rows-missing";
 import type { NotesRead } from "@/components/notes";
@@ -22,7 +22,12 @@ import {
   validateItemSearch,
 } from "@/lib/item-search";
 import { loadableAfter, loadableOf } from "@/lib/loadable";
-import { keys, projectItemsQuery, projectNoteCountsQuery } from "@/lib/queries";
+import {
+  keys,
+  productQuery,
+  projectItemsQuery,
+  projectNoteCountsQuery,
+} from "@/lib/queries";
 
 // slugs are lowercase, so a segment with a capital and no lowercase is a product key
 // from before projects: /projects/TRL was the TRL product's page
@@ -79,10 +84,20 @@ function ProjectPage() {
   const { slug } = Route.useParams();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  const { session } = useChrome();
   const project = useQuery({
     queryKey: keys.project(slug),
     queryFn: () => api.project(slug),
+  });
+  // an old product link, /projects/trl, or a ?product= the project has no product by: either
+  // may be a key a product had
+  const asked = isNotFound(project.error)
+    ? slug.toUpperCase()
+    : project.data?.products.every((p) => p.key !== search.product)
+      ? search.product
+      : undefined;
+  const named = useQuery({
+    ...productQuery(asked ?? ""),
+    enabled: asked !== undefined && productKey.test(asked),
   });
   // a product the project doesn't draw from (or the viewer can't see) is All, not a 404
   const product =
@@ -99,7 +114,8 @@ function ProjectPage() {
   const view = search.view ?? "workflow";
   // with ?product=, only the project's own products say whether it applies
   const itemsWaitOnProject = search.product !== undefined;
-  const productSettled = !itemsWaitOnProject || project.data !== undefined;
+  const productSettled =
+    !itemsWaitOnProject || (project.data !== undefined && !named.isLoading);
   // the items and notes are the list's alone
   const listReads = view === "list" && productSettled;
   const items = useQuery({
@@ -158,18 +174,26 @@ function ProjectPage() {
   });
 
   if (isNotFound(project.error)) {
-    // an old lowercase product link, /projects/trl: only a product the viewer sees is one,
-    // so a hidden product reads exactly as an unknown slug
-    const key = slug.toUpperCase();
-    return session.products.some((p) => p.key === key) ? (
+    if (named.isLoading) return null;
+    return named.data ? (
       <Navigate
         to="/products/$key"
-        params={{ key }}
+        params={{ key: named.data.key }}
         search={{ status: search.status, type: search.type }}
         replace
       />
     ) : (
       <NotFoundPage />
+    );
+  }
+  if (named.data && named.data.key !== asked) {
+    return (
+      <Navigate
+        to="/projects/$slug"
+        params={{ slug }}
+        search={{ ...search, product: named.data.key }}
+        replace
+      />
     );
   }
   return (

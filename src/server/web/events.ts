@@ -356,9 +356,6 @@ function productsMovingWaits(
           .all()
           .map((r) => r.id),
   );
-  // the home section shows each item's product by name
-  const isRename = (e: ActivityEvent) =>
-    (e.payload as Record<string, unknown>).name !== undefined;
   const renamed = candidates.filter(
     (e) => e.action === "product.updated" && isRename(e),
   );
@@ -399,6 +396,10 @@ function productsMovingWaits(
   ];
 }
 
+/** Whether a product.updated changes the name or key the lists show it by. */
+const isRename = ({ payload }: ActivityEvent) =>
+  payload.name !== undefined || payload.key !== undefined;
+
 /**
  * The distinct product ids, in order, of the events that can change what
  * /since-last-visit shows among those a viewer of `visible` products sees: any
@@ -438,7 +439,7 @@ function productsMovingProgress(
       case "product.imported":
         return true;
       case "product.updated":
-        return e.payload.name !== undefined;
+        return isRename(e);
       case "issue.updated": {
         const { status } = e.payload as IssueChanges;
         return (

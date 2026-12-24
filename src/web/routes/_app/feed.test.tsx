@@ -18,6 +18,7 @@ import {
   commentEntry,
   humanUi,
   issue,
+  productDetail,
   statusEntry,
 } from "@/test/fixtures";
 import { server } from "@/test/server";
@@ -896,6 +897,25 @@ describe("filters in the URL", () => {
     );
   });
 
+  test("?product= by a key the product had before a rename becomes the one it has", async () => {
+    signedInAs("member");
+    serveNeutralFeed();
+    server.use(
+      http.get("/api/web/products/OLD", () =>
+        HttpResponse.json(productDetail(atlas)),
+      ),
+    );
+    const { router } = renderApp("/?product=OLD&type=todo");
+    await waitFor(() =>
+      expect(router.state.location.search).toEqual({
+        product: "ATL",
+        type: "todo",
+      }),
+    );
+    expect(router.history.length).toBe(1);
+    await waitFor(() => expect(rowFor("e2")).not.toBeNull());
+  });
+
   test("a link with ?type=note reads and streams the feed by notes, and shows Notes chosen", async () => {
     signedInAs("member");
     const asked = serveNeutralFeed();
@@ -911,6 +931,7 @@ describe("filters in the URL", () => {
   test("an all-digit ?project= and ?product= read and stream the feed as text", async () => {
     signedInAs("member");
     const asked = serveNeutralFeed();
+    server.use(http.get("/api/web/products/42", notFound));
     renderApp("/?project=2026&product=42");
     await waitFor(() => expect(rowFor("e2")).not.toBeNull());
     expect(asked[0]?.get("project")).toBe("2026");
@@ -932,6 +953,7 @@ describe("filters in the URL", () => {
   test("a ?product= in exponent form reads as the number the router made of it", async () => {
     signedInAs("member");
     const asked = serveNeutralFeed();
+    server.use(http.get("/api/web/products/100000", notFound));
     renderApp("/?product=1E5");
     await waitFor(() => expect(rowFor("e2")).not.toBeNull());
     expect(asked[0]?.get("product")).toBe("100000");

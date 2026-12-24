@@ -1140,6 +1140,31 @@ describe("links", () => {
     expect(statuses).toEqual(["in_progress"]);
   });
 
+  test("a key the product had before a rename is its page at its key, in place, filters and all", async () => {
+    signedInAs("member");
+    serveProduct();
+    server.use(
+      http.get("/api/web/products/OLD", () =>
+        HttpResponse.json(productDetail()),
+      ),
+      http.get("/api/web/products/OLD/items", () =>
+        HttpResponse.json(issueList([issueRow()])),
+      ),
+      http.get("/api/web/products/OLD/status-updates", () =>
+        HttpResponse.json({ items: [], nextCursor: null }),
+      ),
+    );
+    const { router } = renderApp("/products/old?status=in_progress");
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/products/TRL"),
+    );
+    expect(router.state.location.search).toEqual({ status: "in_progress" });
+    expect(router.history.length).toBe(1);
+    expect(
+      await screen.findAllByText("Human UI: feed, projects, issue page"),
+    ).not.toHaveLength(0);
+  });
+
   test("an issue row's link is described by its meta line", async () => {
     signedInAs("member");
     serveProduct();

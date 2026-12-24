@@ -72,6 +72,36 @@ test("finds an item by its key and a product by its key", async () => {
   expect(hiddenKey.body).toEqual({ items: [], products: [], projects: [] });
 });
 
+test("finds a renamed product and its item by the key it had, and nothing by a hidden one's", async () => {
+  const renamed = addProject("Before");
+  const secret = addProject("Before, hidden");
+  const viewer = await addMember("rename-searcher", [renamed.id]);
+  for (const p of [renamed, secret]) {
+    await file(p.id, "Keep");
+    await request("PATCH", `/api/v1/products/${p.key}`, {
+      json: { key: `${p.key}N` },
+    });
+  }
+  const found = async (q: string) =>
+    (
+      await request("GET", `/api/web/search?q=${q}`, {
+        key: null,
+        cookie: viewer,
+      })
+    ).json() as Promise<Body>;
+  expect((await found(`${renamed.key}-1`)).items).toMatchObject([
+    { key: `${renamed.key}N-1`, title: "Keep" },
+  ]);
+  expect((await found(renamed.key)).products).toEqual([
+    { key: `${renamed.key}N`, name: "Before" },
+  ]);
+  expect(await found(secret.key)).toEqual({
+    items: [],
+    products: [],
+    projects: [],
+  });
+});
+
 test("an empty query is a 422", async () => {
   expect((await search(" ")).status).toBe(422);
 });

@@ -575,6 +575,26 @@ export const product = sqliteTable(
   ],
 );
 
+// The keys a product had before it was renamed. Each still names it, so no
+// other product takes one as its key and no project as its slug.
+export const productKeyAlias = sqliteTable(
+  "product_key_alias",
+  {
+    key: text("key").primaryKey().notNull(),
+    productId: text("product_id")
+      .notNull()
+      .references(() => product.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("product_key_alias_product_idx").on(t.productId),
+    check(
+      "product_key_alias_key_check",
+      sql`length(${c(t.key)}) between 2 and 10 and ${c(t.key)} not glob '*[^A-Z0-9]*'`,
+    ),
+  ],
+);
+
 // The products a key may touch. A key with rows in neither api_key_product nor
 // api_key_project is unrestricted; a key with rows in either is limited to the
 // union of what they reach.

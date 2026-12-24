@@ -12,11 +12,17 @@ import {
 import { NotFoundError } from "../service/errors.js";
 import type { ActingActor } from "../service/index.js";
 import { photoUrl } from "../service/photos.js";
+import { productIdsByKey } from "../service/product-keys.js";
 import type { Member } from "./env.js";
 
-/** The visible product with this key, in any case; a hidden one is the same 404 as a missing one. */
-export function visibleProduct(member: Member, key: string): VisibleProduct {
-  const found = member.products.find((p) => p.key === key.toUpperCase());
+/** The visible product this key names, in any case; a hidden one is the same 404 as a missing one. */
+export function visibleProduct(
+  db: Db,
+  member: Member,
+  key: string,
+): VisibleProduct {
+  const ids = [...productIdsByKey(db, [key]).values()];
+  const found = member.products.find((p) => ids.includes(p.id));
   if (!found) throw new NotFoundError(`no product ${key}`);
   return found;
 }

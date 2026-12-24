@@ -40,6 +40,7 @@ import {
   noteStatuses,
   type ProjectHealth,
   product,
+  productKeyAlias,
   productStatusUpdate,
   project,
   projectItem,
@@ -114,6 +115,7 @@ import {
 } from "./paging.js";
 import { clearActorPhoto, photoUrl, setActorPhoto } from "./photos.js";
 import { forStep, type PlanStep, planSteps } from "./plan.js";
+import { formerKeys, productKeyed } from "./product-keys.js";
 import {
   type ProjectProgress,
   progressItems,
@@ -412,6 +414,8 @@ export type ProductPatch = {
   /** a bot's id or name; null leaves the product without an owner */
   owner?: string | null;
   kind?: ProductKind;
+  /** the key it leaves keeps naming it */
+  key?: string;
 };
 /** An item to create. `product` takes the product's key or id. */
 export type ItemInput = {
@@ -1287,7 +1291,7 @@ export function createService({
         .from(product)
         .where(
           and(
-            eq(product.key, ref.trim().toUpperCase()),
+            productKeyed(db, ref),
             productsNamed(db, reachFor(actor), product.id),
           ),
         )
@@ -1765,7 +1769,7 @@ export function createService({
       tx
         .select()
         .from(product)
-        .where(and(eq(product.key, ref.trim().toUpperCase()), visible))
+        .where(and(productKeyed(tx, ref), visible))
         .get();
     if (!found) throw missing(ref);
     return found;
@@ -1872,7 +1876,7 @@ export function createService({
         .innerJoin(product, eq(product.id, issue.productId))
         .where(
           and(
-            eq(product.key, (match[1] as string).toUpperCase()),
+            productKeyed(tx, match[1] as string),
             eq(issue.number, Number(match[2])),
             visible,
           ),
@@ -3115,19 +3119,21 @@ export function createService({
   /**
    * The numbers of the issues an import creates, by externalRef. One whose
    * sourceKey, or with none its externalRef, is in the product's own key form
-   * (ABC-187) keeps that number, so its key still resolves; the product's
-   * sequence moves up to the highest kept, then numbers the rest after it by
-   * (createdAt, externalRef), whatever the payload order. One whose number
-   * another issue already holds is numbered with the rest and listed in
-   * `renumbered` with its new key; its source key is the holder's key, which
-   * `resolveIssueRow` matches first, so it resolves to the holder.
+   * (ABC-187), under its key now or an earlier one, keeps that number, so its
+   * key still resolves; the product's sequence moves up to the highest kept,
+   * then numbers the rest after it by (createdAt, externalRef), whatever the
+   * payload order. One whose number another issue already holds is numbered
+   * with the rest and listed in `renumbered` with its new key; its source key
+   * is the holder's key, which `resolveIssueRow` matches first, so it resolves
+   * to the holder.
    */
   function importNumbers(
     tx: Tx,
     target: Product,
     rows: NormalIssue[],
   ): { numbers: Map<string, number>; renumbered: Renumbered[] } {
-    const ownKey = new RegExp(`^${target.key}-([1-9]\\d*)$`);
+    const keys = [target.key, ...formerKeys(tx, target.id)];
+    const ownKey = new RegExp(`^(?:${keys.join("|")})-([1-9]\\d*)$`);
     const numbers = new Map<string, number>();
     const keptBy = new Map<number, string>();
     const sequenced: NormalIssue[] = [];
@@ -3213,11 +3219,7 @@ export function createService({
       );
     }
     if (!existing) {
-      const taken = tx
-        .select()
-        .from(product)
-        .where(eq(product.key, input.key))
-        .get();
+      const taken = productKeyedAs(tx, input.key);
       if (taken) {
         throw new ConflictError(
           `product key ${input.key} is taken by ${taken.kind} ${taken.id} ("${taken.name}", externalRef ${taken.externalRef ?? "none"}): send another key for ${input.externalRef}`,
@@ -3247,9 +3249,9 @@ export function createService({
       (owner, key) =>
         `${key} is owned by ${owner}, so only ${owner} imports into it: ask ${owner} to run this import, or file the work as issues with file_issue (POST /items with type issue), and ${owner} accepts them from triage`,
     );
-    if (existing.key !== input.key) {
+    if (productKeyedAs(tx, input.key)?.id !== existing.id) {
       throw new ConflictError(
-        `product ${input.externalRef} was imported with key ${existing.key}: send key ${existing.key}, since a product's key never changes`,
+        `product ${input.externalRef} has key ${existing.key}: send key ${existing.key}, since an import doesn't rename a product (update_product does)`,
       );
     }
     const changed = changedFields(existing, {
@@ -4188,13 +4190,20 @@ export function createService({
     );
   }
 
-  /** The product whose key is `slug` in upper case: refs match keys in any case, so a slug never may. */
-  function productKeyedAs(tx: Tx, slug: string): Product | undefined {
-    return tx
-      .select()
-      .from(product)
-      .where(eq(product.key, slug.toUpperCase()))
-      .get();
+  /** The product that has or had this key, in any case: no other product takes it, nor a project as its slug. */
+  function productKeyedAs(tx: Tx, key: string): Product | undefined {
+    return tx.select().from(product).where(productKeyed(tx, key)).get();
+  }
+
+  /** Refuses a key that another product than `own` has or had, or that is a project's slug. */
+  function requireKeyFree(tx: Tx, key: string, own?: Product): void {
+    const taken = productKeyedAs(tx, key);
+    if (taken && taken.id !== own?.id) {
+      throw new ConflictError(
+        `product key ${key} is taken by ${taken.kind} "${taken.name}": choose another key`,
+      );
+    }
+    requireKeyNoSlug(tx, key);
   }
 
   /** Refuses a new product's key that is a project's slug in another case. */
@@ -4342,17 +4351,7 @@ export function createService({
       "id" | "createdBy" | "createdAt" | "updatedAt" | "issueSeq"
     > & { key: string; kind: ProductKind },
   ): Write<Product> {
-    const taken = tx
-      .select()
-      .from(product)
-      .where(eq(product.key, fields.key))
-      .get();
-    if (taken) {
-      throw new ConflictError(
-        `product key ${fields.key} is taken by ${taken.kind} "${taken.name}": choose another key`,
-      );
-    }
-    requireKeyNoSlug(tx, fields.key);
+    requireKeyFree(tx, fields.key);
     if (fields.externalRef != null) {
       const twin = tx
         .select()
@@ -4600,7 +4599,8 @@ export function createService({
      * A patch that changes nothing writes nothing and emits no event. The
      * owner changes `OWNER_EDITS` without the admin action, which everything
      * else needs. A product's owner changes only when it has none or the
-     * caller is it.
+     * caller is it. A key it leaves becomes its alias, and one it takes back
+     * stops being one.
      */
     updateProduct(
       actor: ActingActor,
@@ -4620,6 +4620,7 @@ export function createService({
             patch.name === undefined ? undefined : nonBlank(patch.name, "name"),
           description: patch.description,
           kind: patch.kind,
+          key: patch.key === undefined ? undefined : validProductKey(patch.key),
           ...productFields(tx, patch),
         };
         // the CLI's products set-owner (service/product-admin.ts) reassigns without this check
@@ -4635,6 +4636,15 @@ export function createService({
         const changes = changesOf(current, next);
         if (isEmpty(changes)) {
           return { result: productView(tx, current), event: null };
+        }
+        if (next.key !== undefined && next.key !== current.key) {
+          requireKeyFree(tx, next.key, current);
+          tx.delete(productKeyAlias)
+            .where(eq(productKeyAlias.key, next.key))
+            .run();
+          tx.insert(productKeyAlias)
+            .values({ key: current.key, productId: current.id })
+            .run();
         }
         const updated = tx
           .update(product)
@@ -5841,7 +5851,7 @@ export function createService({
               slug === undefined ? undefined : productKeyedAs(tx, slug);
             if (keyed) {
               throw new ConflictError(
-                `slug ${slug} is the key of product ${keyed.key}, and a project's slug never matches a product's key: pick another slug, or leave slug out to derive a free one from the name`,
+                `slug ${slug} is the key of product ${slug?.toUpperCase()}, and a project's slug never matches a product's key: pick another slug, or leave slug out to derive a free one from the name`,
               );
             }
             const created = tx

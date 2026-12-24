@@ -10,6 +10,7 @@ import {
   issueRow,
   noteRow,
   openBot,
+  productDetail,
   projectDetail,
   projectItems,
   statusUpdate,
@@ -185,11 +186,33 @@ describe("project page", () => {
   test("a product the project doesn't draw from, or an unknown type or status, is All", async () => {
     signedInAs("member");
     const asked = serveProject();
+    server.use(http.get("/api/web/products/SEC", notFound));
     renderApp(
       "/projects/human-ui?view=list&product=SEC&type=epic&status=triage",
     );
     await screen.findAllByText(todoRow().title);
     expect(asked).toEqual(["product=null type=null status=null"]);
+  });
+
+  test("?product= by a key the product had before a rename becomes the one it has", async () => {
+    signedInAs("member");
+    const asked = serveProject();
+    server.use(
+      http.get("/api/web/products/OLD", () =>
+        HttpResponse.json(productDetail()),
+      ),
+    );
+    const { router } = renderApp(
+      "/projects/human-ui?view=list&product=OLD&status=open",
+    );
+    await screen.findAllByText(todoRow().title);
+    expect(router.state.location.search).toEqual({
+      view: "list",
+      product: "TRL",
+      status: "open",
+    });
+    expect(router.history.length).toBe(1);
+    expect(asked).toEqual(["product=TRL type=null status=open"]);
   });
 
   test("clicking a tab keeps the product in the URL and asks for both", async () => {
@@ -1229,7 +1252,9 @@ describe("old product links", () => {
       http.get("/api/web/projects/trl", notFound),
       http.get("/api/web/projects/trl/items", notFound),
       http.get("/api/web/projects/trl/status-updates", notFound),
-      http.get("/api/web/products/TRL", notFound),
+      http.get("/api/web/products/TRL", () =>
+        HttpResponse.json(productDetail()),
+      ),
       http.get("/api/web/products/TRL/items", notFound),
       http.get("/api/web/products/TRL/status-updates", notFound),
     );
@@ -1244,7 +1269,7 @@ describe("old product links", () => {
       type: "todo",
     });
     expect(router.history.length).toBe(1);
-    await screen.findByRole("heading", { name: "Page not found", level: 1 });
+    await screen.findAllByRole("heading", { name: /trail TRL$/ });
   });
 
   test("a project named like a product is the project", async () => {
@@ -1275,6 +1300,7 @@ describe("not found", () => {
       http.get("/api/web/projects/:slug", notFound),
       http.get("/api/web/projects/:slug/items", notFound),
       http.get("/api/web/projects/:slug/status-updates", notFound),
+      http.get("/api/web/products/:key", notFound),
     );
     renderApp(path);
     await screen.findByRole("heading", { name: "Page not found", level: 1 });

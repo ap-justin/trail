@@ -3,6 +3,7 @@ import type { Db } from "../db/client.js";
 import { actor, product } from "../db/schema.js";
 import { ConflictError, NotFoundError } from "./errors.js";
 import { type Actor, botByRef } from "./keys.js";
+import { productKeyed } from "./product-keys.js";
 import type { Tx } from "./tx.js";
 import { validRepoUrl } from "./validate.js";
 
@@ -12,11 +13,7 @@ export type ProductChange = { key: string; from: string | null; to: string };
 type ProductRow = typeof product.$inferSelect;
 
 function productByKey(tx: Tx, key: string): ProductRow {
-  const found = tx
-    .select()
-    .from(product)
-    .where(eq(product.key, key.trim().toUpperCase()))
-    .get();
+  const found = tx.select().from(product).where(productKeyed(tx, key)).get();
   if (!found) {
     throw new NotFoundError(
       `no product ${key}: \`trail products owners\` lists every product's key`,

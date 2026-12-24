@@ -1499,7 +1499,7 @@ const productFields = {
   name,
   key: productKey.meta({
     description:
-      "2 to 10 letters A-Z or digits, unique across products and never a project's slug in any case (a 409); lowercase is stored uppercased. Its items' keys are this, a dash and their number: TRL-12. Never changes.",
+      "2 to 10 letters A-Z or digits, unique across products and never a project's slug in any case (a 409); lowercase is stored uppercased. Its items' keys are this, a dash and their number: TRL-12. Only update_product (PATCH /products/{key}) changes it.",
     example: "TRL",
   }),
   description: text.optional(),
@@ -1544,6 +1544,10 @@ export const productUpdateSchema = z
     kind: productKindSchema.optional().meta({
       description:
         "product or team (a team is a space a bot keeps for its own work; create_team makes one); only this call changes it, with the admin action.",
+    }),
+    key: productKey.optional().meta({
+      description:
+        "The product's new key, by the rules create_product has. Its items keep their numbers and take the new key (TRL-12 becomes ATL-12), and every key it had keeps working wherever a key is read. Needs the admin action.",
     }),
   })
   .openapi("ProductUpdate");

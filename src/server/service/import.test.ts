@@ -587,7 +587,7 @@ test("a payload listing an externalRef twice in one scope is refused, naming it"
   );
 });
 
-test("a new project whose key another project holds is a conflict; a project's key never changes", () => {
+test("a new project whose key another project holds is a conflict, and a re-run under another key renames nothing", () => {
   const holder = linearProject();
   service.importProject(bot, holder);
   refused(
@@ -596,8 +596,20 @@ test("a new project whose key another project holds is a conflict; a project's k
   );
   refused(
     { ...holder, key: projectKey() },
-    `product ${holder.externalRef} was imported with key ${holder.key}: send key ${holder.key}`,
+    `product ${holder.externalRef} has key ${holder.key}: send key ${holder.key}`,
   );
+});
+
+test("a re-run after a rename takes the old key or the new one, and keeps the new one", () => {
+  const payload = linearProject();
+  const { product } = service.importProject(bot, payload);
+  const key = projectKey();
+  service.updateProduct(bot, product.key, { key });
+  for (const sent of [payload.key, key]) {
+    const again = service.importProject(bot, { ...payload, key: sent });
+    expect(again.product).toMatchObject({ id: product.id, key });
+    expect(again.created).toEqual(zero);
+  }
 });
 
 const todo = (externalRef: string, createdAt = "2026-02-01T00:00:00.000Z") =>

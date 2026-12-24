@@ -22,6 +22,7 @@ import {
 } from "../db/schema.js";
 import { ConflictError, NotFoundError, ValidationError } from "./errors.js";
 import { clearActorPhoto, photoUrlOf, setActorPhoto } from "./photos.js";
+import { productIdsByKey } from "./product-keys.js";
 import type { Tx } from "./tx.js";
 import { validBotTitle } from "./validate.js";
 
@@ -182,12 +183,8 @@ function productIdsOf(
     );
   }
   const wanted = [...new Set(keys.map((k) => k.trim().toUpperCase()))];
-  const found = tx
-    .select({ id: product.id, key: product.key })
-    .from(product)
-    .where(inArray(product.key, wanted))
-    .all();
-  const unknown = wanted.filter((k) => !found.some((p) => p.key === k));
+  const found = productIdsByKey(tx, wanted);
+  const unknown = wanted.filter((k) => !found.has(k));
   if (unknown.length > 0) {
     if (!listExisting) {
       throw new ValidationError(
@@ -208,7 +205,7 @@ function productIdsOf(
       }`,
     );
   }
-  return found.map((p) => p.id);
+  return [...new Set(found.values())];
 }
 
 /**
@@ -1251,13 +1248,13 @@ export function editKeyScope(
       const addProjects = edit.addProjects?.length
         ? (projectIdsOf(tx, edit.addProjects) as string[])
         : [];
-      const productKeys = (edit.removeProducts ?? []).map((k) =>
-        k.trim().toUpperCase(),
+      const removed = new Set(
+        productIdsByKey(tx, edit.removeProducts ?? []).values(),
       );
       const slugs = (edit.removeProjects ?? []).map((s) => s.trim());
       const products = new Set(
         (current.products ?? [])
-          .filter((p) => !productKeys.includes(p.key))
+          .filter((p) => !removed.has(p.id))
           .map((p) => p.id),
       );
       const projects = new Set(

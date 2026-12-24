@@ -74,7 +74,7 @@ export function feedFilters(
   const product =
     query.product === undefined
       ? undefined
-      : visibleProduct(member, query.product);
+      : visibleProduct(db, member, query.product);
   const group =
     query.project === undefined
       ? undefined

@@ -5,12 +5,12 @@ import {
   activityEvent,
   comment,
   issue,
-  product,
   project,
   projectItem,
   projectProduct,
 } from "../db/schema.js";
 import { NotFoundError } from "./errors.js";
+import { productIdsByKey } from "./product-keys.js";
 
 /**
  * What a caller reaches, by id; null is everything. A person reaches their
@@ -232,30 +232,40 @@ type Named = {
 export const namesItems = (payload: Record<string, unknown>) =>
   itemKeyFields.some(([keys]) => payload[keys] !== undefined);
 
-/** The items of `keys` that `reach` covers. */
+/** Those of `keys` whose item `reach` covers. */
 function reachedKeys(
   db: Db,
   reach: Reach,
   keys: readonly string[],
 ): Set<string> {
   if (keys.length === 0) return new Set();
-  const parts = keys.flatMap(splitItemKey);
+  const parts = keys.flatMap((key) =>
+    splitItemKey(key).map((part) => ({ ...part, key })),
+  );
+  const ids = productIdsByKey(
+    db,
+    parts.map((p) => p.product),
+  );
   // keys × numbers over-fetches pairs nobody named, which match no key asked about. Kept as
-  // two lists so product.key and issue_product_number_unique serve the lookup
-  return new Set(
+  // two lists so issue_product_number_unique serves the lookup
+  const reached = new Set(
     db
-      .select({ key: product.key, number: issue.number })
-      .from(product)
-      .innerJoin(issue, eq(issue.productId, product.id))
+      .select({ productId: issue.productId, number: issue.number })
+      .from(issue)
       .where(
         and(
-          inArray(product.key, [...new Set(parts.map((p) => p.product))]),
+          inArray(issue.productId, [...new Set(ids.values())]),
           inArray(issue.number, [...new Set(parts.map((p) => p.number))]),
           itemsReached(db, reach, issue.id, issue.productId),
         ),
       )
       .all()
-      .map((r) => `${r.key}-${r.number}`),
+      .map((r) => `${r.productId}-${r.number}`),
+  );
+  return new Set(
+    parts
+      .filter((p) => reached.has(`${ids.get(p.product)}-${p.number}`))
+      .map((p) => p.key),
   );
 }
 

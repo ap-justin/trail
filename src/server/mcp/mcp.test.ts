@@ -215,6 +215,34 @@ test("product tools create, get, list and update as the key's bot; a retried cre
   });
 });
 
+test("after update_product changes a key, the old product and item keys work in every tool that takes one", async () => {
+  const client = await connect(bot.key);
+  await call(client, "create_product", { key: "MCO", name: "old name" });
+  await call(client, "add_todo", { product: "MCO", title: "first" });
+  expect(
+    await call(client, "update_product", { product: "MCO", key: "mcn" }),
+  ).toMatchObject({ key: "MCN" });
+
+  expect(await call(client, "get_product", { product: "mco" })).toMatchObject({
+    key: "MCN",
+  });
+  expect(await call(client, "get_item", { item: "mco-1" })).toMatchObject({
+    key: "MCN-1",
+  });
+  const second = await call(client, "add_todo", {
+    product: "MCO",
+    title: "second",
+    dependsOn: ["MCO-1"],
+  });
+  expect(second).toMatchObject({ key: "MCN-2" });
+  await call(client, "update_item", { item: "MCO-2", priority: 1 });
+  await call(client, "add_comment", { item: "MCO-2", body: "by the old key" });
+  const listed = await call(client, "list_items", { product: "MCO" });
+  expect(listed.items.map((i: Body) => i.key)).toEqual(["MCN-2", "MCN-1"]);
+  const activity = await call(client, "list_activity", { product: "MCO" });
+  expect(activity.items.length).toBeGreaterThan(0);
+});
+
 test("update_product refuses a repoUrl that is not a GitHub repository and an owner that is no bot", async () => {
   const client = await connect(bot.key);
   await call(client, "create_product", { key: "MCG", name: "repo" });

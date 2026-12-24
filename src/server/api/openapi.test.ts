@@ -131,7 +131,9 @@ test("the spec lists the error statuses each operation can return", async () => 
     "PUT /me/title": write("200"),
     "PATCH /items/{key}": withForbidden(withNotFound(write("200"))),
     "PATCH /issues/{id}": withForbidden(withNotFound(write("200"))),
-    "PATCH /products/{key}": withForbidden(withNotFound(write("200"))),
+    "PATCH /products/{key}": withConflict(
+      withForbidden(withNotFound(write("200"))),
+    ),
     "PATCH /projects/{ref}": withForbidden(withNotFound(write("200"))),
     "POST /import": withConflict(withForbidden(write("200"))),
     "POST /items": created,
