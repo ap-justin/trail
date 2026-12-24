@@ -205,7 +205,7 @@ test("a closed pull request is fetched again and can reopen; a merged one is not
   const { pr, key } = await refreshedItem("closed");
   const stateAfter = async (body: unknown) => {
     answer(pr, body);
-    clock += 11 * MINUTE;
+    clock += 61 * MINUTE;
     await linksOf(key);
     await pullRequests.tick();
     return (await linksOf(key))[0]?.pr;
@@ -224,6 +224,18 @@ test("a closed pull request is fetched again and can reopen; a merged one is not
 test("the state is refreshed once it is over 10 minutes old, not before", async () => {
   const { pr, key } = await refreshedItem("open");
   clock += 10 * MINUTE;
+  await linksOf(key);
+  await pullRequests.tick();
+  expect(sentFor(pr)).toHaveLength(1);
+  clock += 1;
+  await linksOf(key);
+  await pullRequests.tick();
+  expect(sentFor(pr)).toHaveLength(2);
+});
+
+test("a closed pull request is refreshed once it is over an hour old, not before", async () => {
+  const { pr, key } = await refreshedItem("closed");
+  clock += 60 * MINUTE;
   await linksOf(key);
   await pullRequests.tick();
   expect(sentFor(pr)).toHaveLength(1);
@@ -675,7 +687,7 @@ test("without a token, a 401 fails its own pull request only", async () => {
   db.$client.close();
 });
 
-test("the most recently read pull request is fetched first", async () => {
+test("of two never fetched, the most recently read pull request is fetched first", async () => {
   const calls: string[] = [];
   const { db, states } = isolated(async (input) => {
     calls.push(String(input));
