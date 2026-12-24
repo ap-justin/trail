@@ -41,34 +41,26 @@ async function send(from: { key: string }, to: string, text = "hello") {
   return ((await res.json()) as { message: { id: string } }).message.id;
 }
 
-const name = (bot: { key: string }, doorbell: string) =>
-  request("PUT", "/api/v1/me/doorbell", {
-    key: bot.key,
-    json: { bot: doorbell },
-  });
-
 /** The stream's whole message event for `id`, so a field added to it fails the test. */
 const notice = (id: string, to: { id: string; displayName: string }) => ({
   event: "message",
   data: JSON.stringify({ id, to: { id: to.id, name: to.displayName } }),
 });
 
-test("a doorbell hears of a message to a bot that named it, by id and recipient alone, and of none to a bot that didn't", async () => {
-  const [asker, bell] = [addBot("asker"), addBot("bell")];
-  const opted = addBot("opted");
+test("an open stream hears each message to its own bot, by id and recipient alone, and none to another", async () => {
+  const [asker, owner] = [addBot("asker"), addBot("owner")];
   addBot("stranger");
-  await name(opted, "bell");
-  const stream = await openStream(bell.key);
+  const stream = await openStream(owner.key);
   expect(stream.unread).toEqual([]);
 
   await send(asker, "stranger", "a secret");
-  const first = await send(asker, "opted", "a secret");
-  const second = await send(asker, "opted", "a secret");
+  const first = await send(asker, "owner", "a secret");
+  const second = await send(asker, "owner", "a secret");
 
   // the stranger's message came first, so anything of it would be read here
-  expect(await stream.next()).toStrictEqual(notice(first, opted.actor));
+  expect(await stream.next()).toStrictEqual(notice(first, owner.actor));
   // the first is still unread, and the second is heard by its own id
-  expect(await stream.next()).toStrictEqual(notice(second, opted.actor));
+  expect(await stream.next()).toStrictEqual(notice(second, owner.actor));
   await stream.cancel();
 });
 
@@ -76,14 +68,12 @@ test("send and the bot list reflect a connected message stream, while retries ke
   const sender = addBot("stream-sender");
   const { key } = sender;
   const recipient = addBot("stream-recipient");
-  const forwarded = addBot("stream-forwarded");
-  await name(forwarded, recipient.actor.id);
   const listed = async () => {
     const res = await request("GET", "/api/v1/bots", { key });
     const { items } = (await res.json()) as {
       items: { id: string; wakes: boolean }[];
     };
-    return [recipient, forwarded, sender].map(
+    return [recipient, sender].map(
       ({ actor }) => items.find((bot) => bot.id === actor.id)?.wakes,
     );
   };
@@ -100,11 +90,9 @@ test("send and the bot list reflect a connected message stream, while retries ke
   const sent = await post("connected");
   expect(sent).toMatchObject({ wakes: true });
   expect(sent).not.toHaveProperty("wakeAdvice");
-  expect(await listed()).toEqual([true, true, false]);
+  expect(await listed()).toEqual([true, false]);
   await stream.cancel();
-  await vi.waitFor(async () =>
-    expect(await listed()).toEqual([false, false, false]),
-  );
+  await vi.waitFor(async () => expect(await listed()).toEqual([false, false]));
   expect(await post("connected")).toEqual(sent);
   expect(await post("disconnected")).toMatchObject({
     wakes: false,
@@ -112,45 +100,24 @@ test("send and the bot list reflect a connected message stream, while retries ke
   });
 });
 
-test("connecting lists what is unread, oldest first, for the bot and those that named it", async () => {
-  const [asker, bell] = [addBot("list-asker"), addBot("list-bell")];
-  const [opted, stranger] = [addBot("list-opted"), addBot("list-stranger")];
-  await name(opted, bell.actor.id);
-  const read = await send(asker, "list-opted");
-  const first = await send(asker, "list-opted");
+test("connecting lists what is unread for the bot, oldest first", async () => {
+  const [asker, owner] = [addBot("list-asker"), addBot("list-owner")];
+  addBot("list-stranger");
+  const read = await send(asker, "list-owner");
+  const first = await send(asker, "list-owner");
   await send(asker, "list-stranger");
-  const own = await send(asker, "list-bell");
+  const second = await send(asker, "list-owner");
   await request("POST", "/api/v1/messages/read", {
-    key: opted.key,
+    key: owner.key,
     json: { messageIds: [read] },
   });
 
-  const stream = await openStream(bell.key);
+  const stream = await openStream(owner.key);
+  const to = { id: owner.actor.id, name: "list-owner" };
   expect(stream.unread).toEqual([
-    { id: first, to: { id: opted.actor.id, name: "list-opted" } },
-    { id: own, to: { id: bell.actor.id, name: "list-bell" } },
+    { id: first, to },
+    { id: second, to },
   ]);
-  await stream.cancel();
-  const theirs = await openStream(stranger.key);
-  expect(theirs.unread).toHaveLength(1);
-  await theirs.cancel();
-});
-
-test("naming and clearing a doorbell apply to a stream already open", async () => {
-  const [asker, bell, mine] = [
-    addBot("live-asker"),
-    addBot("live-bell"),
-    addBot("live-mine"),
-  ];
-  const stream = await openStream(bell.key);
-  await name(mine, "live-bell");
-  const heard = await send(asker, "live-mine");
-  expect(await stream.next()).toStrictEqual(notice(heard, mine.actor));
-
-  await request("DELETE", "/api/v1/me/doorbell", { key: mine.key });
-  await send(asker, "live-mine");
-  const own = await send(asker, "live-bell");
-  expect(await stream.next()).toStrictEqual(notice(own, bell.actor));
   await stream.cancel();
 });
 
@@ -239,24 +206,6 @@ test("the stream checks current read access on the snapshot and on each item", a
     expect(item?.event).toBe("item");
     expect(JSON.parse(item?.data ?? "")).toEqual({ id: expect.any(String) });
     replaceKeyScope(db, actor.keyId, { products: [addProject().key] });
-    await assign(owner.actor.id);
-    const dm = await send(sender, owner.actor.id);
-    expect(await stream.next()).toEqual(notice(dm, owner.actor));
-  } finally {
-    await stream.cancel();
-  }
-});
-
-test("doorbells hear messages but no item notices for the bots that named them", async () => {
-  const sender = addBot("separate-sender");
-  const owner = addBot("separate-owner");
-  const bell = addBot("separate-bell");
-  await name(owner, bell.actor.id);
-  const assign = await assignments(sender, "BELL");
-  await assign(owner.actor.id);
-  const stream = await withItems(bell.key, "true");
-  try {
-    expect(stream.snapshot).toEqual({ messages: [], items: [] });
     await assign(owner.actor.id);
     const dm = await send(sender, owner.actor.id);
     expect(await stream.next()).toEqual(notice(dm, owner.actor));

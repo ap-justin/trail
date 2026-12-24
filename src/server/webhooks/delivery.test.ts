@@ -31,11 +31,7 @@ import {
 // under test stands where the TLS connection would be: it posts the signed
 // request to the receiver and returns its status.
 type Received = { headers: IncomingHttpHeaders; body: string };
-// an item event's trail.item.* twin lands in itemTwins, so the other tests count one delivery per event
 const received: Received[] = [];
-const itemTwins: Received[] = [];
-const isItemTwin = (body: string) =>
-  (JSON.parse(body) as { type?: string }).type?.startsWith("trail.item.");
 const statuses: number[] = [];
 let receiver: Server;
 let port = 0;
@@ -47,10 +43,7 @@ beforeAll(async () => {
       body += chunk;
     });
     req.on("end", () => {
-      (isItemTwin(body) ? itemTwins : received).push({
-        headers: req.headers,
-        body,
-      });
+      received.push({ headers: req.headers, body });
       res.statusCode = statuses.shift() ?? 200;
       res.end();
     });
@@ -156,7 +149,6 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const reset = () => {
   db.delete(webhookSubscription).run();
   received.length = 0;
-  itemTwins.length = 0;
   statuses.length = 0;
   sends = 0;
   sentTo.length = 0;
@@ -198,9 +190,9 @@ test("an issue, a comment and a status change each arrive once, signed, in order
 
   const messages = received.map((r) => JSON.parse(r.body));
   expect(messages.map((m) => m.type)).toEqual([
-    "trail.issue.created",
+    "trail.item.created",
     "trail.comment.created",
-    "trail.issue.updated",
+    "trail.item.updated",
   ]);
   const seqs = messages.map((m) => m.data.seq);
   expect(seqs).toEqual([...seqs].sort((x, y) => x - y));
@@ -249,107 +241,6 @@ test("an issue, a comment and a status change each arrive once, signed, in order
       .filter((r) => r.subscriptionId === hook.id)
       .every((r) => r.status === "delivered"),
   ).toBe(true);
-});
-
-test("a product event arrives twice for one release, as trail.product.* then the old trail.project.*, each its own delivery, in event order", async () => {
-  reset();
-  const key = await newProject();
-  await subscribe([key], "https://bot.example.com/renamed");
-  await api("PATCH", `/products/${key}`, { name: "Renamed" });
-  await api("POST", "/items", { type: "todo", product: key, title: "after" });
-  await api("PATCH", `/products/${key}`, { description: "again" });
-
-  const w = worker();
-  await until(w, () => received.length >= 5);
-  await w.tick();
-  const messages = received.map((r) => JSON.parse(r.body));
-  expect(messages.map((m) => m.type)).toEqual([
-    "trail.product.updated",
-    "trail.project.updated",
-    "trail.issue.created",
-    "trail.product.updated",
-    "trail.project.updated",
-  ]);
-  // the two of one event carry the same event, under their own delivery ids
-  const [renamed, legacy] = messages;
-  expect(legacy.data).toEqual(renamed.data);
-  expect(renamed.data).toMatchObject({
-    product: { key, name: "Renamed" },
-    payload: { name: { from: `Project ${key}`, to: "Renamed" } },
-  });
-  expect(
-    new Set(received.map((r) => r.headers["x-openbot-delivery-id"])).size,
-  ).toBe(5);
-  for (const r of received) {
-    expect(r.headers["x-openbot-signature"]).toBe(signatureOf(r));
-  }
-});
-
-test("an item event arrives twice for one release, as trail.issue.* then trail.item.*, each its own delivery with the same data", async () => {
-  reset();
-  const key = await newProject();
-  await subscribe([key], "https://bot.example.com/items");
-  const item = await api("POST", "/items", {
-    type: "todo",
-    product: key,
-    title: "twice",
-  });
-  await api("PATCH", `/items/${item.key}`, { status: "in_progress" });
-
-  const w = worker();
-  await until(w, () => received.length + itemTwins.length >= 4);
-  await w.tick();
-  const both = [...received, ...itemTwins];
-  const [created, updated, itemCreated, itemUpdated] = both.map((r) =>
-    JSON.parse(r.body),
-  );
-  expect(
-    [created, updated, itemCreated, itemUpdated].map((m) => m.type),
-  ).toEqual([
-    "trail.issue.created",
-    "trail.issue.updated",
-    "trail.item.created",
-    "trail.item.updated",
-  ]);
-  expect(itemCreated.data).toEqual(created.data);
-  expect(itemUpdated.data).toEqual(updated.data);
-  expect(created.data.subject).toMatchObject({ key: item.key, title: "twice" });
-  expect(updated.data.payload.status).toEqual({
-    from: "open",
-    to: "in_progress",
-  });
-  // each twin goes out right after its own event, before the next event
-  expect(sentTo).toHaveLength(4);
-  expect(
-    new Set(both.map((r) => r.headers["x-openbot-delivery-id"])).size,
-  ).toBe(4);
-  for (const r of both) {
-    expect(r.headers["x-openbot-signature"]).toBe(signatureOf(r));
-  }
-});
-
-test("a failing trail.product.* delivery holds its trail.project.* twin and everything after it", async () => {
-  reset();
-  const key = await newProject();
-  await subscribe([key], "https://bot.example.com/twin-retry");
-  await api("PATCH", `/products/${key}`, { name: "Held" });
-  statuses.push(500);
-  const w = worker();
-  await w.tick();
-  expect(received.map((r) => JSON.parse(r.body).type)).toEqual([
-    "trail.product.updated",
-  ]);
-  advance(SECOND);
-  await until(w, () => received.length >= 3);
-  expect(received.map((r) => JSON.parse(r.body).type)).toEqual([
-    "trail.product.updated",
-    "trail.product.updated",
-    "trail.project.updated",
-  ]);
-  // the retry is the same delivery: dedupe on its id
-  expect(received[1]?.headers["x-openbot-delivery-id"]).toBe(
-    received[0]?.headers["x-openbot-delivery-id"],
-  );
 });
 
 test("nothing arrives for a project the webhook doesn't follow, while its own project's events do", async () => {

@@ -341,7 +341,6 @@ export function toWhoami(row: Whoami, scope: KeyScope): WhoamiView {
     photoUrl: row.photoUrl,
     title: row.title,
     unreadMessages: row.unreadMessages,
-    doorbell: row.doorbell,
     team: row.team && ref(row.team),
     ...(row.hint !== undefined && { hint: row.hint }),
     handler: row.handler && {

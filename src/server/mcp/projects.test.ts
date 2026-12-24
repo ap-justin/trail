@@ -447,7 +447,6 @@ test("a project's own events reach webhooks following any of its products; an it
       .map((d) => d.type);
   expect(typesFor(zetaHook)).toEqual([
     "trail.project.created",
-    "trail.issue.created",
     "trail.item.created",
     "trail.project.item_added",
   ]);

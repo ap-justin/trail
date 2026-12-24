@@ -255,15 +255,6 @@ test("the tool descriptions walk a bot through hooking up an OpenBot routine", a
   }
 });
 
-test("create_webhook lists both names an item event goes out under this release", async () => {
-  const client = await connect(bot.key);
-  const { tools } = await client.listTools();
-  const create = tools.find((t) => t.name === "create_webhook")?.description;
-  expect(create).toContain(
-    "an item event also goes out a second time, right after the first, as its new type: trail.issue.created as trail.item.created, trail.issue.updated as trail.item.updated",
-  );
-});
-
 test("a signed-in person gets no MCP tools: every webhook call is a 401 and changes nothing", async () => {
   const client = await connect(bot.key);
   const mine = await call(client, "create_webhook", {
