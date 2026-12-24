@@ -679,6 +679,63 @@ test("without a token, a 401 fails its own pull request only", async () => {
   db.$client.close();
 });
 
+test("a pull request that keeps being refused gives its turn to the others for a day, then gets one", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  let refusals = 0;
+  const { db, states } = isolated(async (input) => {
+    if (!String(input).includes("/private/"))
+      return Response.json({ state: "open" });
+    refusals++;
+    return new Response(null, { status: 404 });
+  });
+  const minutes = async (count: number, urls: string[]) => {
+    for (let i = 0; i < count; i++) {
+      clock += MINUTE;
+      states.read(urls);
+      await states.tick();
+    }
+  };
+  const refused = pullUrl("private");
+  // refused, then again after 2, 4 and 8 minutes
+  await minutes(15, [refused]);
+  expect(refusals).toBe(4);
+  // at one fetch a minute, more than ten open ones always leave one due
+  const urls = [refused, ...Array.from({ length: 15 }, () => pullUrl())];
+  await minutes(23 * 60, urls);
+  expect(refusals).toBe(4);
+  await minutes(2 * 60, urls);
+  expect(refusals).toBe(5);
+  db.$client.close();
+});
+
+test("after a 90-minute outage at GitHub, every pull request that answered before is fresh again within the hour", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  let down = false;
+  const { db, states } = isolated(async () =>
+    down
+      ? new Response(null, { status: 502 })
+      : Response.json({ state: "open" }),
+  );
+  const urls = Array.from({ length: 15 }, () => pullUrl());
+  const minutes = async (count: number) => {
+    for (let i = 0; i < count; i++) {
+      clock += MINUTE;
+      states.read(urls);
+      await states.tick();
+    }
+  };
+  await minutes(15);
+  down = true;
+  await minutes(90);
+  down = false;
+  const back = clock;
+  await minutes(60);
+  for (const [, pr] of states.read(urls)) {
+    expect(pr?.checkedAt.getTime()).toBeGreaterThan(back);
+  }
+  db.$client.close();
+});
+
 test("of two never fetched, the most recently read pull request is fetched first", async () => {
   const calls: string[] = [];
   const { db, states } = isolated(async (input) => {
