@@ -308,24 +308,41 @@ test("create_product takes kind, product by default; update_product changes it; 
   expect(keysOf(products)).not.toContain(team.key);
 });
 
-test("update_product's kind needs the admin action like any of its fields", async () => {
-  const admin = createBot(db, "Kade");
-  const product = await call(await connect(admin.key), "create_product", {
+test("update_product: a team's owner changes its name, description and repoUrl without admin; kind and owner, alone or beside them, save nothing", async () => {
+  const bot = await newcomer("Kade");
+  const team = await call(bot.client, "create_team", {
     key: projectKey(),
-    name: "stays a product",
+    name: "Kade's desk",
   });
-  const worker = createKey(db, admin.actor.id, { actions: ["read", "issues"] });
+  const allowed = {
+    name: "Kade's bench",
+    description: "where Kade works",
+    repoUrl: "https://github.com/example/kade",
+  };
   expect(
-    await callError(await connect(worker.key), "update_product", {
-      product: product.key,
-      kind: "team",
-    }),
-  ).toMatch(
-    /^forbidden_action: this key may not update a product: that needs the admin action/,
-  );
+    await call(bot.client, "update_product", { product: team.key, ...allowed }),
+  ).toMatchObject(allowed);
+
+  for (const [refused, named] of [
+    [{ kind: "product" }, "kind"],
+    [{ owner: null }, "owner"],
+    [{ name: "sneaked in", kind: "product" }, "kind"],
+    [{ description: "sneaked in", owner: "Kade", kind: "product" }, "owner"],
+  ] as const) {
+    const refusal = await callError(bot.client, "update_product", {
+      product: team.key,
+      ...refused,
+    });
+    expect(refusal).toMatch(/^forbidden_action: .*needs the admin action/);
+    expect(refusal).toContain(named);
+    expect(refusal).toContain("nothing was saved");
+  }
+  expect(
+    await call(bot.client, "get_product", { product: team.key }),
+  ).toMatchObject({ ...allowed, kind: "team", owner: { name: "Kade" } });
 });
 
-test("create_team: a key limited only to projects is refused before anything is written, since it could not reach the team", async () => {
+test("create_team: a key limited only to projects gets its new team and nothing else, and can't create a second", async () => {
   const admin = createBot(db, "Pia");
   const adminClient = await connect(admin.key);
   const shared = await call(adminClient, "create_product", {
@@ -333,24 +350,56 @@ test("create_team: a key limited only to projects is refused before anything is 
     name: "pia's shared",
     owner: null,
   });
+  const hidden = await call(adminClient, "create_product", {
+    key: projectKey(),
+    name: "pia's own",
+    owner: null,
+  });
   const project = await call(adminClient, "create_project", {
     name: "pia's project",
     products: [shared.key],
   });
-  const bot = createBot(db, "Quill", {
-    scope: { projects: [project.slug], actions: ["read", "issues"] },
-  });
+  const scope = { projects: [project.slug], actions: ["read", "issues"] };
+  const bot = createBot(db, "Quill", { scope });
+  const otherKey = createKey(db, bot.actor.id, scope);
   const client = await connect(bot.key);
-  const key = projectKey();
-  expect(await callError(client, "create_team", { key, name: "nowhere" })).toBe(
-    `forbidden_scope: this key may not create a team: it reaches only project ${project.slug}, so it could not work in a team. Ask whoever minted the key for one with a product list, or with no product limit, and create the team with that.`,
-  );
-  expect((await call(client, "whoami")).team).toBeNull();
-  const unlimited = createKey(db, bot.actor.id);
-  const listed = await call(await connect(unlimited.key), "list_products", {
-    limit: 200,
+
+  const team = await call(client, "create_team", {
+    key: projectKey(),
+    name: "Quill's desk",
   });
-  expect(listed.items.map((p: { key: string }) => p.key)).not.toContain(key);
+  expect((await call(client, "whoami")).scope).toMatchObject({
+    products: [team.key],
+    projects: [project.slug],
+    actions: ["read", "issues"],
+  });
+  expect(
+    await call(client, "add_todo", { product: team.key, title: "first" }),
+  ).toMatchObject({ key: `${team.key}-1`, type: "todo" });
+
+  // the project's product is still reached only through the project, and any other not at all
+  expect(
+    await callError(client, "add_todo", { product: shared.key, title: "x" }),
+  ).toMatch(/^(not_found|forbidden)/);
+  expect(
+    await callError(client, "file_issue", { product: hidden.key, title: "x" }),
+  ).toMatch(/^not_found/);
+  expect(
+    await callError(client, "get_product", { product: hidden.key }),
+  ).toMatch(/^not_found/);
+
+  const second = projectKey();
+  expect(
+    await callError(client, "create_team", { key: second, name: "again" }),
+  ).toMatch(new RegExp(`^conflict: you already own team ${team.key}`));
+  expect(
+    await callError(adminClient, "get_product", { product: second }),
+  ).toMatch(/^not_found/);
+
+  // only the key that made the team is widened
+  expect(
+    (await call(await connect(otherKey.key), "whoami")).scope.products,
+  ).toEqual([]);
 });
 
 test("whoami's hint offers create_team only to a key that can use it, and otherwise says what key to ask for", async () => {
@@ -374,7 +423,7 @@ test("whoami's hint offers create_team only to a key that can use it, and otherw
       scope: { projects: [project.slug], actions: ["read", "issues"] },
     }),
   ).toBe(
-    "You own no product and no team, and this key reaches only projects, so it can't create your team: ask whoever minted it for a key with a product list. Write records with add_note; to ask a product's bot for work, file an issue with file_issue, naming a project that holds its product.",
+    "You own no product and no team. For your own work, create your team with create_team and add todos there; write records with add_note; to ask a product's bot for work, file an issue with file_issue, naming a project that holds its product.",
   );
   expect(await hintOf({ scope: { actions: ["read", "comments"] } })).toBe(
     "You own no product and no team, and this key lacks the issues action, so it can't create your team, add notes or file issues: ask whoever minted it for a key with the issues action.",
@@ -382,7 +431,7 @@ test("whoami's hint offers create_team only to a key that can use it, and otherw
   expect(
     await hintOf({ scope: { projects: [project.slug], actions: ["read"] } }),
   ).toBe(
-    "You own no product and no team, and this key lacks the issues action, so it can't create your team, add notes or file issues: ask whoever minted it for a key with the issues action and a product list.",
+    "You own no product and no team, and this key lacks the issues action, so it can't create your team, add notes or file issues: ask whoever minted it for a key with the issues action.",
   );
 });
 

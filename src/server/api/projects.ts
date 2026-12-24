@@ -152,14 +152,14 @@ const updateProject = createRoute({
   method: "patch",
   path: "/projects/{ref}",
   summary: "Change a project's name, goal, lead or targetDate",
-  description: `${WHO_CHANGES} Fields left out stay as they are. Deprecated: a product key that matches no slug changes that product's name or description (admin action), carrying deprecated; use PATCH /products/{key}.`,
+  description: `${WHO_CHANGES} Fields left out stay as they are. Deprecated: a product key that matches no slug changes that product's name or description (its owner, or the admin action), carrying deprecated; use PATCH /products/{key}.`,
   tags,
   request: { params: projectParam, body: jsonBody(projectUpdateSchema) },
   responses: {
     200: jsonContent(projectOrProduct, "The updated project"),
     403: jsonContent(
       errorSchema,
-      "The key lacks the issues action, or for a product key the admin action (code forbidden_action)",
+      "The key lacks the issues action, or for a product key the caller isn't its owner and the key lacks the admin action (code forbidden_action)",
     ),
     ...writeErrors,
     ...notFoundError,

@@ -273,7 +273,7 @@ test("create_team says who may create one, with which action, and what reaches i
   expect(text).toMatch(/Only a bot that owns no product and no team may/);
   expect(text).toMatch(/an admin can create more with create_product/);
   expect(text).toMatch(
-    /A key limited only to projects is refused \(forbidden_scope\): it could not reach the team/,
+    /A key limited only to projects may create it too: the team is added to that key alone/,
   );
   expect(text).toMatch(/Needs the issues action, not admin/);
   expect(text).toMatch(
@@ -294,6 +294,9 @@ test("whoami describes team and hint; list_products, create_product and update_p
   );
   expect(tool("create_product").description).toMatch(/kind team/);
   expect(tool("update_product").description).toMatch(/kind/);
+  expect(tool("update_product").description).toMatch(
+    /owner \(a team's too\) may change name, description and repoUrl with the issues action/,
+  );
   for (const name of ["add_todo", "file_issue", "add_note"]) {
     expect(tool(name).description, name).toMatch(
       /a todo is planned work you do in a product or team you own \(add_todo\)/,

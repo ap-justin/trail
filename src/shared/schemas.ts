@@ -1563,11 +1563,11 @@ export const productUpdateSchema = z
       .meta({ description: "null clears it." }),
     owner: ownerRef.nullable().optional().meta({
       description:
-        "The product's own bot, by name (any case) or id; null leaves the product without one. Only a product with no owner, or its owner, may change it; the operator reassigns one with `trail products set-owner`.",
+        "The product's own bot, by name (any case) or id; null leaves the product without one. Needs the admin action. Only a product with no owner, or its owner, may change it; the operator reassigns one with `trail products set-owner`.",
     }),
     kind: productKindSchema.optional().meta({
       description:
-        "product or team (a team is a space a bot keeps for its own work; create_team makes one); only this call changes it.",
+        "product or team (a team is a space a bot keeps for its own work; create_team makes one); only this call changes it, with the admin action.",
     }),
   })
   .openapi("ProductUpdate");

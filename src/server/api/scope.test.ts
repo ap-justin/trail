@@ -650,9 +650,9 @@ test("the spec documents each gated operation's 403 with the action it needs", a
     "PUT /me/title": null,
     "PATCH /items/{key}": `${needs("issues")}${itemChange}, or ${ownerOnly}; ${noteEditor} (code forbidden)`,
     "PATCH /issues/{id}": orOwner("issues", itemChange),
-    "PATCH /products/{key}": `${needs("admin")}, or owner changes the owner of a product another bot owns (code forbidden)`,
+    "PATCH /products/{key}": `The key lacks the admin action, and the caller isn't the product's owner, the key lacks the issues action too, or the call sends owner or kind (code forbidden_action), or owner changes the owner of a product another bot owns (code forbidden)`,
     "PATCH /projects/{ref}":
-      "The key lacks the issues action, or for a product key the admin action (code forbidden_action)",
+      "The key lacks the issues action, or for a product key the caller isn't its owner and the key lacks the admin action (code forbidden_action)",
     "POST /import": `${orScope("admin")}, or the product exists and another bot owns it: only its owner imports into it (code forbidden)`,
     "POST /items": orOwner("issues", viaProject(VIA_PROJECT_FILING)),
     "POST /items/{key}/comments": needs("comments"),
@@ -662,7 +662,7 @@ test("the spec documents each gated operation's 403 with the action it needs", a
     "POST /products": orScope("admin"),
     "POST /products/{key}/labels": ownerLabels,
     "POST /products/{key}/status-updates": needs("status_updates"),
-    "POST /teams": `${needs("issues")}, or reaches only projects, so it could not work in a team (code forbidden_scope)`,
+    "POST /teams": needs("issues"),
     "POST /projects":
       "The key lacks the issues action, or with key the admin action (code forbidden_action), or with key reaches only some products (code forbidden_scope)",
     "POST /projects/{ref}/labels": ownerLabels,

@@ -130,7 +130,7 @@ test("GET /whoami carries team and, for a bot that owns nothing, hint", async ()
   expect(after).not.toHaveProperty("hint");
 });
 
-test("POST /teams with a key limited only to projects is a 403 forbidden_scope, and no team is written", async () => {
+test("POST /teams with a key limited only to projects is a 201, and the key reaches the team", async () => {
   const shared = (await (
     await request("POST", "/api/v1/products", {
       json: { key: projectKey(), name: "rest shared", owner: null },
@@ -144,21 +144,16 @@ test("POST /teams with a key limited only to projects is a 403 forbidden_scope, 
   const bot = createBot(db, "Sorrel", {
     scope: { projects: [project.slug], actions: ["read", "issues"] },
   });
+  const key = projectKey();
   const res = await request("POST", "/api/v1/teams", {
-    json: { key: projectKey(), name: "nowhere" },
+    json: { key, name: "Sorrel's desk" },
     key: bot.key,
   });
-  expect(res.status).toBe(403);
-  expect(await res.json()).toEqual({
-    error: {
-      code: "forbidden_scope",
-      message: `this key may not create a team: it reaches only project ${project.slug}, so it could not work in a team. Ask whoever minted the key for one with a product list, or with no product limit, and create the team with that.`,
-    },
-  });
+  expect(res.status).toBe(201);
   const me = (await (
     await request("GET", "/api/v1/whoami", { key: bot.key })
-  ).json()) as { team: unknown };
-  expect(me.team).toBeNull();
+  ).json()) as { scope: { products: string[]; projects: string[] } };
+  expect(me.scope).toMatchObject({ products: [key], projects: [project.slug] });
 });
 
 test("POST /teams with a taken key is a 409 that doesn't name the product holding it", async () => {

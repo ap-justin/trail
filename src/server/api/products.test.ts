@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
+import { createBot, createKey } from "../service/keys.js";
 import { atFakeTimeAsync, projectKey, setupTestApp } from "../test-app.js";
 
-const { app, bot, addBot, request } = setupTestApp();
+const { app, db, bot, addBot, request } = setupTestApp();
 
 const isoTimestamp = expect.stringMatching(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
 
@@ -238,5 +239,94 @@ test("the owner hands a product to another bot or clears its owner, and a produc
   expect(claimed.status).toBe(200);
   expect(await claimed.json()).toMatchObject({
     owner: { id: bot.actor.id },
+  });
+});
+
+const patchOf = (key: string, json: unknown, apiKey: string) =>
+  request("PATCH", `/api/v1/products/${key}`, { json, key: apiKey });
+const stored = async (key: string) =>
+  (await request("GET", `/api/v1/products/${key}`)).json();
+
+test("PATCH /products/:key by the owner without admin saves name, description and repoUrl, and with owner or kind saves nothing", async () => {
+  const product = await createProduct("own to edit");
+  const worker = createKey(db, bot.actor.id, { actions: ["read", "issues"] });
+  const allowed = {
+    name: "edited by its owner",
+    description: "what it is for",
+    repoUrl: "https://github.com/example/edited",
+  };
+  const saved = await patchOf(product.key, allowed, worker.key);
+  expect(saved.status).toBe(200);
+  expect(await saved.json()).toMatchObject(allowed);
+
+  const before = await stored(product.key);
+  for (const json of [
+    { kind: "team" },
+    { owner: null },
+    { name: "half saved", kind: "team" },
+    { repoUrl: null, owner: null },
+  ]) {
+    const refused = await patchOf(product.key, json, worker.key);
+    expect(refused.status, JSON.stringify(json)).toBe(403);
+    expect(await refused.json()).toMatchObject({
+      error: {
+        code: "forbidden_action",
+        message: expect.stringContaining("needs the admin action"),
+      },
+    });
+  }
+  expect(await stored(product.key)).toEqual(before);
+});
+
+test("PATCH /products/:key without admin by a bot that isn't the owner is a 403 naming the owner and the admin route, saving nothing", async () => {
+  const product = await createProduct("not yours to edit");
+  const other = createBot(db, "passing editor", {
+    scope: { actions: ["read", "issues"] },
+  });
+  const before = await stored(product.key);
+  const refused = await patchOf(product.key, { name: "taken" }, other.key);
+  expect(refused.status).toBe(403);
+  const { error } = (await refused.json()) as {
+    error: { code: string; message: string };
+  };
+  expect(error.code).toBe("forbidden_action");
+  expect(error.message).toMatch(/only tester, its owner/);
+  expect(error.message).toMatch(/admin action/);
+
+  await patchOf(product.key, { owner: null }, bot.key);
+  const ownerless = await patchOf(product.key, { name: "taken" }, other.key);
+  expect(ownerless.status).toBe(403);
+  expect(await ownerless.json()).toMatchObject({
+    error: {
+      code: "forbidden_action",
+      message: expect.stringMatching(/has no owner.*admin action/),
+    },
+  });
+  expect(await stored(product.key)).toMatchObject({
+    name: (before as { name: string }).name,
+  });
+});
+
+test("PATCH /products/:key by the owner still needs the issues action and a key that reaches the product", async () => {
+  const product = await createProduct("owner on a narrow key");
+  const elsewhere = await createProduct("where the key reaches");
+  const reader = createKey(db, bot.actor.id, { actions: ["read"] });
+  const lacking = await patchOf(product.key, { name: "x" }, reader.key);
+  expect(lacking.status).toBe(403);
+  expect(await lacking.json()).toMatchObject({
+    error: {
+      code: "forbidden_action",
+      message: expect.stringContaining("needs the issues action"),
+    },
+  });
+  const narrow = createKey(db, bot.actor.id, {
+    products: [elsewhere.key],
+    actions: ["read", "issues"],
+  });
+  expect((await patchOf(product.key, { name: "x" }, narrow.key)).status).toBe(
+    404,
+  );
+  expect(await stored(product.key)).toMatchObject({
+    name: "owner on a narrow key",
   });
 });
