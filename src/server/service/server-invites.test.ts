@@ -23,6 +23,7 @@ import {
   createBotAccessSignupRequest,
   createServerInviteRequest,
   getBotAccessRequestForOwner,
+  linkKeyInvite,
   pollBotAccessRequest,
 } from "./bot-access.js";
 import {
@@ -36,7 +37,10 @@ import {
   authenticateKey,
   createBot,
   createHuman,
+  createKey,
   type KeyActor,
+  type KeyScopeInput,
+  replaceKey,
   revokeKey,
   scopeView,
 } from "./keys.js";
@@ -1296,5 +1300,236 @@ describe("owner management of invites", () => {
       .get();
     expect(strangerKey?.revokedAt).toBeNull();
     expect(revokeServerInviteKeys(db, invite.id, options).revoked).toBe(0);
+  });
+});
+
+const prefixOf = (key: string) => key.slice(6, 14);
+const live = (key: string) => authenticateKey(db, key) as KeyActor | null;
+const joinedCount = (id: string) =>
+  getServerInvite(db, id, options).joinedCount;
+/** Joins through an invite: the bot and its key. */
+const joinKey = (
+  inviteToken: string,
+  name: string,
+  scope?: BotAccessScopeInput,
+) => {
+  const { caller, polled } = join_(inviteToken, name, scope);
+  return { caller, key: (polled as { key: string }).key };
+};
+
+describe("replacing a key", () => {
+  const ceiling: BotAccessScopeInput = {
+    products: ["TRL", "BGP"],
+    projects: ["launch-q4"],
+    actions: ["read", "issues"],
+    messaging: { mode: "reply_only", peers: "scoped", bots: ["Peer A"] },
+  };
+
+  test("the new key has the old one's scope and invite, applies an in-ceiling scope change at once, and falls to revoke-all with the old key", () => {
+    const invite = mintInvite(ceiling, { name: "Replace", maxBots: 1 });
+    const { caller, key: oldKey } = joinKey(
+      invite.token,
+      "Replaced bot",
+      ceiling,
+    );
+    const { actor: bot, key } = replaceKey(db, prefixOf(oldKey));
+    expect(bot.id).toBe(caller.id);
+
+    const fresh = live(key) as KeyActor;
+    expect(live(oldKey)?.keyId).toBe(caller.keyId);
+    expect(fresh.keyId).not.toBe(caller.keyId);
+    expect(fresh.scope).toEqual(caller.scope);
+    expect(joinedCount(invite.id)).toBe(1);
+
+    expect(
+      createBotAccessScopeEditRequest(
+        db,
+        fresh,
+        { scope: { products: ["TRL"], actions: ["read"] } },
+        options,
+      ).status,
+    ).toBe("approved");
+    expect(scopeView((live(key) as KeyActor).scope).products).toEqual(["TRL"]);
+
+    expect(revokeServerInviteKeys(db, invite.id, options).revoked).toBe(2);
+    expect([live(oldKey), live(key)]).toEqual([null, null]);
+  });
+
+  test("the invite lists both of the bot's keys together, the newest first", () => {
+    const invite = mintInvite(ceiling, { name: "Replace listed" });
+    const first = joinKey(invite.token, "Listed one");
+    const other = joinKey(invite.token, "Listed two");
+    // creation times apart, so the order doesn't rest on one millisecond
+    for (const [key, at] of [
+      [first.key, 1],
+      [other.key, 2],
+    ] as const) {
+      db.update(apiKey)
+        .set({ createdAt: new Date(at) })
+        .where(eq(apiKey.prefix, prefixOf(key)))
+        .run();
+    }
+    const { key } = replaceKey(db, prefixOf(first.key));
+    expect(
+      getServerInvite(db, invite.id, options).bots.map((b) => b.keyPrefix),
+    ).toEqual([key, first.key, other.key].map(prefixOf));
+  });
+
+  test.each<[string, KeyScopeInput]>([
+    ["unrestricted", {}],
+    [
+      "inbox-only",
+      {
+        inboxOnly: true,
+        messaging: { mode: "send", peers: "scoped", bots: ["Peer B"] },
+      },
+    ],
+    ["project-only", { projects: ["launch-q1"], actions: ["read"] }],
+  ])("a key without an invite is replaced too: %s", (name, scope) => {
+    const { key } = createBot(db, `Uninvited ${name}`, { scope });
+    const next = replaceKey(db, prefixOf(key)).key;
+    expect(live(next)?.scope).toEqual(live(key)?.scope);
+  });
+
+  test("refuses an unknown or revoked key, and one whose invite is revoked, minting nothing", () => {
+    const { key: gone } = createBot(db, "Replace gone");
+    revokeKey(db, prefixOf(gone));
+    const closed = mintInvite(ceiling, { name: "Replace closed" });
+    const held = joinKey(closed.token, "Replace held").key;
+    revokeServerInvite(db, closed.id, options);
+
+    const before = keyCount();
+    expect(() => replaceKey(db, "00000000")).toThrow(NotFoundError);
+    expect(() => replaceKey(db, prefixOf(gone))).toThrow(/only a live key/);
+    expect(() => replaceKey(db, prefixOf(held))).toThrow(
+      /"Replace closed" .* is revoked/,
+    );
+    expect(keyCount()).toBe(before);
+  });
+
+  test("a key that joined after the invite's keys were revoked is replaced, and one revoked then is not", () => {
+    const invite = mintInvite(ceiling, { name: "Replace swept" });
+    const swept = joinKey(invite.token, "Replace early").key;
+    revokeServerInviteKeys(db, invite.id, options);
+    const late = joinKey(invite.token, "Replace late").key;
+
+    expect(() => replaceKey(db, prefixOf(swept))).toThrow(/only a live key/);
+    const { key } = replaceKey(db, prefixOf(late));
+    expect(revokeServerInviteKeys(db, invite.id, options).revoked).toBe(2);
+    expect(live(key)).toBeNull();
+  });
+});
+
+describe("linking a key to its bot's invite", () => {
+  const ceiling: BotAccessScopeInput = {
+    products: ["TRL"],
+    actions: ["read", "issues"],
+    messaging: { mode: "reply_only", peers: "scoped", bots: ["Peer A"] },
+  };
+  const inside: KeyScopeInput = {
+    products: ["TRL"],
+    actions: ["read"],
+    messaging: { mode: "reply_only", peers: "scoped" },
+  };
+
+  test("takes the invite of a revoked older key, so revoke-all reaches it; again is a no-op, and no join is counted", () => {
+    const invite = mintInvite(ceiling, { name: "Link" });
+    const { caller, key: joined } = joinKey(invite.token, "Linked bot");
+    revokeKey(db, prefixOf(joined));
+    const { key } = createKey(db, caller.id, inside);
+    const link = {
+      actorId: caller.id,
+      invite: { id: invite.id, name: "Link" },
+    };
+    expect(linkKeyInvite(db, prefixOf(key))).toEqual({ ...link, linked: true });
+    expect(linkKeyInvite(db, prefixOf(key))).toEqual({
+      ...link,
+      linked: false,
+    });
+    expect(joinedCount(invite.id)).toBe(1);
+    expect(revokeServerInviteKeys(db, invite.id, options).revoked).toBe(1);
+    expect(live(key)).toBeNull();
+  });
+
+  test("with several older keys, the newest one's invite counts; a key holding another is refused", () => {
+    const first = mintInvite(ceiling, { name: "Link first" });
+    const second = mintInvite(ceiling, { name: "Link second" });
+    const { caller } = joinKey(first.token, "Twice invited");
+    const holds = (key: string, inviteId: string) =>
+      db
+        .update(apiKey)
+        .set({ inviteId })
+        .where(eq(apiKey.prefix, prefixOf(key)))
+        .run();
+    holds(createKey(db, caller.id, inside).key, second.id);
+    const { key } = createKey(db, caller.id, inside);
+    // a newer key's invite is not an older key's
+    holds(createKey(db, caller.id, inside).key, first.id);
+    expect(linkKeyInvite(db, prefixOf(key)).invite.id).toBe(second.id);
+
+    holds(key, first.id);
+    expect(() => linkKeyInvite(db, prefixOf(key))).toThrow(
+      /already has another invite/,
+    );
+  });
+
+  test("refuses an unknown or revoked key, one with no older invited key, and a revoked invite", () => {
+    const invite = mintInvite(ceiling, { name: "Link closed" });
+    const { caller } = joinKey(invite.token, "Link refused");
+    const revoked = createKey(db, caller.id, inside).key;
+    revokeKey(db, prefixOf(revoked));
+    const { key } = createKey(db, caller.id, inside);
+    revokeServerInvite(db, invite.id, options);
+    const alone = createBot(db, "Link alone").key;
+
+    expect(() => linkKeyInvite(db, "00000000")).toThrow(NotFoundError);
+    expect(() => linkKeyInvite(db, prefixOf(revoked))).toThrow(
+      /only a live key/,
+    );
+    expect(() => linkKeyInvite(db, prefixOf(alone))).toThrow(/no older key/);
+    expect(() => linkKeyInvite(db, prefixOf(key))).toThrow(
+      /"Link closed" .* is revoked/,
+    );
+    expect(getServerInvite(db, invite.id, options).bots).toHaveLength(1);
+  });
+
+  test("refuses a key wider than the ceiling, naming each part that is", () => {
+    const invite = mintInvite(ceiling, { name: "Link narrow" });
+    const { caller } = joinKey(invite.token, "Link wide");
+    const inbox = mintInvite({ inboxOnly: true }, { name: "Link inbox" });
+    const { caller: inboxBot } = joinKey(inbox.token, "Link inbox wide");
+    const refusal = (bot: string, scope: KeyScopeInput) =>
+      (
+        caught(() =>
+          linkKeyInvite(db, prefixOf(createKey(db, bot, scope).key)),
+        ) as Error
+      ).message;
+
+    expect(refusal(caller.id, {})).toContain(
+      "allows: every product; every action; messaging mode send; messaging any bot.",
+    );
+    expect(
+      refusal(caller.id, {
+        products: ["TRL", "OPS"],
+        projects: ["launch-q1"],
+        actions: ["read", "admin"],
+        messaging: {
+          mode: "off",
+          peers: "scoped",
+          bots: ["Peer A", "Peer B"],
+        },
+      }),
+    ).toContain(
+      "allows: product OPS; project launch-q1; action admin; messaging bot Peer B.",
+    );
+    expect(
+      refusal(inboxBot.id, {
+        products: ["TRL"],
+        messaging: { mode: "off", peers: "scoped" },
+      }),
+    ).toContain(
+      "allows: products, projects and actions (the invite is inbox only).",
+    );
+    expect(getServerInvite(db, invite.id, options).bots).toHaveLength(1);
   });
 });

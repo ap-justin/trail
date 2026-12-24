@@ -24,7 +24,7 @@ const DAY_MS = 24 * 60 * 60_000;
 
 export type ServerInviteState = "active" | "full" | "expired" | "revoked";
 
-/** A bot that joined through an invite, by the key the join minted. */
+/** A key that holds an invite, with its bot: the key the join minted, or one that took its place. */
 export type ServerInviteBot = {
   actorId: string;
   name: string;
@@ -81,6 +81,11 @@ function inviteView(
     .orderBy(asc(apiKey.createdAt), asc(apiKey.id))
     .all();
   const scopes = keyScopeViews(db, keys);
+  // a bot's keys sit together where its first one is, newest first
+  const byBot = new Map<string, typeof keys>();
+  for (const k of keys) {
+    byBot.set(k.actorId, [k, ...(byBot.get(k.actorId) ?? [])]);
+  }
   // joined when the join was claimed, which minted the key
   const joinedAt = new Map(
     db
@@ -118,7 +123,7 @@ function inviteView(
     keysRevokedAt: row.keysRevokedAt,
     createdAt: row.createdAt,
     state,
-    bots: keys.map((k) => ({
+    bots: [...byBot.values()].flat().map((k) => ({
       actorId: k.actorId,
       name: k.name,
       title: k.title,

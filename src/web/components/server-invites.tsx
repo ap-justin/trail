@@ -485,13 +485,19 @@ function Confirm({
   );
 }
 
+/** Each bot once, by name: a bot with a replaced key has a row per key. */
+const botNames = (bots: Bot[]) => [...new Set(bots.map((b) => b.name))];
+
 function BotRow({
   bot,
   now,
+  sharesName,
   onRevoke,
 }: {
   bot: Bot;
   now: Date;
+  /** Another live key of this bot is listed too, so its button names the key. */
+  sharesName: boolean;
   onRevoke: () => Promise<unknown>;
 }) {
   const [error, setError] = useState<string | null>(null);
@@ -548,7 +554,7 @@ function BotRow({
           <Button
             variant="outline"
             size="sm"
-            aria-label={`Revoke key for ${bot.name}`}
+            aria-label={`Revoke key ${sharesName ? `${key} ` : ""}for ${bot.name}`}
             onClick={async () => {
               setError(null);
               row.current?.focus({ preventScroll: true });
@@ -595,9 +601,13 @@ function InviteCard({
   const state = stateText[invite.state];
   const canRevoke = invite.state === "active" || invite.state === "full";
   const canEdit = canRevoke || invite.state === "expired";
-  const liveNames = names.format(live.map((b) => b.name));
+  const liveNames = botNames(live);
   const targetLive = keysTarget.bots.filter((b) => b.revokedAt === null);
-  const targetRevoked = keysTarget.bots.filter((b) => b.revokedAt !== null);
+  const targetNames = botNames(targetLive);
+  // a bot with a live key loses it now: its older revoked keys are no news
+  const targetRevoked = botNames(
+    keysTarget.bots.filter((b) => b.revokedAt !== null),
+  ).filter((name) => !targetNames.includes(name));
   const keys = plural(targetLive.length, "key", "keys");
   return (
     <section
@@ -682,6 +692,9 @@ function InviteCard({
                 key={bot.keyPrefix}
                 bot={bot}
                 now={now}
+                sharesName={
+                  live.filter((b) => b.actorId === bot.actorId).length > 1
+                }
                 onRevoke={() => props.onRevokeKey(invite.id, bot.keyPrefix)}
               />
             ))}
@@ -701,7 +714,7 @@ function InviteCard({
             No new bots can join with it, and permission changes inside its
             ceiling stop being approved on their own.
             {live.length > 0 &&
-              ` ${liveNames} ${live.length === 1 ? "keeps its key" : "keep their keys"}.`}
+              ` ${names.format(liveNames)} ${liveNames.length > 1 ? "keep their keys" : live.length === 1 ? "keeps its key" : "keeps its keys"}.`}
           </>
         }
         action="Revoke invite"
@@ -715,12 +728,12 @@ function InviteCard({
         title={`Revoke ${keys} from ${invite.name}?`}
         description={
           <>
-            {names.format(targetLive.map((b) => b.name))}{" "}
-            {targetLive.length === 1 ? "loses" : "lose"} access right away.
+            {names.format(targetNames)}{" "}
+            {targetNames.length === 1 ? "loses" : "lose"} access right away.
             {targetRevoked.length > 0 &&
               (targetRevoked.length === 1
-                ? ` ${targetRevoked[0]?.name}’s key is already revoked.`
-                : ` Keys for ${names.format(targetRevoked.map((b) => b.name))} are already revoked.`)}
+                ? ` ${targetRevoked[0]}’s key is already revoked.`
+                : ` Keys for ${names.format(targetRevoked)} are already revoked.`)}
           </>
         }
         action={`Revoke ${keys}`}

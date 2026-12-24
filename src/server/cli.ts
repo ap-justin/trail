@@ -7,6 +7,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { loadDatabaseConfig } from "./config.js";
 import { type Db, migrate, openDatabase } from "./db/client.js";
 import { actor, project } from "./db/schema.js";
+import { linkKeyInvite } from "./service/bot-access.js";
 import { ValidationError } from "./service/errors.js";
 import {
   type Actor,
@@ -23,6 +24,7 @@ import {
   type KeyScopeView,
   listKeys,
   renameBot,
+  replaceKey,
   revokeKey,
   setBotHandler,
   setBotLabel,
@@ -86,6 +88,11 @@ const usage = `Usage:
                                    "handler"; or remove it
   trail key create <bot-id-or-label> [<scope>] [--owner-of <key>] [--key-only]
                                    mint another key for an existing bot
+  trail key replace <prefix> [--key-only]
+                                   mint a key like this one, with its scope and
+                                   server invite; this one works until revoked
+  trail key link-invite <prefix>   link a key to the server invite its bot
+                                   joined through, if its scope fits the invite
   trail key scope <prefix> [--add-product <key>] [--remove-product <key>]
                   [--add-project <slug>] [--remove-project <slug>]
                                    add products or projects to a limited key,
@@ -589,6 +596,31 @@ function prefixArg(args: readonly string[]): string {
   }
   return prefix;
 }
+
+const keyReplace: Command<{ prefix: string; keyOnly: boolean }> = {
+  flags: ["key-only"],
+  parse: (args, flags) => ({
+    prefix: prefixArg(args),
+    keyOnly: flags["key-only"] === true,
+  }),
+  run(db, { prefix, keyOnly }, io) {
+    printKey(db, io, replaceKey(db, prefix), keyOnly);
+    io.stderr.write(
+      `trail: the old key still works: once the bot uses the new one, run \`trail key revoke ${prefix}\`\n`,
+    );
+  },
+};
+
+const keyLinkInvite: Command<string> = {
+  flags: [],
+  parse: prefixArg,
+  run(db, prefix, io) {
+    const { actorId, invite, linked } = linkKeyInvite(db, prefix);
+    io.stdout.write(
+      `${linked ? "linked" : "already linked:"} trail_${prefix} (actor ${actorId}) to invite ${invite.id} (${invite.name})\n`,
+    );
+  },
+};
 
 const keyRevoke: Command<string> = {
   flags: [],
@@ -1117,7 +1149,9 @@ const commands: Record<string, Command<unknown> | undefined> = {
   "bot label": botLabel,
   "bot handler": botHandler,
   "key create": keyCreate,
+  "key link-invite": keyLinkInvite,
   "key list": keyList,
+  "key replace": keyReplace,
   "key revoke": keyRevoke,
   "key scope": keyScope,
   "invite list": inviteList,
