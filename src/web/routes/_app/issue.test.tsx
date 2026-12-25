@@ -3,11 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, test } from "vitest";
-import type {
-  EntryView,
-  WebItemLinkView,
-  WebItemView,
-} from "@/lib/api-types";
+import type { EntryView, WebItemLinkView, WebItemView } from "@/lib/api-types";
 import { notFound, renderApp, serveTags, signedInAs } from "@/test/app";
 import {
   commentEntry,
