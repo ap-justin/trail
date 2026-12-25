@@ -209,6 +209,20 @@ describe("tags", () => {
     await user.tab();
     expect(screen.getAllByText("Print labels")).toHaveLength(1);
   });
+
+  test("a key named again, drawn without its title, shows the whole title on keyboard focus", async () => {
+    const user = userEvent.setup();
+    renderTagged("ORC-9, then ORC-9.");
+    await user.tab();
+    await user.tab();
+    expect(
+      screen.getAllByRole("link", { name: "ORC-9, Done, Print labels" })[1],
+    ).toHaveFocus();
+    // the first link's words, and now the card's
+    await waitFor(() =>
+      expect(screen.getAllByText("Print labels")).toHaveLength(2),
+    );
+  });
 });
 
 test("a title is cut between words, without the mark it would end on, or inside a word too long", () => {

@@ -1,7 +1,13 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { TagField } from "@/components/tag-field";
 import { type TagSource, TagSourceProvider } from "@/components/tag-source";
 import type {
@@ -121,6 +127,19 @@ describe("opening", () => {
     expect(read).toHaveBeenCalledExactlyOnceWith("ORC-231", "");
     expect(field()).toHaveFocus();
     expect(marked()).toBe(all[0]);
+  });
+
+  test("a bare @ lists five bots at most", async () => {
+    const user = userEvent.setup();
+    renderField({
+      bots: async () => ({
+        bots: [...bots, bot("Maya"), bot("Nix")],
+        productKeys: [],
+      }),
+      items: async () => [],
+    });
+    await user.type(field(), "@");
+    await listed(...all, "Maya, bot");
   });
 
   test("an @ inside a word lists nothing, one after a bracket or a line break does", async () => {
@@ -519,12 +538,26 @@ describe("answers", () => {
   });
 
   test("what the list holds is said once typing rests", async () => {
-    const user = userEvent.setup();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     renderField();
-    await user.type(field(), "@");
-    expect(await screen.findByText("4 bots, 3 items")).toHaveAttribute(
-      "aria-live",
-      "polite",
-    );
+    const region = document.querySelector('[aria-live="polite"]');
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    // not user-event: its own waits would sit on the faked timers
+    const type = async (text: string) => {
+      fireEvent.change(field(), { target: { value: text } });
+      await wait(0);
+    };
+    await wait(0);
+    await type("@lo");
+    await wait(400);
+    // the list holds the same, and the letter still starts the pause again
+    await type("@low");
+    await wait(499);
+    expect(region).toBeEmptyDOMElement();
+    await wait(1);
+    expect(region).toHaveTextContent(/^1 item$/);
   });
 });
