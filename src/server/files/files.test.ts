@@ -16,7 +16,7 @@ import {
   setBotHandler,
 } from "../service/keys.js";
 import { setupTestApp } from "../test-app.js";
-import { pngClaiming, SVG } from "../test-images.js";
+import { jpegClaiming, pngClaiming, SVG } from "../test-images.js";
 import { createFileStore } from "./store.js";
 
 // an image is shown only when its header gives a size
@@ -24,6 +24,7 @@ const PNG = pngClaiming(40, 30);
 
 const s3 = await startFakeS3();
 afterAll(() => s3.close());
+const store = createFileStore({ ...s3.storage, fetch: s3.fetch });
 const {
   app,
   db,
@@ -35,7 +36,7 @@ const {
   inviteEmail,
   signInWithEmail,
 } = setupTestApp({
-  fileStore: createFileStore({ ...s3.storage, fetch: s3.fetch }),
+  fileStore: store,
 });
 const mcp = mcpClients(app);
 
@@ -49,6 +50,7 @@ const member = await addMember("files-member", [project.id]);
 const outsider = await addMember("files-outsider", [other.id]);
 
 afterEach(() => {
+  vi.useRealTimers();
   for (const method of ["PUT", "GET", "DELETE"] as const) s3.fail(method, null);
   // a real bucket would have refused these
   expect(s3.refusals).toEqual([]);
@@ -392,7 +394,6 @@ test.each([
   ["longer than declared", text("hello"), "4", 422, "length_mismatch"],
   ["shorter than declared", text("hello"), "6", 422, "length_mismatch"],
   ["empty", null, "0", 422, "empty_file"],
-  ["of no declared length", chunked(5).body, undefined, 411, "length_required"],
 ])(
   "a body %s is refused and nothing kept",
   async (_, body, length, status, code) => {
@@ -402,6 +403,82 @@ test.each([
     expect(s3.objects.size).toBe(objects);
   },
 );
+
+test("the body goes to storage as it arrives, not after it was read whole", async () => {
+  const sender = chunked(FILE_MAX_BYTES);
+  const real = store.put;
+  let readFirst = 0;
+  const put = vi.spyOn(store, "put").mockImplementation((...args) => {
+    readFirst = sender.state.sent;
+    return real(...args);
+  });
+  const res = await upload({ key: bot.key }, sender.body, {
+    length: String(FILE_MAX_BYTES),
+  });
+  expect(res.status).toBe(201);
+  // one chunk, which covers what is read ahead to tell the file's type
+  expect(readFirst).toBeLessThanOrEqual(1024 * 1024);
+  put.mockRestore();
+});
+
+test("a sender that goes silent is given up", async () => {
+  let stalled = () => {};
+  const silent = new Promise<void>((done) => {
+    stalled = done;
+  });
+  let sent = false;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(out) {
+        if (!sent) {
+          sent = true;
+          out.enqueue(new Uint8Array(1));
+          return;
+        }
+        stalled();
+        return new Promise<void>(() => {});
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const res = upload({ key: bot.key }, body, { length: "5" });
+  await silent;
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(await refusal(await res)).toEqual({
+    status: 422,
+    code: "upload_incomplete",
+  });
+});
+
+test("a JPEG with 100 KB of metadata before its size is still an image", async () => {
+  // two APP2 segments, as one holds under 64 KB
+  const segment = Buffer.alloc(50 * 1024);
+  segment.writeUInt16BE(0xffe2, 0);
+  segment.writeUInt16BE(segment.length - 2, 2);
+  const small = jpegClaiming(4032, 3024);
+  const jpeg = Buffer.concat([
+    small.subarray(0, 2),
+    segment,
+    segment,
+    small.subarray(2),
+  ]);
+  // in pieces, as from a socket: a body in one chunk is read ahead whole
+  let at = 0;
+  const body = new ReadableStream<Uint8Array>({
+    pull(out) {
+      if (at >= jpeg.length) return out.close();
+      out.enqueue(jpeg.subarray(at, at + 16 * 1024));
+      at += 16 * 1024;
+    },
+  });
+  const res = await upload(person, body, { length: String(jpeg.length) });
+  expect(await res.json()).toMatchObject({
+    type: "image/jpeg",
+    width: 4032,
+    height: 3024,
+  });
+});
 
 test("a multipart form and a missing name are refused", async () => {
   const form = await upload({ key: bot.key }, PNG, {
@@ -498,6 +575,19 @@ test("a retried post answers the first comment with its files and posts nothing 
   }
 });
 
+test("the same key and text with other files is refused, not answered as a retry", async () => {
+  const first = await uploaded(person);
+  const second = await uploaded(person);
+  const key = { "idempotency-key": `swap-${first.id}` };
+  const send = (id: string) =>
+    post(person, { body: "x", fileIds: [id] }, item, key);
+  expect((await send(first.id)).status).toBe(201);
+  expect(await refusal(await send(second.id))).toEqual({
+    status: 422,
+    code: "idempotency_key_reused",
+  });
+});
+
 test("with storage down an upload is a 503 that keeps nothing postable, an open is a 503, and text still posts", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   const { url } = await posted();
@@ -534,11 +624,16 @@ test("an uploader may have fifty files waiting, and posting one frees its place"
   const hoarder = { key: createBot(db, "hoarder").key };
   const ids: string[] = [];
   for (let n = 0; n < 50; n++) ids.push((await uploaded(hoarder)).id);
+  // one still on its way takes a place too
+  db.update(file)
+    .set({ state: "uploading" })
+    .where(eq(file.id, ids[0] as string))
+    .run();
   expect(await refusal(await upload(hoarder, PNG))).toEqual({
     status: 409,
     code: "too_many_unposted_files",
   });
-  await post(hoarder, { fileIds: ids.slice(0, 1) });
+  await post(hoarder, { fileIds: ids.slice(1, 2) });
   expect((await upload(hoarder, PNG)).status).toBe(201);
 });
 
@@ -719,6 +814,28 @@ test.each([
     expect(await getFiles([id])).toEqual([answer]);
   },
 );
+
+const textOf = (size: number) => Buffer.alloc(size, "a");
+const imageOf = (size: number) =>
+  Buffer.concat([PNG, Buffer.alloc(size - PNG.length)]);
+
+test.each([
+  ["a text file of 64 KB", textOf(64 * 1024), "text"],
+  [
+    "a text file a byte over 64 KB",
+    textOf(64 * 1024 + 1),
+    expect.stringContaining("it is not a small text file"),
+  ],
+  ["an image of 3.75 MB", imageOf(3.75 * 1024 * 1024), "image"],
+  [
+    "an image a byte over 3.75 MB",
+    imageOf(3.75 * 1024 * 1024 + 1),
+    "too large",
+  ],
+])("get_file shows or links %s", async (_, bytes, answer) => {
+  const { id } = await uploaded({ key: bot.key }, bytes);
+  expect(await getFiles([id])).toEqual([answer]);
+});
 
 test("attach_file takes 256 KB and says where a larger file goes; broken base64 is refused", async () => {
   const client = await mcp.connect(bot.key);

@@ -186,6 +186,7 @@ test("a screen reader hears what was added, refused, uploaded and failed, and no
   });
   add(fileOf("a.png"), fileOf("b.mov"), fileOf("empty.txt", 0));
   uploads.get("a.png")?.progress(0.5);
+  expect(tray.rows()[0]).toMatchObject({ sent: 0.5 });
   await uploads.get("a.png")?.done();
   await uploads.get("b.mov")?.fail(new ApiError(0, "network", "offline"));
   expect(heard).toEqual([

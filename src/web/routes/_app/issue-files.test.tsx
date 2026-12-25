@@ -15,24 +15,29 @@ import { renderApp, signedInAs } from "@/test/app";
 import { commentEntry, commentFile, issue } from "@/test/fixtures";
 import { server } from "@/test/server";
 
-/** Opens TRL-14 with one comment that holds `files`. */
-async function openWith(files: CommentFileView[]) {
+/** Opens TRL-14 with a comment for each list of files. */
+async function openWith(...comments: CommentFileView[][]) {
   signedInAs("member");
   server.use(
     http.get("/api/web/items/TRL-14", () =>
       HttpResponse.json(
         issue({
-          timeline: [
-            commentEntry("e1", "2026-11-10T10:00:00.000Z", {
-              comment: { id: "c1", body: "", sourceAuthor: null, files },
+          timeline: comments.map((files, n) =>
+            commentEntry(`e${n + 1}`, "2026-11-10T10:00:00.000Z", {
+              comment: {
+                id: `c${n + 1}`,
+                body: "",
+                sourceAuthor: null,
+                files,
+              },
             }),
-          ],
+          ),
         }),
       ),
     ),
   );
   const app = renderApp("/products/TRL/14");
-  await screen.findByRole("list", { name: "Files" });
+  await screen.findAllByRole("list", { name: "Files" });
   return app;
 }
 
@@ -46,7 +51,7 @@ describe("an image of a comment, shown large", () => {
 
   test("the arrows go through the comment's images alone, and closing gives focus to the one last shown", async () => {
     const user = userEvent.setup();
-    await openWith([before, csv, after]);
+    await openWith([before, csv, after], [commentFile("elsewhere.png")]);
     await user.click(screen.getByRole("button", { name: "before.png" }));
     const first = await viewer("before.png");
     expect(within(first).getByText("1 of 2")).toBeInTheDocument();

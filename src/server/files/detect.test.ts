@@ -54,7 +54,7 @@ test.each([
   ["PDF", text("%PDF-1.7\n")],
   ["HEIC", text("\0\0\0\x18ftypheic\0\0\0\0")],
   ["plain text", TEXT],
-  ["HTML that starts like a GIF", text("GIF89")],
+  ["a GIF cut off before its size", text("GIF89a")],
   ["a PNG that gives no size", PNG],
   ["a PNG of no width", pngClaiming(0, 10)],
   ["nothing", new Uint8Array()],

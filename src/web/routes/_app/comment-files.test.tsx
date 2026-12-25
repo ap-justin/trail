@@ -130,17 +130,25 @@ const leave = (router: ReturnType<typeof renderApp>["router"]) =>
       }),
   );
 
-/** A drag as jsdom can carry it, over `target`; whether the page took it from the browser. */
+/**
+ * A drag as jsdom can carry it, over `target`; whether the page took it from the browser.
+ * With `folders`, the browser says each of `files` is a folder.
+ */
 function drag(
   kind: "dragStart" | "dragOver" | "drop",
   target: Element,
   types: string[],
   files: File[] = [],
+  { folders = false }: { folders?: boolean } = {},
 ) {
   const event = createEvent[kind](target, {
     dataTransfer: {
       types,
-      items: files.map((file) => ({ kind: "file", getAsFile: () => file })),
+      items: files.map((file) => ({
+        kind: "file",
+        getAsFile: () => file,
+        webkitGetAsEntry: () => ({ isDirectory: folders }),
+      })),
     },
   });
   fireEvent(target, event);
@@ -212,10 +220,13 @@ describe("adding files to a comment", () => {
 
   test("removing a file moves focus to the next one, then the one before, then the text", async () => {
     const { field } = await openBox();
-    await pick(fileOf("a.csv"), fileOf("b.csv"));
+    await pick(fileOf("a.csv"), fileOf("b.csv"), fileOf("c.csv"));
     await uploadsDone();
     const remove = (name: string) =>
       tray().getByRole("button", { name: `Remove ${name}` });
+    // the last has no next one
+    await userEvent.click(remove("c.csv"));
+    expect(remove("b.csv")).toHaveFocus();
     await userEvent.click(remove("a.csv"));
     expect(remove("b.csv")).toHaveFocus();
     await userEvent.keyboard("{Enter}");
@@ -233,6 +244,7 @@ describe("adding files to a comment", () => {
 
 describe("dropping files", () => {
   const label = () => screen.queryByText("Drop to add to your comment");
+  afterEach(() => vi.useRealTimers());
 
   test("a drop anywhere on the sheet adds the files; one outside it adds nothing and never leaves the page", async () => {
     const { field } = await openBox();
@@ -255,10 +267,26 @@ describe("dropping files", () => {
   test("a drag that leaves the window takes the label with it", async () => {
     const { field } = await openBox();
     drag("dragOver", field, ["Files"]);
-    fireEvent.dragLeave(field, { relatedTarget: document.body });
+    // jsdom has no DragEvent, so an init's `relatedTarget` would be dropped
+    const intoChild = createEvent.dragLeave(field);
+    Object.defineProperty(intoChild, "relatedTarget", { value: document.body });
+    vi.useFakeTimers();
+    fireEvent(field, intoChild);
+    // past the wait after which a drag that left takes the label
+    act(() => vi.advanceTimersByTime(200));
     expect(label()).toBeInTheDocument();
+    vi.useRealTimers();
     fireEvent.dragLeave(field);
     await waitFor(() => expect(label()).toBeNull());
+  });
+
+  test("a dropped folder is refused and not sent", async () => {
+    const { field, uploaded } = await openBox();
+    drag("drop", field, ["Files"], [fileOf("photos")], { folders: true });
+    expect(
+      tray().getByText("Not added: folders can't be added"),
+    ).toBeInTheDocument();
+    expect(uploaded).toEqual([]);
   });
 
   test("dragged text is left to the browser", async () => {
@@ -354,6 +382,24 @@ describe("posting while files upload", () => {
     expect(uploaded).toEqual(["fast.csv", "slow.mov", "slow.mov"]);
     expect(posted).toHaveLength(1);
     expect(posted[0]?.fileIds).toEqual(["fast.csv", "slow.mov"]);
+  });
+
+  test("a paste and a drop while Comment waits add nothing", async () => {
+    const slow = held();
+    const { field, uploaded } = await openBox({
+      uploads: { "slow.mov": [slow.answer] },
+    });
+    await pick(fileOf("slow.mov"));
+    await userEvent.click(button());
+    fireEvent.paste(field, {
+      clipboardData: { files: [fileOf("pasted.csv")], getData: () => "" },
+    });
+    // still taken from the browser, which would open the file
+    expect(drag("drop", field, ["Files"], [fileOf("dropped.csv")])).toBe(true);
+    expect(tray().getAllByRole("listitem")).toHaveLength(1);
+    await slow.letGo();
+    await noTray();
+    expect(uploaded).toEqual(["slow.mov"]);
   });
 
   test.each([
@@ -471,6 +517,22 @@ describe("a post that fails", () => {
     expect(uploaded).toEqual(["a.csv"]);
     expect(posted).toHaveLength(2);
     expect(posted[1]).toEqual(posted[0]);
+  });
+
+  test("the same words with a file added after a failed post get a new key", async () => {
+    const { field, posted } = await openBox({ posts: [down] });
+    await userEvent.type(field, "See this");
+    await userEvent.click(button());
+    await waitFor(() => expect(button()).not.toHaveAttribute("aria-busy"));
+    await pick(fileOf("a.csv"));
+    await uploadsDone();
+    await userEvent.click(button());
+    await noTray();
+    expect(posted).toEqual([
+      { key: expect.any(String), body: "See this" },
+      { key: expect.any(String), body: "See this", fileIds: ["a.csv"] },
+    ]);
+    expect(posted[1]?.key).not.toBe(posted[0]?.key);
   });
 
   test("another comment, or the same words posted again, gets a key of its own", async () => {

@@ -1,6 +1,10 @@
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import { FAKE_BUCKET, startFakeS3 } from "../../../scripts/fake-s3.js";
-import { type ByteStream, createFileStore } from "./store.js";
+import {
+  type ByteStream,
+  createFileStore,
+  STORAGE_SILENCE_MS,
+} from "./store.js";
 
 let s3: Awaited<ReturnType<typeof startFakeS3>>;
 beforeAll(async () => {
@@ -8,11 +12,13 @@ beforeAll(async () => {
 });
 afterAll(() => s3.close());
 afterEach(() => {
+  vi.useRealTimers();
   for (const method of ["PUT", "GET", "DELETE"] as const) s3.fail(method, null);
 });
 
-const store = () =>
-  createFileStore({ ...s3.storage, fetch: s3.fetch, silenceMs: 200 });
+/** `silenceMs` is short only where storage stays silent: a busy machine can stall past it. */
+const store = (silenceMs?: number) =>
+  createFileStore({ ...s3.storage, fetch: s3.fetch, silenceMs });
 const streamOf = (text: string) => new Blob([text]).stream() as ByteStream;
 /** A store whose bucket answers as `answer` does. */
 const storeAnswering = (answer: () => Promise<Response>) =>
@@ -54,11 +60,12 @@ test.each([500, "cut", "silent"] as const)(
     s3.fail("GET", failure);
     s3.fail("DELETE", failure);
     const down = { code: "storage_down" };
+    const failing = store(failure === "silent" ? 200 : undefined);
     await expect(
-      store().put("files/two", streamOf("hello"), 5),
+      failing.put("files/two", streamOf("hello"), 5),
     ).rejects.toMatchObject(down);
-    await expect(store().get("files/two")).rejects.toMatchObject(down);
-    await expect(store().delete("files/two")).rejects.toMatchObject(down);
+    await expect(failing.get("files/two")).rejects.toMatchObject(down);
+    await expect(failing.delete("files/two")).rejects.toMatchObject(down);
     expect(s3.objects.has("files/two")).toBe(false);
     expect(log).toHaveBeenCalledTimes(3);
     log.mockRestore();
@@ -101,7 +108,8 @@ test.each([
   async (failure, reason) => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     s3.fail("GET", failure);
-    await expect(store().get("files/two")).rejects.toMatchObject({
+    const failing = store(failure === "silent" ? 200 : undefined);
+    await expect(failing.get("files/two")).rejects.toMatchObject({
       code: "storage_down",
     });
     expect(log.mock.calls).toEqual([["file storage: get failed:", reason]]);
@@ -190,14 +198,29 @@ test("a body that breaks off is its own error, not storage's, and stores nothing
 });
 
 test("a sender slower than storage's own limit is waited for", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let got = "";
+  // as fetch does: takes the whole body, and fails if its signal aborted meanwhile
+  const taking = createFileStore({
+    ...s3.storage,
+    fetch: (async (_, init) => {
+      got = await new Response(init?.body).text();
+      init?.signal?.throwIfAborted();
+      return new Response(null);
+    }) as typeof fetch,
+  });
   let sent = 0;
   const slow: ByteStream = new ReadableStream({
     async pull(out) {
-      await new Promise((done) => setTimeout(done, 300));
+      await new Promise((done) => setTimeout(done, STORAGE_SILENCE_MS + 1));
       if (sent++ === 1) return out.close();
       out.enqueue(new TextEncoder().encode("hello"));
     },
   });
-  await store().put("files/four", slow, 5);
-  expect(s3.objects.get("files/four")?.toString()).toBe("hello");
+  const stored = expect(
+    taking.put("files/four", slow, 5),
+  ).resolves.toBeUndefined();
+  await vi.advanceTimersByTimeAsync(3 * STORAGE_SILENCE_MS);
+  await stored;
+  expect(got).toBe("hello");
 });

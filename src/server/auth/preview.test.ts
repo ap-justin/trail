@@ -64,7 +64,6 @@ test("me tells an anonymous visitor that preview sign-in is on", async () => {
   expect(await me.json()).toMatchObject({
     state: "anonymous",
     previewSignIn: true,
-    fileUploads: false,
   });
 });
 

@@ -87,10 +87,25 @@ test("a failed delete keeps the file on record, out of reach, and is tried again
   // start() runs a pass at once, for what came due while the server was down
   const restarted = after(due + DELETE_RETRY_MS + 60_000);
   restarted.start();
-  await restarted.tick();
+  await vi.waitFor(() => expect(kept()).toEqual({ rows: [], objects: [] }));
   await restarted.stop();
-  expect(kept()).toEqual({ rows: [], objects: [] });
   log.mockRestore();
+});
+
+test("a started worker goes on deleting what comes due later", async () => {
+  await uploaded();
+  let ahead = 0;
+  const worker = createFileWorker({
+    db,
+    store,
+    now: () => Date.now() + ahead,
+    pollMs: 20,
+  });
+  // nothing is due yet, so only a later pass can delete it
+  worker.start();
+  ahead = UNPOSTED_FILE_MS + 60_000;
+  await vi.waitFor(() => expect(kept()).toEqual({ rows: [], objects: [] }));
+  await worker.stop();
 });
 
 test("what a failed upload, or one its server never finished, left in storage is deleted", async () => {
