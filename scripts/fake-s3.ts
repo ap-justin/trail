@@ -28,7 +28,12 @@ function problemWith(req: IncomingMessage): string | null {
   // the bucket is named by the host, never by the path
   const host = req.headers[ASKED_HOST] ?? req.headers.host;
   if (!String(host).startsWith(`${FAKE_BUCKET}.`)) return "NoSuchBucket";
-  if (req.method === "PUT" && req.headers["content-length"] === undefined) {
+  // a body of no declared length is one S3 won't take
+  if (
+    req.method === "PUT" &&
+    (req.headers["content-length"] === undefined ||
+      req.headers["transfer-encoding"] !== undefined)
+  ) {
     return "MissingContentLength";
   }
   return null;

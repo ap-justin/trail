@@ -47,6 +47,29 @@ test.each([500, "cut", "silent"] as const)(
   },
 );
 
+test("a stream goes out with its length, where the bucket would refuse one sent in chunks", async () => {
+  const chunked: typeof fetch = (input, init) => {
+    const { "content-length": _, ...headers } = init?.headers as Record<
+      string,
+      string
+    >;
+    return s3.fetch(input, { ...init, headers });
+  };
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  await expect(
+    createFileStore({ ...s3.storage, fetch: chunked }).put(
+      "files/chunked",
+      streamOf("hello"),
+      5,
+    ),
+  ).rejects.toMatchObject({ code: "storage_down" });
+  log.mockRestore();
+  expect(s3.refusals.splice(0)).toEqual(["MissingContentLength"]);
+
+  await store().put("files/whole", streamOf("hello"), 5);
+  expect(s3.refusals).toEqual([]);
+});
+
 test("a body that breaks off is its own error, not storage's, and stores nothing", async () => {
   const broken: ByteStream = new ReadableStream({
     pull(out) {
