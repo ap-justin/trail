@@ -49,6 +49,7 @@ function renderIssue(overrides: Partial<IssueViewProps> = {}) {
     onComment: vi.fn(),
     commentPending: false,
     commentError: null,
+    tray: null,
     answers: noAnswers,
     shownImageId: null,
     onShowImage: vi.fn(),
@@ -1092,7 +1093,10 @@ describe("comment box", () => {
       "  Ship it  ",
     );
     await user.click(screen.getByRole("button", { name: "Comment" }));
-    expect(props.onComment).toHaveBeenCalledWith("Ship it");
+    expect(props.onComment).toHaveBeenCalledWith({
+      body: "Ship it",
+      fileIds: [],
+    });
   });
 
   test('says "Commenting as {name}" with no kind pill', () => {
@@ -1850,9 +1854,10 @@ describe("notes", () => {
       "  Thanks, this saved me an hour  ",
     );
     await user.click(screen.getByRole("button", { name: "Comment" }));
-    expect(props.onComment).toHaveBeenCalledWith(
-      "Thanks, this saved me an hour",
-    );
+    expect(props.onComment).toHaveBeenCalledWith({
+      body: "Thanks, this saved me an hour",
+      fileIds: [],
+    });
   });
 
   test("an archived note reads Archived", () => {

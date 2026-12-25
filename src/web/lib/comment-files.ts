@@ -242,7 +242,7 @@ export function trayState(rows: readonly TrayRow[]) {
   return {
     /** any file on its way or uploaded: enough for a comment without text */
     hasFiles: rows.some((row) => isCounted(row) && row.kind !== "failed"),
-    hasFailed: rows.some((row) => row.kind === "failed"),
+    failed: rows.filter((row) => row.kind === "failed").length,
     uploading: rows.filter(isMoving).length,
     /** in the order added, to post */
     fileIds: rows.flatMap((row) =>
@@ -275,3 +275,6 @@ export function trayNews(
     }),
   ];
 }
+
+/** Whether leaving the page would lose a file the person added. */
+export const hasUnposted = (rows: readonly TrayRow[]) => rows.some(isCounted);

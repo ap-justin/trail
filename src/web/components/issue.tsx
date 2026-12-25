@@ -10,7 +10,6 @@ import {
   HourglassIcon,
 } from "lucide-react";
 import {
-  type FormEvent,
   Fragment,
   type ReactNode,
   type RefObject,
@@ -23,6 +22,7 @@ import {
 import { ActorAvatar, ActorName, BotTitle } from "@/components/actor";
 import { AnswerAsk, AnswerNotice, focusIsLost } from "@/components/answer-ask";
 import { AppLink, textLinkFocus, textLinkTap } from "@/components/app-link";
+import { CommentBox, type CommentBoxProps } from "@/components/comment-box";
 import { CommentFiles, isImage } from "@/components/comment-files";
 import { ImageViewer } from "@/components/image-viewer";
 import { ItemDependencies } from "@/components/item-dependencies";
@@ -39,9 +39,7 @@ import {
   typeLabel,
   waitingOnOf,
 } from "@/components/status";
-import { TagField } from "@/components/tag-field";
 import { KeyPill, KeyText, LabelChip } from "@/components/text";
-import { Button } from "@/components/ui/button";
 import { stepStateOf, WorkflowStateLabel } from "@/components/workflow-state";
 import type {
   EntryView,
@@ -71,10 +69,12 @@ export type IssueViewProps = {
   viewer: { name: string };
   onRetry: () => void;
   /** Post a comment; the box clears once `commentPending` falls with no `commentError`. */
-  onComment: (body: string) => void;
+  onComment: CommentBoxProps["onComment"];
   commentPending: boolean;
   /** Why the last comment didn't post, under the box; null when it did. */
   commentError: ReactNode;
+  /** The files being added to the comment; null where files can't be. */
+  tray: CommentBoxProps["tray"];
   /** The viewer's answers, when the item waits on them. */
   answers: Answers;
   /** The image of a comment shown large, by its file's id; null for none. */
@@ -1337,79 +1337,6 @@ function Timeline({
   );
 }
 
-function CommentBox({
-  itemKey,
-  viewer,
-  onComment,
-  pending,
-  error,
-}: {
-  itemKey: string;
-  viewer: { name: string };
-  onComment: (body: string) => void;
-  pending: boolean;
-  error: ReactNode;
-}) {
-  const [body, setBody] = useState("");
-  const [wasPending, setWasPending] = useState(pending);
-  if (pending !== wasPending) {
-    setWasPending(pending);
-    // the comment landed: it is in the timeline now, so the box starts over
-    if (!pending && !error) setBody("");
-  }
-  const fieldId = useId();
-  const errorId = useId();
-  const reasonId = useId();
-  const empty = body.trim() === "";
-
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (empty || pending) return;
-    onComment(body.trim());
-  };
-
-  return (
-    <form onSubmit={submit} className="mt-10 flex flex-col">
-      <label htmlFor={fieldId} className="mb-1.5 font-medium">
-        Comment
-      </label>
-      <TagField
-        itemKey={itemKey}
-        id={fieldId}
-        value={body}
-        onValueChange={setBody}
-        aria-describedby={errorId}
-        aria-invalid={error ? true : undefined}
-        className="min-h-21 resize-none text-sm"
-      />
-      <p id={errorId} role="status" className="mt-1 text-xs text-destructive">
-        {error}
-      </p>
-      {/* below lg the reason runs on in the same sentence and the button takes its own row */}
-      <div className="mt-1 text-muted-foreground lg:flex lg:flex-wrap lg:items-center lg:gap-x-2.5 lg:gap-y-2">
-        <p className="min-w-0 flex-1 max-lg:inline">
-          Commenting as {strong(viewer.name)}. Markdown works.
-        </p>{" "}
-        {empty && (
-          <p id={reasonId} className="max-lg:inline lg:text-xs">
-            Write something to post it
-          </p>
-        )}
-        {/* aria-disabled, not disabled: the button keeps focus and its reason stays announced */}
-        <Button
-          type="submit"
-          aria-disabled={empty || undefined}
-          aria-describedby={empty ? reasonId : undefined}
-          aria-busy={pending || undefined}
-          className="max-lg:mt-3 max-lg:flex max-lg:w-full"
-        >
-          {pending ? "Commenting…" : "Comment"}
-        </Button>
-      </div>
-    </form>
-  );
-}
-
 /**
  * An item (issue, todo or note) as people see it: everything read-only except the comment box
  * at the end of the timeline. At 1440 a main column beside a 280px rail of Properties, Links, About
@@ -1465,6 +1392,7 @@ export function IssueView(props: IssueViewProps) {
           onComment={props.onComment}
           pending={props.commentPending}
           error={props.commentError}
+          tray={props.tray}
         />
       </section>
     </div>

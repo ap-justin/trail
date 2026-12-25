@@ -230,11 +230,22 @@ export const api = {
     title: string;
     description: string;
   }) => request<WebItemView>(web("/issues"), json("POST", issue)),
-  comment: (issueKey: string, body: string) =>
-    request<WebPostedCommentView>(
-      web(`/items/${seg(issueKey)}/comments`),
-      json("POST", { body }),
-    ),
+  /**
+   * Text, uploaded files, or both. trail answers a second post with the same
+   * `idempotencyKey` with the first one's comment, so a retry never posts twice.
+   */
+  comment: (
+    issueKey: string,
+    { body, fileIds }: { body: string; fileIds: string[] },
+    idempotencyKey: string,
+  ) =>
+    request<WebPostedCommentView>(web(`/items/${seg(issueKey)}/comments`), {
+      ...json("POST", {
+        ...(body !== "" && { body }),
+        ...(fileIds.length > 0 && { fileIds }),
+      }),
+      headers: { "idempotency-key": idempotencyKey },
+    }),
   /** One file's bytes, for a comment on the item to name by the id this answers. */
   uploadFile: (
     issueKey: string,

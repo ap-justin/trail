@@ -85,16 +85,20 @@ export function meView(state: MeView["state"]): MeView {
 
 /**
  * Answers `/me` with `state`, the reads of the strips above the feed with nothing, and the People tabs' bot and server invite counts with none; `server.use` it again to
- * change who is signed in.
+ * change who is signed in. `me` changes what else `/me` says.
  */
-export function signedInAs(state: MeView["state"]) {
+export function signedInAs(state: MeView["state"], me: Partial<MeView> = {}) {
   serveInProgress();
   serveWaitingOnYou();
   serveSinceLastVisit();
   serveBots();
   serveServerInvites();
   serveTags();
-  server.use(http.get("/api/web/me", () => HttpResponse.json(meView(state))));
+  server.use(
+    http.get("/api/web/me", () =>
+      HttpResponse.json({ ...meView(state), ...me }),
+    ),
+  );
 }
 
 /** Answers the owner's bot list with `items`, none by default, recording each request's URL. */

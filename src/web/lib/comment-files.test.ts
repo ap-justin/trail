@@ -124,7 +124,7 @@ test("a file over the limit, an empty one and a folder are refused unsent, and a
   expect(upload).not.toHaveBeenCalled();
   expect(trayState(tray.rows())).toEqual({
     hasFiles: false,
-    hasFailed: false,
+    failed: 0,
     uploading: 0,
     fileIds: [],
   });
@@ -135,7 +135,7 @@ test("a failed upload can be tried again, and keeps its place", async () => {
   add(fileOf("a.png"), fileOf("b.png"));
   await uploads.get("a.png")?.fail(new ApiError(503, "storage_down", "down"));
   expect(kinds()).toEqual(["failed", "uploading"]);
-  expect(trayState(tray.rows()).hasFailed).toBe(true);
+  expect(trayState(tray.rows()).failed).toBe(1);
   tray.retry(idOf("a.png"));
   expect(kinds()).toEqual(["uploading", "uploading"]);
   await uploads.get("a.png")?.done();

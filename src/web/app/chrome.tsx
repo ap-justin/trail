@@ -20,6 +20,8 @@ export type Session = {
   viewer: ShellViewer;
   products: WebProductRefView[];
   ownerName: string;
+  /** Whether files can be added to comments. */
+  fileUploads: boolean;
 };
 
 /** The signed-in viewer `/me` describes, or null when it lets no one in. */
@@ -36,6 +38,7 @@ export function sessionOf(me: MeView): Session | null {
     },
     products: me.products,
     ownerName: me.ownerName,
+    fileUploads: me.fileUploads,
   };
 }
 

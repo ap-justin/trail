@@ -4,13 +4,11 @@ import { AppPage, useChrome } from "@/app/chrome";
 import { NotFoundPage } from "@/app/not-found-page";
 import { IssueBreadcrumb, IssueView } from "@/components/issue";
 import { api, isNotFound } from "@/lib/api";
-import type { WebItemView } from "@/lib/api-types";
 import { loadableOf } from "@/lib/loadable";
 import { itemParams, paths } from "@/lib/paths";
-import { withPosted } from "@/lib/posted-comment";
 import { keys } from "@/lib/queries";
-import { useAction } from "@/lib/use-action";
 import { useAnswerAsk } from "@/lib/use-answer-ask";
+import { useCommenting } from "@/lib/use-commenting";
 import { useShownImage } from "@/lib/use-shown-image";
 
 export const Route = createFileRoute("/_app/products/$key/$n")({
@@ -38,17 +36,7 @@ function ItemPage() {
     },
     enabled: numbered,
   });
-  // the key travels with the write: Query hands a pending write the latest render's options
-  const comment = useAction(
-    (vars: { key: string; body: string }) => api.comment(vars.key, vars.body),
-    (posted, vars) => {
-      queryClient.setQueryData<WebItemView>(
-        keys.issue(vars.key),
-        (current) => current && withPosted(current, posted),
-      );
-    },
-  );
-
+  const { comment, tray } = useCommenting(key, session.fileUploads);
   const answers = useAnswerAsk();
   const image = useShownImage();
 
@@ -80,9 +68,10 @@ function ItemPage() {
         issue={loadableOf(issue)}
         viewer={session.viewer}
         onRetry={() => void issue.refetch()}
-        onComment={(body) => comment.run({ key, body })}
+        onComment={comment.post}
         commentPending={comment.pending}
-        commentError={comment.error?.message ?? null}
+        commentError={comment.error}
+        tray={tray}
         answers={answers}
         shownImageId={image.shownId}
         onShowImage={image.show}

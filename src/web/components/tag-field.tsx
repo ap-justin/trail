@@ -1,6 +1,7 @@
 import {
   type ComponentProps,
   type KeyboardEvent,
+  type ReactNode,
   type Ref,
   type RefObject,
   useEffect,
@@ -121,6 +122,7 @@ export function TagField({
   itemKey,
   value,
   onValueChange,
+  news,
   ref,
   ...props
 }: {
@@ -128,10 +130,12 @@ export function TagField({
   itemKey: string;
   value: string;
   onValueChange: (value: string) => void;
+  /** What else a screen reader hears from the box the field is in; its one live region is here. */
+  news?: ReactNode;
   ref?: Ref<HTMLTextAreaElement>;
 } & Pick<
   ComponentProps<typeof Textarea>,
-  "id" | "className" | "readOnly" | "aria-describedby" | "aria-invalid"
+  "id" | "className" | "bare" | "readOnly" | "aria-describedby" | "aria-invalid"
 >) {
   const source = useTagSource();
   const fieldRef = useRef<HTMLTextAreaElement>(null);
@@ -385,7 +389,7 @@ export function TagField({
         aria-controls={listed && rows.length > 0 ? listId : undefined}
         aria-activedescendant={listed ? marked?.id : undefined}
       />
-      <Announcement text={summary} typed={typed} />
+      <Announcement text={summary} typed={typed} news={news} />
       {shown &&
         createPortal(
           <TagPanel
@@ -650,7 +654,15 @@ function SkeletonRows() {
 }
 
 /** Says what the list holds once typing rests, in a region that is always there. */
-function Announcement({ text, typed }: { text: string; typed: string }) {
+function Announcement({
+  text,
+  typed,
+  news,
+}: {
+  text: string;
+  typed: string;
+  news: ReactNode;
+}) {
   const [said, setSaid] = useState("");
   // biome-ignore lint/correctness/useExhaustiveDependencies: each letter starts the wait again
   useEffect(() => {
@@ -660,6 +672,7 @@ function Announcement({ text, typed }: { text: string; typed: string }) {
   return (
     <p aria-live="polite" className="sr-only">
       {said}
+      {news}
     </p>
   );
 }
