@@ -9,7 +9,10 @@ export type ItemTagView = Omit<WebMentionsView["items"][number], "ref"> & {
 
 const TITLE_MAX = 48;
 
-/** `title` whole when it is at most 48 characters, else cut after a word that fits, with "…". */
+/**
+ * `title` whole when it is at most 48 characters, else cut after the last word that fits, or
+ * inside a first word too long to, with "…".
+ */
 export function cutTitle(title: string): string {
   const characters = [...title];
   if (characters.length <= TITLE_MAX) return title;
@@ -45,8 +48,8 @@ const asTyped = new Set(["code", "pre", "a"]);
 const EDGE = 200;
 
 /**
- * Turns what a parsed text names into tags: the words a mention told a bot with, and the keys
- * the server says the viewer can open. Code, links and addresses are left as typed.
+ * Turns what a parsed text names into tags: the bots named with an @, and the keys the server
+ * says the viewer can open. Code and links are left as typed, and so is a key in an address.
  */
 export function rehypeTags({
   source,

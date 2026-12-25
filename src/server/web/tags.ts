@@ -53,7 +53,7 @@ const tagBots = createRoute({
   responses: {
     200: jsonContent(
       webTagBotsSchema,
-      "The bots a comment on the item can tell, and how the keys of items start",
+      "The bots the @ list offers on the item, and the product keys an item's key can start with",
     ),
     404: jsonContent(errorSchema, "No such item"),
   },
@@ -153,7 +153,7 @@ const lastActs = (db: Db, itemId: string): Map<string, number> =>
       .map(({ id, seq }) => [id, seq]),
   );
 
-/** The bots a comment on the item can tell, in the order a bare @ lists them. */
+/** The bots that can read and comment on the item, of those the viewer may see, in the order a bare @ lists them. */
 function botsFor(db: Db, member: Member, target: IssueRow) {
   const ids = [...liveScopes(db)].flatMap(([id, scopes]) =>
     canComment(db, target, scopes) ? id : [],

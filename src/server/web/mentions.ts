@@ -12,9 +12,9 @@ import { visibleIds } from "./visible.js";
 const LOOKUP_MAX = 500;
 
 /**
- * What these texts name, for this viewer: the bots a mention in them tells,
- * and the items whose key they spell, found as `visibleItem` finds one. A
- * hidden item is left out exactly as a missing one is.
+ * What these texts name, for this viewer: the bots named with an @, told of
+ * it or not, and the items whose key they spell, found as `visibleItem` finds
+ * one. A hidden item is left out exactly as a missing one is.
  */
 export function mentionsIn(
   db: Db,

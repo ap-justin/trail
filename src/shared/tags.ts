@@ -20,7 +20,8 @@ const itemKey = new RegExp(
 /**
  * The bots `text` names with an @, in any case of A-Z. The longest name wins,
  * as a name can contain spaces or punctuation, or start with another bot's
- * name. A comment tells exactly these bots, and the page marks these words.
+ * name. A comment's notices read its raw text this way, so a name in code
+ * counts there, while the page leaves one in code or a link as typed.
  */
 export function botMentions<B extends { name: string }>(
   text: string,

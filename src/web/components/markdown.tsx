@@ -63,7 +63,7 @@ const components: Components = {
 /**
  * Bot- and person-written Markdown (GFM). Raw HTML renders as the literal text it is,
  * never as elements, and images are not rendered: the CSP allows same-origin images only.
- * With `tags`, the bots and items the text names read as links.
+ * With `tags`, the bots and items the text names outside code and links show as tags.
  */
 export function Markdown({
   children,

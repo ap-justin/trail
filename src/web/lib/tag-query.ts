@@ -40,7 +40,7 @@ export function movedBy(
   return at >= editEnd ? at + after.length - before.length : at;
 }
 
-/** Whether `typed` is a product's key, whose items are listed and no bots. */
+/** Whether `typed` is a product's key, in any case. */
 const isProductKey = (typed: string, productKeys: readonly string[]) =>
   productKeys.includes(typed.toUpperCase());
 

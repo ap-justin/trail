@@ -2559,7 +2559,7 @@ const webItemRefSchema = webItemNameSchema.extend(webWaitFields);
 const webItemLinkSchema = webItemNameSchema.extend({
   status: webItemStatusSchema,
 });
-/** What the tags in an item's texts name: only words the server read as a bot or an item the viewer can open, each once. */
+/** What an item's texts name: the bots, and the items the viewer can open, each name and key once. Those in code count too, though the page doesn't tag them. */
 const webMentionsSchema = z.object({
   bots: z
     .array(
@@ -3104,7 +3104,7 @@ export const webPostedCommentSchema = entrySchema.and(
 export const webTagBotsSchema = z.object({
   bots: z.array(webActorSchema).meta({
     description:
-      "The bots a live key of which can read and comment on the item: its assignee, the others in its activity, latest first, then the rest by name. For anyone but the owner, only bots they already see in the item's product.",
+      "The bots whose live keys can read and comment on the item: its assignee, the others in its activity, latest first, then the rest by name. For anyone but the owner, only bots they already see in the item's product.",
   }),
   productKeys: z.array(z.string()).meta({
     description:

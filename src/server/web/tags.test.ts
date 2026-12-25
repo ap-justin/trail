@@ -153,7 +153,7 @@ test("someone who can't open an item sees no trace of it: on a page, in the repl
   for (const route of ["bots", "items"]) {
     const missing = await get(`/items/NOPE-1/tags/${route}`, member);
     expect(missing.status).toBe(404);
-    // its former key and a source key, each of which finds it for the owner
+    // one hidden item's former key and another's source key, which find them for the owner
     for (const ref of [secret, "src-4"]) {
       const path = `/items/${ref}/tags/${route}`;
       expect((await get(path, ownerCookie)).status, path).toBe(200);
@@ -254,7 +254,7 @@ test("the keys sent for the list start only the items of products the viewer see
   );
 });
 
-test("the bots a comment tells are named in their own spelling, with their page for the owner alone", async () => {
+test("the bots named with an @ come in their own spelling, with their page for the owner alone", async () => {
   const p = addProject("Bots");
   const kit = createBot(db, "Kit").actor;
   createBot(db, "Kit Tran");
@@ -279,7 +279,7 @@ test("a comment full of keys is resolved whole", async () => {
   expect(refs(await mentions(page))).toEqual([[last, last]]);
 });
 
-test("the bots listed are those a live key of which can read and comment on the item now", async () => {
+test("the bots listed are those whose live keys can read and comment on the item now", async () => {
   const p = addProject("Reach");
   const elsewhere = addProject("Elsewhere");
   const joint = addProject("Joint");
