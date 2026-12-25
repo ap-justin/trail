@@ -91,6 +91,7 @@ const noRoute = [
   "get_item",
   "get_project",
   "get_product",
+  "get_overview",
   "get_issue",
   "get_thread",
   "get_file",
@@ -157,6 +158,12 @@ const pairs: {
   },
   // REST always answers whole rows, so full is the tool's alone
   { tool: "list_items", rest: "get /items", toolOnly: ["full"] },
+  { tool: "search", rest: "get /search" },
+  {
+    tool: "record_decision",
+    rest: "post /decisions",
+    toolOnly: ["idempotency_key"],
+  },
   {
     tool: "add_comment",
     rest: "post /items/{key}/comments",

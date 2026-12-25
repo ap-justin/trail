@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "a6f1d759-edd1-4e84-85a7-f699e272a263",
+  "id": "53995984-b6c7-4994-8a6e-95ffa330a152",
   "prevId": "e9f1bc09-4bbe-4b62-bc4d-9137697fd70a",
   "tables": {
     "account": {
@@ -1455,14 +1455,6 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
-        },
-        "file_count": {
-          "name": "file_count",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
         }
       },
       "indexes": {
@@ -1518,203 +1510,7 @@
       "checkConstraints": {
         "comment_body_check": {
           "name": "comment_body_check",
-          "value": "length(\"body\") > 0 or \"file_count\" > 0"
-        }
-      }
-    },
-    "file": {
-      "name": "file",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "issue_id": {
-          "name": "issue_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "uploader_id": {
-          "name": "uploader_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "comment_id": {
-          "name": "comment_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "position": {
-          "name": "position",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "size": {
-          "name": "size",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "type": {
-          "name": "type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "width": {
-          "name": "width",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "height": {
-          "name": "height",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "state": {
-          "name": "state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "delete_at": {
-          "name": "delete_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "file_comment_position_unique": {
-          "name": "file_comment_position_unique",
-          "columns": [
-            "comment_id",
-            "position"
-          ],
-          "isUnique": true,
-          "where": "\"comment_id\" is not null"
-        },
-        "file_delete_at_idx": {
-          "name": "file_delete_at_idx",
-          "columns": [
-            "delete_at"
-          ],
-          "isUnique": false,
-          "where": "\"delete_at\" is not null"
-        },
-        "file_uploader_unposted_idx": {
-          "name": "file_uploader_unposted_idx",
-          "columns": [
-            "uploader_id"
-          ],
-          "isUnique": false,
-          "where": "\"comment_id\" is null"
-        }
-      },
-      "foreignKeys": {
-        "file_issue_id_issue_id_fk": {
-          "name": "file_issue_id_issue_id_fk",
-          "tableFrom": "file",
-          "tableTo": "issue",
-          "columnsFrom": [
-            "issue_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "file_uploader_id_actor_id_fk": {
-          "name": "file_uploader_id_actor_id_fk",
-          "tableFrom": "file",
-          "tableTo": "actor",
-          "columnsFrom": [
-            "uploader_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "file_comment_id_comment_id_fk": {
-          "name": "file_comment_id_comment_id_fk",
-          "tableFrom": "file",
-          "tableTo": "comment",
-          "columnsFrom": [
-            "comment_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "file_name_check": {
-          "name": "file_name_check",
-          "value": "length(\"name\") > 0"
-        },
-        "file_size_check": {
-          "name": "file_size_check",
-          "value": "\"size\" between 1 and 10485760"
-        },
-        "file_type_check": {
-          "name": "file_type_check",
-          "value": "\"type\" in ('image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/octet-stream')"
-        },
-        "file_dimensions_check": {
-          "name": "file_dimensions_check",
-          "value": "case when \"type\" = 'application/octet-stream' then \"width\" is null and \"height\" is null else ifnull(\"width\", 0) > 0 and ifnull(\"height\", 0) > 0 end"
-        },
-        "file_state_check": {
-          "name": "file_state_check",
-          "value": "\"state\" in ('uploading', 'ready', 'posted', 'deleting')"
-        },
-        "file_posted_check": {
-          "name": "file_posted_check",
-          "value": "(\"state\" = 'posted') = (\"comment_id\" is not null) and (\"state\" = 'posted') = (\"position\" is not null) and (\"state\" = 'posted') = (\"delete_at\" is null)"
-        },
-        "file_position_check": {
-          "name": "file_position_check",
-          "value": "\"position\" between 0 and 9"
+          "value": "length(\"body\") > 0"
         }
       }
     },
@@ -4197,6 +3993,119 @@
         "project_status_update_health_check": {
           "name": "project_status_update_health_check",
           "value": "\"health\" in ('on_track', 'at_risk', 'off_track')"
+        }
+      }
+    },
+    "search_doc": {
+      "name": "search_doc",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "issue_id": {
+          "name": "issue_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "comment_id": {
+          "name": "comment_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "part": {
+          "name": "part",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "length": {
+          "name": "length",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "written_at": {
+          "name": "written_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "search_doc_item_part_unique": {
+          "name": "search_doc_item_part_unique",
+          "columns": [
+            "issue_id",
+            "part"
+          ],
+          "isUnique": true,
+          "where": "\"comment_id\" is null"
+        },
+        "search_doc_comment_unique": {
+          "name": "search_doc_comment_unique",
+          "columns": [
+            "comment_id"
+          ],
+          "isUnique": true,
+          "where": "\"comment_id\" is not null"
+        },
+        "search_doc_issue_idx": {
+          "name": "search_doc_issue_idx",
+          "columns": [
+            "issue_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "search_doc_issue_id_issue_id_fk": {
+          "name": "search_doc_issue_id_issue_id_fk",
+          "tableFrom": "search_doc",
+          "tableTo": "issue",
+          "columnsFrom": [
+            "issue_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "search_doc_comment_id_comment_id_fk": {
+          "name": "search_doc_comment_id_comment_id_fk",
+          "tableFrom": "search_doc",
+          "tableTo": "comment",
+          "columnsFrom": [
+            "comment_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "search_doc_part_check": {
+          "name": "search_doc_part_check",
+          "value": "\"part\" in ('title', 'description', 'result', 'comment')"
+        },
+        "search_doc_comment_check": {
+          "name": "search_doc_comment_check",
+          "value": "(\"part\" = 'comment') = (\"comment_id\" is not null)"
         }
       }
     },

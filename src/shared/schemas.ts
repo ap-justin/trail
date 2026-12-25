@@ -15,6 +15,7 @@ import {
   messagingPeerScopes,
   productKinds,
   projectHealths,
+  searchParts,
   webhookSubscriptionKinds,
 } from "../server/db/schema.js";
 import {
@@ -35,12 +36,16 @@ import {
   CHOICE_MAX,
   CHOICES_MAX,
   CHOICES_MIN,
+  DECIDED_BY_MAX,
   ISSUE_LABELS_MAX,
   ISSUE_LINKS_MAX,
   ITEM_NOTES_MAX,
   NOTE_ABOUT_MAX,
+  OVERVIEW_FINISHED_DAYS,
   PARKED_REASON_MAX,
   RESULT_MAX,
+  SEARCH_LIMIT,
+  SEARCH_WORDS_MAX,
   SLUG_MAX,
   STATUS_FILTER_HELP,
   WAITING_ON_MAX,
@@ -334,6 +339,111 @@ export const projectWorkflowSchema = z
   })
   .openapi("ProjectWorkflow");
 
+const overviewRow = itemRefSchema.pick({ key: true, title: true });
+const leftOutCount = z.number().int().min(0);
+
+export const overviewSchema = z
+  .object({
+    product: productSchema.pick({ key: true, name: true }).extend({
+      description: z.string().optional().meta({
+        description:
+          "The start of its description, when it has one and this key reads the product whole.",
+      }),
+    }),
+    decisions: z
+      .array(
+        overviewRow.extend({
+          reason: z.string(),
+          decidedBy: z.string().meta({ example: "Sam" }),
+          decidedAt: timestamp,
+        }),
+      )
+      .meta({
+        description: "The decisions in force, the latest first.",
+      }),
+    waitingOnPeople: z
+      .array(
+        overviewRow.extend({
+          waitingOn: z.string().meta({ example: "Sam" }),
+          ask: z.string(),
+        }),
+      )
+      .meta({
+        description:
+          "Unfinished work that waits on a person, the longest wait first.",
+      }),
+    inProgress: z
+      .array(overviewRow.extend({ assignee: z.string().nullable() }))
+      .meta({
+        description:
+          "Work in progress that waits on no person and no date, the last changed first.",
+      }),
+    finished: z
+      .array(
+        overviewRow.extend({
+          status: z.enum(["done", "canceled"]),
+          result: z.string().nullable(),
+          completedAt: timestamp,
+        }),
+      )
+      .meta({
+        description: `Work done or canceled in the last ${OVERVIEW_FINISHED_DAYS} days, the latest first.`,
+      }),
+    notes: z.array(overviewRow).meta({
+      description:
+        "The current notes that are no decision, the last changed first.",
+    }),
+    leftOut: z
+      .object({
+        decisions: leftOutCount,
+        waitingOnPeople: leftOutCount,
+        inProgress: leftOutCount,
+        finished: leftOutCount,
+        notes: leftOutCount,
+      })
+      .meta({
+        description:
+          "How many more of each this key reaches that the overview had no room for.",
+      }),
+    next: z.string().meta({ description: "Where to read the rest." }),
+  })
+  .openapi("Overview");
+
+/** What an item and a search hit carry when they are a decision, or a note one replaced. */
+const decisionParts = {
+  decision: z
+    .object({
+      decidedBy: z.string().meta({
+        description:
+          "Who decided: the name the recording bot sent, else the author of the comment.",
+        example: "Sam",
+      }),
+      decidedAt: timestamp,
+      source: z
+        .object({
+          item: z.string().meta({ example: "TRL-12" }),
+          commentId: id,
+        })
+        .nullable()
+        .meta({
+          description:
+            "The comment that holds the decision, and its item's key; null when none this key reaches does.",
+        }),
+      replaces: z.array(itemRefSchema).meta({
+        description: "The notes it replaced that this key reaches, by key.",
+      }),
+    })
+    .optional()
+    .meta({
+      description:
+        "Only on a note that is a decision: the title says what was decided, the description why.",
+    }),
+  replacedBy: itemRefSchema.optional().meta({
+    description:
+      "Only on a note a decision replaced: that decision, when this key reaches it. Go by that one while its status is current.",
+  }),
+};
+
 export const issueSchema = z
   .object({
     id,
@@ -466,6 +576,7 @@ export const issueSchema = z
       description:
         "On a note only: the items it is about that this key reaches, by key.",
     }),
+    ...decisionParts,
     notes: z
       .array(itemRefSchema)
       .optional()
@@ -507,7 +618,13 @@ export const updatedItemSchema = issueSchema
 
 // the routes from before notes find no note, so a note's fields never reach them
 export const legacyIssueSchema = issueSchema
-  .omit({ about: true, notes: true, notesCount: true })
+  .omit({
+    about: true,
+    decision: true,
+    replacedBy: true,
+    notes: true,
+    notesCount: true,
+  })
   .extend({
     type: z
       .enum(["issue", "todo"])
@@ -1434,7 +1551,8 @@ export const activityPageSchema = pageSchema(activityEventSchema).extend({
 const name = z.string().min(1).max(200);
 const title = z.string().min(1).max(300);
 // counted in UTF-16 units, so at most 192 KiB of UTF-8: room under MAX_BODY_BYTES (server/api/routes.ts)
-const text = z.string().max(64 * 1024);
+const DESCRIPTION_MAX = 64 * 1024;
+const text = z.string().max(DESCRIPTION_MAX);
 
 // Strict, so a misspelled field is a 422 rather than a write that silently skips it.
 const productRef = id.meta({
@@ -1891,7 +2009,7 @@ export const createdPlanSchema = z
   })
   .openapi("CreatedPlan");
 
-/** Where file_issue and add_note file, as requireFilingGrant (service/index.ts) enforces it. */
+/** Where file_issue, add_note and record_decision file, as requireFilingGrant (service/index.ts) enforces it. */
 const FILABLE_PRODUCTS =
   "a product this key lists (an unrestricted key, any product) or one a project it lists draws from. list_products also lists the products this key reads only through a project drawing from its own products, and those take nothing: that is forbidden_scope, naming the product to file on instead and the grant to ask for";
 
@@ -1962,6 +2080,72 @@ export const noteCreateSchema = z
     anyOf: [{ required: ["product"] }, { required: ["project"] }],
   })
   .openapi("NoteCreate");
+
+const REASON_MISSING =
+  "say why this was decided, and what was turned down, so a later bot can tell whether it still holds";
+
+export const decisionCreateSchema = z
+  .strictObject(
+    {
+      decision: title.meta({
+        description:
+          "What was decided, in one line that reads on its own. It becomes the note's title.",
+        example: "Exports are CSV files, not a live feed",
+      }),
+      reason: z
+        .string(REASON_MISSING)
+        .min(1, REASON_MISSING)
+        .max(DESCRIPTION_MAX)
+        .meta({
+          description:
+            "Why, and what was turned down. It becomes the note's description.",
+        }),
+      decided_by: z.string().optional().meta({
+        maxLength: DECIDED_BY_MAX,
+        description:
+          "Who decided, by name, as free text. Required, unless comment names the comment they decided in: then its author.",
+        example: "Sam",
+      }),
+      decided_at: z.string().optional().meta({
+        description:
+          "When it was decided, an ISO time with Z or an offset. Left out, when comment was posted, else now.",
+        example: "2026-12-01T09:00:00Z",
+      }),
+      comment: z.string().min(1).max(200).optional().meta({
+        description:
+          "The id of the comment that holds the decision, as list_comments and search give it. It fills in decided_by, decided_at, about (its item) and, without project, product (its item's), each unless sent.",
+      }),
+      product: productRef.optional().meta({
+        description: `The key (like TRL) of the product the decision is about: ${FILABLE_PRODUCTS}. Left out, the project's one product, or, without project, the product of comment's item.`,
+      }),
+      project: projectSlug.optional().meta({
+        description: joiningProject("the decision joins that project"),
+      }),
+      about: aboutKeys.optional().meta({
+        description: `Keys of the items the decision applies to, like TRL-12, in any product this key reaches, at most ${NOTE_ABOUT_MAX}; get_item on each lists the decision in its notes.`,
+      }),
+      replaces: aboutKeys.optional().meta({
+        description:
+          "Keys of the current notes, decisions or not, that this one takes the place of. Each is archived and names this one as replacedBy; you must be allowed to edit it.",
+      }),
+      separate: z.boolean().optional().meta({
+        description:
+          "true when any of the similar notes a refusal listed still holds: the decision is saved beside those that replaces doesn't name.",
+      }),
+    },
+    renamedFields({
+      title:
+        "the argument is decision, so send decision instead; title is the field items answer with",
+      description:
+        "the argument is reason, so send reason instead; description is the field items answer with",
+      decidedBy:
+        "the argument is decided_by, so send decided_by instead; decidedBy is the field items answer with",
+      decidedAt:
+        "the argument is decided_at, so send decided_at instead; decidedAt is the field items answer with",
+      commentId: "the argument is comment, so send comment instead",
+    }),
+  )
+  .openapi("DecisionCreate");
 
 /** POST /items: a todo, an issue or a note by `type`. */
 export const itemCreateSchema = z
@@ -2490,6 +2674,84 @@ export const itemListQuerySchema = pageQuerySchema.extend({
   }),
 });
 
+const searchTime = (which: string) =>
+  z
+    .string()
+    .optional()
+    .meta({
+      description: `An ISO time with Z or an offset: only text written ${which}. A comment is dated by when it was posted; a title, description or result, by its last change.`,
+      example: "2026-12-01T09:00:00Z",
+    });
+
+export const textSearchQuerySchema = z.object({
+  query: z
+    .string()
+    .min(1)
+    .max(300)
+    .meta({
+      description: `A few words on the topic, in any order, or an item's key, which puts that item first. Common words like "the" and "for" are left out, then the first ${SEARCH_WORDS_MAX} words count. A word matches its other endings (payout finds payouts), and one found nowhere can match as the start of a longer word (authen finds authentication). An item needs at least half of the words, across all its texts; items with every word come first.`,
+      example: "hosting database",
+    }),
+  product: productRef.optional(),
+  project: projectSlug.optional().meta({
+    description: "A project's slug, like launch-q4: only its items.",
+  }),
+  type: itemTypeSchema.optional().meta({
+    description: "todo, issue or note. Left out, all three.",
+  }),
+  since: searchTime("from then on"),
+  until: searchTime("before then"),
+  cursor: z.string().optional().meta({
+    description:
+      "The previous page's nextCursor, sent with the same query and filters, to read the next page.",
+  }),
+  limit: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(SEARCH_LIMIT.max)
+    .optional()
+    .meta({
+      description: `Default ${SEARCH_LIMIT.byDefault}, at most ${SEARCH_LIMIT.max}.`,
+    }),
+});
+
+export const searchResultSchema = z
+  .object({
+    items: z.array(
+      itemRefSchema
+        .extend({
+          ...decisionParts,
+          passages: z
+            .array(
+              z.object({
+                part: z.enum(searchParts),
+                quote: z.string(),
+                by: z.string().meta({
+                  description:
+                    "Who wrote it: a comment's author, or the last to write that part of the item.",
+                }),
+                at: timestamp,
+                commentId: z.string().nullable().meta({
+                  description: "The comment's id, null for any other part.",
+                }),
+              }),
+            )
+            .meta({
+              description:
+                "The text that matched best, and a second one when it holds words the first lacks. A title is quoted only when no other text matched. An item found only by its key, or a decision found only through a note it replaced, has its description quoted, or its newest text when it has no description.",
+            }),
+        })
+        .openapi("SearchHit"),
+    ),
+    nextCursor: z.string().nullable(),
+    total: z.number().int().meta({
+      description:
+        "How many items matched across all pages, of those this key reaches.",
+    }),
+  })
+  .openapi("SearchResult");
+
 export const activityListQuerySchema = pageQuerySchema.extend({
   cursor: z.string().optional().meta({
     description:
@@ -2526,6 +2788,7 @@ export type ProgressHistoryPoint = z.infer<
 export type IssueView = z.infer<typeof issueSchema>;
 export type CommentFileView = z.infer<typeof fileSchema>;
 export type CommentView = z.infer<typeof commentSchema>;
+export type SearchResultView = z.infer<typeof searchResultSchema>;
 export type CreatedPlanView = z.infer<typeof createdPlanSchema>;
 export type CreatedCommentView = z.infer<typeof createdCommentSchema>;
 export type StatusUpdateView = z.infer<typeof statusUpdateSchema>;

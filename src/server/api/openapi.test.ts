@@ -65,6 +65,9 @@ test("GET /api/v1/openapi.json serves the spec without a key", async () => {
       "PUT /projects/{slug}/order",
       "POST /teams",
       "DELETE /projects/{slug}/items/{key}",
+      "GET /search",
+      "GET /products/{key}/overview",
+      "POST /decisions",
       "GET /webhooks",
       "POST /webhooks",
       "GET /webhooks/{id}",
@@ -166,6 +169,9 @@ test("the spec lists the error statuses each operation can return", async () => 
     "POST /projects/{slug}/items": withForbidden(withNotFound(write("200"))),
     "PUT /projects/{slug}/order": withForbidden(withNotFound(write("200"))),
     "DELETE /projects/{slug}/items/{key}": withForbidden(withNotFound(list)),
+    "GET /search": withForbidden(withNotFound(list)),
+    "GET /products/{key}/overview": withForbidden(withNotFound(list)),
+    "POST /decisions": created,
     // without the read action it lists only the inbox webhooks
     "GET /webhooks": list,
     "POST /webhooks": withConflict(withForbidden(withNotFound(write("201")))),
@@ -257,6 +263,7 @@ test("every create and the item update document the Idempotency-Key header, and 
   expect(withHeader.sort()).toEqual(
     [
       "PATCH /items/{key}",
+      "POST /decisions",
       "POST /items",
       "POST /items/{key}/comments",
       "POST /issues",

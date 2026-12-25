@@ -31,7 +31,7 @@ test("migrate builds every table STRICT on an empty file", () => {
   migrate(db);
   const tables = db.$client
     .prepare(
-      "select name, strict from pragma_table_list where schema = 'main' and name not like 'sqlite_%' and name not like '__drizzle%' order by name",
+      "select name, strict from pragma_table_list where schema = 'main' and name not like 'sqlite_%' and name not like '__drizzle%' and type = 'table' order by name",
     )
     .all();
   expect(tables).toEqual([
@@ -46,6 +46,7 @@ test("migrate builds every table STRICT on an empty file", () => {
     { name: "api_key_project", strict: 1 },
     { name: "bot_access_request", strict: 1 },
     { name: "comment", strict: 1 },
+    { name: "decision", strict: 1 },
     { name: "file", strict: 1 },
     { name: "github_pull_request", strict: 1 },
     { name: "idempotency_key", strict: 1 },
@@ -59,6 +60,7 @@ test("migrate builds every table STRICT on an empty file", () => {
     { name: "label", strict: 1 },
     { name: "message", strict: 1 },
     { name: "note_about", strict: 1 },
+    { name: "note_replacement", strict: 1 },
     { name: "product", strict: 1 },
     { name: "product_key_alias", strict: 1 },
     { name: "product_member", strict: 1 },
@@ -67,6 +69,7 @@ test("migrate builds every table STRICT on an empty file", () => {
     { name: "project_item", strict: 1 },
     { name: "project_product", strict: 1 },
     { name: "project_status_update", strict: 1 },
+    { name: "search_doc", strict: 1 },
     { name: "server_invite", strict: 1 },
     { name: "session", strict: 1 },
     { name: "user", strict: 1 },

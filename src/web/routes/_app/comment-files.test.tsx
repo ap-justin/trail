@@ -513,21 +513,24 @@ describe("a post that fails", () => {
       "an answer cut off after its status",
       () => new HttpResponse('{"id":', { status: 201 }),
     ],
-  ])("%s: keeps text and files; trying again uploads nothing and carries the same key", async (_, answer) => {
-    const { field, posted, uploaded } = await openBox({ posts: [answer] });
-    await userEvent.type(field, "See this");
-    await pick(fileOf("a.csv"));
-    await uploadsDone();
-    await userEvent.click(button());
-    await waitFor(() => expect(button()).not.toHaveAttribute("aria-busy"));
-    expect(field).toHaveValue("See this");
-    expect(tray().getAllByRole("listitem")).toHaveLength(1);
-    await userEvent.click(button());
-    await noTray();
-    expect(uploaded).toEqual(["a.csv"]);
-    expect(posted).toHaveLength(2);
-    expect(posted[1]).toEqual(posted[0]);
-  });
+  ])(
+    "%s: keeps text and files; trying again uploads nothing and carries the same key",
+    async (_, answer) => {
+      const { field, posted, uploaded } = await openBox({ posts: [answer] });
+      await userEvent.type(field, "See this");
+      await pick(fileOf("a.csv"));
+      await uploadsDone();
+      await userEvent.click(button());
+      await waitFor(() => expect(button()).not.toHaveAttribute("aria-busy"));
+      expect(field).toHaveValue("See this");
+      expect(tray().getAllByRole("listitem")).toHaveLength(1);
+      await userEvent.click(button());
+      await noTray();
+      expect(uploaded).toEqual(["a.csv"]);
+      expect(posted).toHaveLength(2);
+      expect(posted[1]).toEqual(posted[0]);
+    },
+  );
 
   test("the same words with a file added after a failed post get a new key", async () => {
     const { field, posted } = await openBox({ posts: [down] });

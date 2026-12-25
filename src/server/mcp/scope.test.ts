@@ -80,6 +80,12 @@ const keyed: [string, (k: string) => Body][] = [
   ["list_status_updates", (k) => ({ product: k })],
   ["post_status_update", (k) => ({ product: k, body: "x", health: "at_risk" })],
   ["list_items", (k) => ({ product: k })],
+  ["search", (k) => ({ product: k, query: "b" })],
+  ["get_overview", (k) => ({ product: k })],
+  [
+    "record_decision",
+    (k) => ({ product: k, decision: "d", reason: "r", decided_by: "Sam" }),
+  ],
   ["add_todo", (k) => ({ product: k, title: "t" })],
   ["file_issue", (k) => ({ product: k, title: "t" })],
   ["create_project", (k) => ({ name: "p", products: [k] })],
@@ -258,6 +264,7 @@ test("a key scoped to A files issues and comments in A", async () => {
 /** Each tool a key's actions gate, with the action it needs and its arguments in product A. */
 const gated = (): [string, string, () => Body][] => [
   ["get_product", "read", () => ({ product: a.key })],
+  ["get_overview", "read", () => ({ product: a.key })],
   ["get_project", "read", () => ({ project: projectSlugA })],
   ["get_issue", "read", () => ({ issueId: issueA })],
   ["list_issues", "read", () => ({ projectId: a.key })],

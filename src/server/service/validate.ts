@@ -92,6 +92,10 @@ export const ISSUE_LINKS_MAX = 50;
 export const NOTE_ABOUT_MAX = 50;
 /** Most notes get_item lists about one item; list_items with about pages the rest. */
 export const ITEM_NOTES_MAX = 50;
+/** Hits on a page of a search, fewer than a list's rows: each carries up to two passages, which a bot reads into its context. */
+export const SEARCH_LIMIT = { byDefault: 10, max: 50 } as const;
+/** Most words of a query a search looks up. */
+export const SEARCH_WORDS_MAX = 16;
 
 export function withinIssueCap<T>(set: T[], what: "labels" | "links"): T[] {
   const [max, remove] =
@@ -134,6 +138,31 @@ export function validWaitingOn(raw: string): string {
   if (length > WAITING_ON_MAX) {
     throw new ValidationError(
       `waiting_on is ${length} characters, and a name holds at most ${WAITING_ON_MAX}: send the person's name alone, like Sam, and put what you need from them in ask`,
+    );
+  }
+  return name;
+}
+
+/** The longest a product's overview runs, in characters of its JSON. */
+export const OVERVIEW_MAX = 8000;
+/** How far back an overview lists finished work, in days. */
+export const OVERVIEW_FINISHED_DAYS = 14;
+
+/** In characters: a name, or a few. */
+export const DECIDED_BY_MAX = 100;
+
+/** Who decided, as stored: trimmed, free text never matched to an actor. */
+export function validDecider(raw: string): string {
+  const name = raw.trim();
+  if (name === "") {
+    throw new ValidationError(
+      "decided_by is missing: name who decided, like Sam, or send comment, the id of the comment that holds the decision, to take its author",
+    );
+  }
+  const length = characters(name);
+  if (length > DECIDED_BY_MAX) {
+    throw new ValidationError(
+      `decided_by is ${length} characters, and holds at most ${DECIDED_BY_MAX}: send the name alone, and put the rest in reason`,
     );
   }
   return name;

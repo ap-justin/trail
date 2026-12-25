@@ -1323,6 +1323,103 @@ export const file = sqliteTable(
   ],
 );
 
+/**
+ * What makes a note a decision: who decided and when. The note's title says
+ * what was decided and its description why. Nothing here pins note_id to a
+ * note; the service writes rows only for notes, which then never change type.
+ */
+export const decision = sqliteTable(
+  "decision",
+  {
+    noteId: text("note_id")
+      .primaryKey()
+      .references(() => issue.id, { onDelete: "cascade" }),
+    // a name as free text, like issue.waiting_on: most deciders are people no key can look up
+    decidedBy: text("decided_by").notNull(),
+    decidedAt: integer("decided_at", { mode: "timestamp_ms" }).notNull(),
+    // the comment that holds the decision, on any item
+    commentId: text("comment_id").references(() => comment.id),
+  },
+  (t) => [
+    check("decision_decided_by_check", sql`length(${c(t.decidedBy)}) > 0`),
+  ],
+);
+
+/**
+ * The notes a decision replaced, each archived in the same write; one put back
+ * in force loses its row. A note has at most one replacement, a decision newer
+ * than itself, so following replaced_by always ends.
+ */
+export const noteReplacement = sqliteTable(
+  "note_replacement",
+  {
+    noteId: text("note_id")
+      .primaryKey()
+      .references(() => issue.id, { onDelete: "cascade" }),
+    replacedBy: text("replaced_by")
+      .notNull()
+      .references(() => decision.noteId, { onDelete: "cascade" }),
+  },
+  (t) => [
+    check(
+      "note_replacement_self_check",
+      sql`${c(t.noteId)} <> ${c(t.replacedBy)}`,
+    ),
+    // what a decision replaced
+    index("note_replacement_replaced_by_idx").on(t.replacedBy),
+  ],
+);
+
+export const searchParts = [
+  "title",
+  "description",
+  "result",
+  "comment",
+] as const;
+export type SearchPart = (typeof searchParts)[number];
+
+/**
+ * One row per text the search reads: an item's title, description and result,
+ * each while it holds text, and each comment. search_text, the FTS5 index over
+ * them, holds no text of its own: it reads each row's from its item or comment
+ * through the view search_source, by this id. Triggers on issue and comment
+ * keep both current, so no service code writes to either. drizzle-kit doesn't
+ * know the index, the view or the triggers, so a migration that rebuilds issue
+ * or comment drops the view first, then creates it and the rebuilt table's
+ * triggers again (0039_search_index.sql).
+ */
+export const searchDoc = sqliteTable(
+  "search_doc",
+  {
+    // an integer because FTS5 names its rows by one, and declared because a VACUUM can change a hidden rowid
+    id: integer("id").primaryKey(),
+    issueId: text("issue_id")
+      .notNull()
+      .references(() => issue.id),
+    commentId: text("comment_id").references(() => comment.id),
+    part: text("part", { enum: searchParts }).notNull(),
+    // in characters: a word counts for less in a long text
+    length: integer("length").notNull(),
+    // when this text, not its item, last changed; for a comment, when it was posted
+    writtenAt: integer("written_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [
+    check("search_doc_part_check", oneOf(t.part, searchParts)),
+    check(
+      "search_doc_comment_check",
+      sql`(${c(t.part)} = 'comment') = (${c(t.commentId)} is not null)`,
+    ),
+    uniqueIndex("search_doc_item_part_unique")
+      .on(t.issueId, t.part)
+      .where(sql`${c(t.commentId)} is null`),
+    uniqueIndex("search_doc_comment_unique")
+      .on(t.commentId)
+      .where(sql`${c(t.commentId)} is not null`),
+    // every text of an item, its comments included, which neither partial index above can serve
+    index("search_doc_issue_idx").on(t.issueId),
+  ],
+);
+
 export const activityEvent = sqliteTable(
   "activity_event",
   {

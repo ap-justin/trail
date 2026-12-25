@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { and, asc, desc, eq, gt, lt, or, type SQL } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import type { IssueType } from "../db/schema.js";
@@ -70,12 +71,41 @@ function decodeCursor(cursor: string): {
   return { createdAt: new Date(parsed[0]), id: parsed[1], mark: parsed[2] };
 }
 
-export function pageLimit(limit: number | undefined): number {
-  if (limit === undefined) return defaultLimit;
-  if (!Number.isInteger(limit) || limit < 1 || limit > maxLimit) {
-    throw new ValidationError(`limit must be an integer from 1 to ${maxLimit}`);
+export function pageLimit(
+  limit: number | undefined,
+  { byDefault = defaultLimit, max = maxLimit } = {},
+): number {
+  if (limit === undefined) return byDefault;
+  if (!Number.isInteger(limit) || limit < 1 || limit > max) {
+    throw new ValidationError(`limit must be an integer from 1 to ${max}`);
   }
   return limit;
+}
+
+/** What a search cursor was issued for, so it goes back with the same words and filters only. */
+const searchMark = (asked: object) =>
+  createHash("sha256")
+    .update(JSON.stringify(Object.entries(asked).sort()))
+    .digest("base64url")
+    .slice(0, 12);
+
+/** The place after `count` hits of the search `asked`: its hits are ranked anew each time, by no column a keyset could name. */
+export const encodeSearchCursor = (count: number, asked: object) =>
+  encode([count, searchMark(asked)]);
+
+export function decodeSearchCursor(cursor: string, asked: object): number {
+  const parsed = decode(cursor);
+  if (
+    !Array.isArray(parsed) ||
+    !Number.isSafeInteger(parsed[0]) ||
+    parsed[0] < 1 ||
+    parsed[1] !== searchMark(asked)
+  ) {
+    throw new ValidationError(
+      "cursor is not one this search returned: send a nextCursor with the same query and filters it came from, or leave cursor out for the first page",
+    );
+  }
+  return parsed[0];
 }
 
 type Keyset = { createdAt: SQLiteColumn; id: SQLiteColumn };

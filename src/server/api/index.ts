@@ -7,6 +7,7 @@ import { actorRoutes } from "./actors.js";
 import { bearerKey } from "./auth.js";
 import { botAccessRoutes } from "./bot-access.js";
 import { commentRoutes } from "./comments.js";
+import { decisionRoutes } from "./decisions.js";
 import { createRouter } from "./env.js";
 import { handleError } from "./errors.js";
 import { fileRoutes } from "./files.js";
@@ -20,6 +21,7 @@ import { planRoutes } from "./plans.js";
 import { productRoutes } from "./products.js";
 import { projectRoutes } from "./projects.js";
 import { jsonBodiesOnly, limitBody, MAX_BODY_BYTES } from "./routes.js";
+import { searchRoutes } from "./search.js";
 import { titleRoutes } from "./title.js";
 import { webhookRoutes } from "./webhooks.js";
 
@@ -68,6 +70,8 @@ export function createApi({
   api.route("/", productRoutes(service));
   api.route("/", projectRoutes(service));
   api.route("/", itemRoutes(service));
+  api.route("/", searchRoutes(service));
+  api.route("/", decisionRoutes(service));
   api.route("/", planRoutes(service));
   api.route("/", issueRoutes(service));
   api.route("/", commentRoutes(service));
