@@ -47,6 +47,7 @@ import {
   projectItem,
   projectProduct,
   projectStatusUpdate,
+  searchDoc,
   type WebhookSubscriptionKind,
   webhookSubscription,
 } from "../db/schema.js";
@@ -107,7 +108,9 @@ import {
 import { createMessaging } from "./messages.js";
 import {
   decodeFeedCursor,
+  decodeSearchCursor,
   encodeFeedCursor,
+  encodeSearchCursor,
   type FeedFilters,
   type Page,
   type PageQuery,
@@ -123,6 +126,7 @@ import {
   projectProgress,
 } from "./progress.js";
 import { queueQuietNotices, quietAt } from "./quiet.js";
+import { findItems, type Passage } from "./search.js";
 import type { Tx } from "./tx.js";
 import {
   checkParkedUntil,
@@ -136,6 +140,7 @@ import {
   NOTE_ABOUT_MAX,
   nonBlank,
   optionalRef,
+  SEARCH_LIMIT,
   SLUG_MAX,
   slugOfName,
   validAsk,
@@ -618,6 +623,22 @@ export type ItemQuery = PageQuery & {
   /** text in an item's title, key or sourceKey, matched trimmed and ignoring the case of A-Z; an item it names exactly comes first */
   query?: string;
 };
+export type SearchQuery = PageQuery & {
+  query: string;
+  product?: string;
+  project?: string;
+  type?: IssueType;
+  /** only texts written from then on, and only those written before, as ISO times */
+  since?: string;
+  until?: string;
+};
+
+/** An item a search found, with the passages quoted from it. */
+export type SearchHit = ItemRef & { passages: Passage[] };
+
+/** A page of hits, best first, and how many items matched in all. */
+export type SearchResult = Page<SearchHit> & { total: number };
+
 /** `order` newest turns the thread round, so its first page is the last comments. */
 export type CommentQuery = PageQuery & { order?: "oldest" | "newest" };
 /**
@@ -1894,6 +1915,16 @@ export function createService({
       .get();
     if (!bySourceKey) throw noIssue(ref);
     return bySourceKey;
+  }
+
+  /** The item the whole of `text` names, among those the actor reaches; undefined when it names none. */
+  function namedItem(text: string, actor: ActingActor): IssueRow | undefined {
+    try {
+      return resolveIssueRow(db, text.trim(), actor);
+    } catch (error) {
+      if (!(error instanceof NotFoundError)) throw error;
+      return undefined;
+    }
   }
 
   /** These actors as rows name them, by id. */
@@ -6625,6 +6656,82 @@ export function createService({
       return {
         items: withPullRequests(hydrate(db, rows.items, actor)),
         nextCursor: rows.nextCursor,
+      };
+    },
+
+    /**
+     * The items holding at least half of the words of `query` in their titles,
+     * descriptions, results or comments, best first, notes and finished work
+     * included, each with the passages quoted from it. An item `query` names
+     * comes first, whatever its words.
+     */
+    search(actor: ActingActor, query: SearchQuery): SearchResult {
+      requireAction(actor, "read", "search", () => {
+        if (query.product !== undefined)
+          resolveNamedProduct(db, query.product, actor);
+        if (query.project !== undefined)
+          resolveProject(db, query.project, actor);
+      });
+      const limit = pageLimit(query.limit, SEARCH_LIMIT);
+      const { cursor, limit: _, ...asked } = query;
+      const from = cursor === undefined ? 0 : decodeSearchCursor(cursor, asked);
+      const found = findItems(
+        db,
+        query.query,
+        [
+          itemsSeenBy(actor),
+          query.product === undefined
+            ? undefined
+            : eq(
+                issue.productId,
+                resolveNamedProduct(db, query.product, actor).id,
+              ),
+          query.project === undefined
+            ? undefined
+            : inArray(
+                issue.id,
+                db
+                  .select({ id: projectItem.issueId })
+                  .from(projectItem)
+                  .where(
+                    eq(
+                      projectItem.projectId,
+                      resolveProject(db, query.project, actor).id,
+                    ),
+                  ),
+              ),
+          query.type === undefined ? undefined : eq(issue.type, query.type),
+          query.since === undefined
+            ? undefined
+            : gte(searchDoc.writtenAt, validTime(query.since, "since")),
+          query.until === undefined
+            ? undefined
+            : lt(searchDoc.writtenAt, validTime(query.until, "until")),
+        ],
+        { from, limit, namedId: namedItem(query.query, actor)?.id },
+      );
+      const refs = new Map(
+        db
+          .select({ id: issue.id, ...itemRefColumns })
+          .from(issue)
+          .innerJoin(product, eq(product.id, issue.productId))
+          .where(
+            inArray(
+              issue.id,
+              found.hits.map((h) => h.issueId),
+            ),
+          )
+          .all()
+          .map(({ id, ...ref }) => [id, ref]),
+      );
+      const next = from + limit;
+      return {
+        items: found.hits.map(({ issueId, passages }) => ({
+          ...(refs.get(issueId) as ItemRef),
+          passages,
+        })),
+        nextCursor: next < found.total ? encodeSearchCursor(next, asked) : null,
+        total: found.total,
       };
     },
 

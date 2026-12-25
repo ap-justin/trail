@@ -267,6 +267,20 @@
       "when": 1798177338603,
       "tag": "0037_quiet_notices",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1798193401989,
+      "tag": "0038_search_doc",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "6",
+      "when": 1798193403365,
+      "tag": "0039_search_index",
+      "breakpoints": true
     }
   ]
 }

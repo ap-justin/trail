@@ -667,6 +667,7 @@ test("the spec documents each gated operation's 403 with the action it needs", a
     "POST /projects/{slug}/items": `${needs("issues")}${viaProject(PROJECT_ADD_SCOPE)}`,
     "DELETE /projects/{slug}/items/{key}": `${needs("issues")}${viaProject(PROJECT_REMOVE_SCOPE)}`,
     "PUT /projects/{slug}/order": `${needs("issues")}${viaProject(PROJECT_ORDER_SCOPE)}`,
+    "GET /search": needs("read"),
     "GET /webhooks": null,
     "POST /webhooks": needs("read"),
     "GET /webhooks/{id}": needs("read"),

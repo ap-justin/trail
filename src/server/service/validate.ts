@@ -92,6 +92,10 @@ export const ISSUE_LINKS_MAX = 50;
 export const NOTE_ABOUT_MAX = 50;
 /** Most notes get_item lists about one item; list_items with about pages the rest. */
 export const ITEM_NOTES_MAX = 50;
+/** Hits on a page of a search, fewer than a list's rows: each carries up to two passages, which a bot reads into its context. */
+export const SEARCH_LIMIT = { byDefault: 10, max: 50 } as const;
+/** Most words of a query a search looks up. */
+export const SEARCH_WORDS_MAX = 16;
 
 export function withinIssueCap<T>(set: T[], what: "labels" | "links"): T[] {
   const [max, remove] =

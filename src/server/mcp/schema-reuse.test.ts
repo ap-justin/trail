@@ -58,6 +58,7 @@ const TOOLS = [
   "remove_from_project",
   "request_scope_change",
   "rotate_webhook_secret",
+  "search",
   "set_my_photo",
   "set_my_title",
   "test_webhook",
