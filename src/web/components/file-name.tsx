@@ -16,7 +16,8 @@ export function FileName({
   const { stem, extension } = nameParts(name);
   return (
     <span className={cn("flex min-w-0", className)}>
-      <span ref={stemRef} className="truncate">
+      {/* a right-to-left name is cut at its own end, on the left */}
+      <span ref={stemRef} dir="auto" className="truncate">
         {stem}
       </span>
       <span className="shrink-0">{extension}</span>

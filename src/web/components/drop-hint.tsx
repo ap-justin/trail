@@ -57,7 +57,7 @@ export function DropHint({
   const inView = useInView(on, boxRef);
   if (!shown) return null;
   const fade = cn(
-    "pointer-events-none duration-(--duration-menu) fill-mode-forwards",
+    "pointer-events-none duration-(--duration-menu) ease-out fill-mode-forwards",
     on ? "animate-in fade-in-0" : "animate-out fade-out-0 duration-80",
   );
   const edge = sheet();
