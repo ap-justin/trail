@@ -1,5 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { and, desc, eq, inArray, isNotNull, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, exists, inArray, ne, or, sql } from "drizzle-orm";
 import {
   errorSchema,
   webTagBotsSchema,
@@ -96,27 +96,36 @@ function canComment(db: Db, target: IssueRow, scopes: KeyScope[]): boolean {
   return allowed.includes("read") && allowed.includes("comments");
 }
 
-/** Who a person who sees this product finds named in it: its owner, the assignees of its items and who acted in it. */
-function actorsNamedIn(db: Db, productId: string): Set<string> {
-  const owner = db
-    .select({ id: product.ownerId })
-    .from(product)
-    .where(eq(product.id, productId))
-    .all();
-  const assignees = db
-    .selectDistinct({ id: issue.assigneeId })
-    .from(issue)
-    .where(and(eq(issue.productId, productId), isNotNull(issue.assigneeId)))
-    .all();
-  const authors = db
-    .selectDistinct({ id: activityEvent.actorId })
-    .from(activityEvent)
-    .where(eq(activityEvent.productId, productId))
-    .all();
-  return new Set(
-    [...owner, ...assignees, ...authors].flatMap(({ id }) => id ?? []),
+/** An actor a person who sees this product finds named in it: its owner, the assignee of an item or who acted in it. */
+const namedIn = (db: Db, productId: string) =>
+  // per actor, so an index on each one's own rows answers it without walking the product's history
+  or(
+    exists(
+      db
+        .select({ one: sql`1` })
+        .from(product)
+        .where(and(eq(product.id, productId), eq(product.ownerId, actor.id))),
+    ),
+    exists(
+      db
+        .select({ one: sql`1` })
+        .from(issue)
+        .where(
+          and(eq(issue.assigneeId, actor.id), eq(issue.productId, productId)),
+        ),
+    ),
+    exists(
+      db
+        .select({ one: sql`1` })
+        .from(activityEvent)
+        .where(
+          and(
+            eq(activityEvent.actorId, actor.id),
+            eq(activityEvent.productId, productId),
+          ),
+        ),
+    ),
   );
-}
 
 /** Who acted on the item or commented on it, by id, with how late in the log they last did. */
 const lastActs = (db: Db, itemId: string): Map<string, number> =>
@@ -146,18 +155,20 @@ const lastActs = (db: Db, itemId: string): Map<string, number> =>
 
 /** The bots a comment on the item can tell, in the order a bare @ lists them. */
 function botsFor(db: Db, member: Member, target: IssueRow) {
-  const known =
-    member.kind === "owner" ? null : actorsNamedIn(db, target.productId);
   const ids = [...liveScopes(db)].flatMap(([id, scopes]) =>
-    (known === null || known.has(id)) && canComment(db, target, scopes)
-      ? id
-      : [],
+    canComment(db, target, scopes) ? id : [],
   );
   const acted = lastActs(db, target.id);
   const rank = (id: string) =>
     id === target.assigneeId ? Number.MAX_SAFE_INTEGER : (acted.get(id) ?? -1);
   return selectWebActors(db)
-    .where(and(eq(actor.kind, "bot"), inArray(actor.id, ids)))
+    .where(
+      and(
+        eq(actor.kind, "bot"),
+        inArray(actor.id, ids),
+        member.kind === "owner" ? undefined : namedIn(db, target.productId),
+      ),
+    )
     .all()
     .map(toWebActor)
     .sort((a, b) => rank(b.id) - rank(a.id) || compareNames(a.name, b.name));
