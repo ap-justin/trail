@@ -7,6 +7,8 @@ kill_timeout = "20s"   # must stay above shutdown-timeout in litestream.yml
   NODE_ENV = "production"
   PORT = "8080"
   DATABASE_PATH = "/data/trail.db"
+  # files on comments; the bucket and its key are secrets (FILES_BUCKET, FILES_ACCESS_KEY_ID, FILES_SECRET_ACCESS_KEY)
+  FILES_ENDPOINT = "https://fly.storage.tigris.dev"
 
 [mounts]
   source = "trail_data"
