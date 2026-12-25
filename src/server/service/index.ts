@@ -56,6 +56,7 @@ import type {
   ItemNotice,
   WorkflowNotice,
 } from "../events/bus.js";
+import type { FileStore } from "../files/store.js";
 import type {
   PullRequestState,
   PullRequests,
@@ -78,6 +79,13 @@ import {
   RateLimitedError,
   ValidationError,
 } from "./errors.js";
+import {
+  createFiles,
+  type FileView,
+  filesOf,
+  postFiles,
+  validFileIds,
+} from "./files.js";
 import {
   type IdempotentRequest,
   replayOf,
@@ -322,7 +330,9 @@ const startStatus = {
   note: "current",
 } as const satisfies Record<IssueType, IssueStatus>;
 
-export type Comment = typeof comment.$inferSelect;
+type CommentRow = typeof comment.$inferSelect;
+/** A comment with its files, in the order posted. */
+export type Comment = CommentRow & { files: FileView[] };
 export type Label = typeof label.$inferSelect;
 /** A status update on a product or on a project: exactly one of the two is set. */
 export type StatusUpdate = {
@@ -545,8 +555,11 @@ export type IssuePatch = {
 };
 export type CommentInput = {
   issueId: string;
-  body: string;
+  /** may be left out or blank beside files */
+  body?: string;
   externalRef?: string | null;
+  /** the caller's own uploads to this item, in the order to show them */
+  fileIds?: string[];
 };
 export type AnswerInput = {
   issueId: string;
@@ -1174,12 +1187,15 @@ export function createService({
   listening = () => false,
   webhooks,
   pullRequests,
+  fileStore = null,
 }: {
   db: Db;
   bus: EventBus;
   listening?: (botId: string) => boolean;
   webhooks: WebhookSettings;
   pullRequests: PullRequests;
+  /** where files on comments are kept; without it files are off */
+  fileStore?: FileStore | null;
 }) {
   const pings = createPingLimiter(() => webhooks.now());
   const messaging = createMessaging({
@@ -3641,15 +3657,29 @@ export function createService({
     tx: Tx,
     actor: ActingActor,
     target: IssueRow,
-    fields: { body: string; externalRef: string | null },
+    {
+      fileIds = [],
+      ...fields
+    }: { body: string; externalRef: string | null; fileIds?: string[] },
   ): { result: Comment; event: NewEvent } {
     const created = tx
       .insert(comment)
-      .values({ ...fields, issueId: target.id, authorId: actor.id })
+      .values({
+        ...fields,
+        issueId: target.id,
+        authorId: actor.id,
+        fileCount: fileIds.length,
+      })
       .returning()
       .get();
+    const files = postFiles(tx, {
+      ids: fileIds,
+      authorId: actor.id,
+      issueId: target.id,
+      commentId: created.id,
+    });
     return {
-      result: created,
+      result: { ...created, files },
       event: {
         actorId: actor.id,
         subjectType: "comment",
@@ -3660,6 +3690,14 @@ export function createService({
           issueId: created.issueId,
           body: created.body,
           externalRef: created.externalRef,
+          ...(files.length > 0 && {
+            files: files.map(({ id, name, size, type }) => ({
+              id,
+              name,
+              size,
+              type,
+            })),
+          }),
         },
       },
     };
@@ -5500,15 +5538,25 @@ export function createService({
       requireAction(actor, "comments", "comment on an item", () =>
         resolveIssueRow(db, input.issueId, actor),
       );
-      if (input.body.trim() === "") {
-        throw new ValidationError("body must not be empty");
+      const { body = "" } = input;
+      const fileIds = validFileIds(input.fileIds ?? []);
+      const blank = body.trim() === "";
+      if (blank && fileIds.length === 0) {
+        throw new ValidationError(
+          "body must not be empty on a comment without files",
+        );
       }
       const externalRef = optionalRef(input.externalRef);
       return create(actor, options, "comment.create", (tx) => {
         const target = resolveIssueRow(tx, input.issueId, actor);
-        const fields = { body: input.body, externalRef };
+        const fields = { body: blank ? "" : body, externalRef };
         return {
-          request: { issueId: target.id, ...fields },
+          // fileIds only when sent, so a key stored before files still replays
+          request: {
+            issueId: target.id,
+            ...fields,
+            ...(fileIds.length > 0 && { fileIds }),
+          },
           write: () => {
             if (externalRef !== null) {
               const twin = tx
@@ -5527,7 +5575,7 @@ export function createService({
                 );
               }
             }
-            return insertComment(tx, actor, target, fields);
+            return insertComment(tx, actor, target, { ...fields, fileIds });
           },
         };
       });
@@ -6639,7 +6687,7 @@ export function createService({
       );
       const target = resolveIssueRow(db, issueRef, actor);
       const newest = query.order === "newest";
-      return page(
+      const rows = page(
         comment,
         newest ? "desc" : "asc",
         query,
@@ -6654,6 +6702,11 @@ export function createService({
             .all(),
         { newest },
       );
+      const files = filesOf(db, rows.items);
+      return {
+        ...rows,
+        items: rows.items.map((row) => ({ ...row, files: files(row.id) })),
+      };
     },
 
     /** Newest first, of exactly one of a product and a project. */
@@ -7371,6 +7424,14 @@ export function createService({
     },
 
     ...messaging,
+    ...createFiles({
+      db,
+      store: fileStore,
+      now: () => webhooks.now(),
+      seenBy: itemsSeenBy,
+      resolveItem: (ref, actor) => resolveIssueRow(db, ref, actor),
+      requireAction,
+    }),
   };
 }
 

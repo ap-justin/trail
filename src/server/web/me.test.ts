@@ -21,6 +21,7 @@ test("an anonymous visitor gets 200 with no login, actor or products, and the ow
       ownerName: owner,
       emailSignIn: true,
       previewSignIn: false,
+      fileUploads: false,
     },
   });
 });
@@ -38,6 +39,7 @@ test("an account not on the list gets 200 not_invited with its login and nothing
       ownerName: owner,
       emailSignIn: true,
       previewSignIn: false,
+      fileUploads: false,
     },
   });
 });
@@ -64,6 +66,7 @@ test("a member gets its actor and exactly its products; the owner's display name
       ownerName: "Olive Owner",
       emailSignIn: true,
       previewSignIn: false,
+      fileUploads: false,
     },
   });
 });

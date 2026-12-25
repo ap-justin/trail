@@ -6,6 +6,8 @@ import type { TrailAuth } from "./auth/auth.js";
 import { isLoopbackHost } from "./auth/preview.js";
 import type { Db } from "./db/client.js";
 import type { EventBus } from "./events/bus.js";
+import { fileRoutes } from "./files/routes.js";
+import type { FileStore } from "./files/store.js";
 import type { PullRequests } from "./github/pull-requests.js";
 import {
   type UnsubscribeKey,
@@ -30,6 +32,7 @@ export function createApp({
   unsubscribeKey,
   slack,
   askPerson,
+  fileStore,
 }: {
   db: Db;
   bus: EventBus;
@@ -46,6 +49,8 @@ export function createApp({
   slack?: SlackAutoLinkHandle;
   /** whom the MCP texts tell bots to ask; without it they leave that out */
   askPerson?: string;
+  /** where files on comments are kept; without it files are off */
+  fileStore?: FileStore;
   /** the built SPA (dist/web); without it only the API answers */
   webDir?: string;
 }) {
@@ -54,6 +59,7 @@ export function createApp({
     bus,
     webhooks,
     pullRequests,
+    fileStore,
     listening: (id) => streams.has(id, "messages"),
   });
   const app = new Hono({
@@ -90,6 +96,7 @@ export function createApp({
     createWeb({ db, service, bus, auth, streams, now: webhooks.now }),
   );
   app.route("/api/photos", photoRoutes({ db, auth }));
+  app.route("/api/files", fileRoutes({ db, auth, service }));
   if (slack) app.route("/api/slack", slack.routes);
   app.route("/", unsubscribeRoutes({ db, key: unsubscribeKey }));
   const spa = webDir === undefined ? undefined : spaHandlers(webDir);

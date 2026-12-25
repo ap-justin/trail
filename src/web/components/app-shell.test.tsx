@@ -137,6 +137,7 @@ test("the shell's viewer carries the photo URL `/me` gives the signed-in actor",
     ownerName: "Jordan Smith",
     emailSignIn: true,
     previewSignIn: false,
+    fileUploads: false,
   };
   expect(sessionOf(me)?.viewer).toEqual({
     name: "Maya Chen",
@@ -162,6 +163,7 @@ test("a person who signs in by email is let into the shell, shown by their addre
     ownerName: "Jordan Smith",
     emailSignIn: true,
     previewSignIn: false,
+    fileUploads: false,
   };
   expect(sessionOf(me)?.viewer).toEqual({
     name: "dana.okafor",

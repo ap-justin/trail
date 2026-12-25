@@ -7,6 +7,8 @@ import { resendTransport } from "./auth/mail.js";
 import { loadConfig } from "./config.js";
 import { migrate, openDatabase } from "./db/client.js";
 import { createEventBus } from "./events/bus.js";
+import { createFileStore } from "./files/store.js";
+import { createFileWorker } from "./files/worker.js";
 import { createPullRequests } from "./github/pull-requests.js";
 import { deriveUnsubscribeKey } from "./issue-end-mail/unsubscribe.js";
 import { createIssueEndMailWorker } from "./issue-end-mail/worker.js";
@@ -40,6 +42,11 @@ if ("missing" in config.email) {
 if ("missing" in config.slack && config.slack.partial) {
   console.warn(
     `Slack auto-link is off until ${config.slack.missing.join(" and ")} is set`,
+  );
+}
+if ("missing" in config.files && config.files.partial) {
+  console.warn(
+    `Files on comments are off until ${config.files.missing.join(" and ")} is set`,
   );
 }
 if (config.preview) {
@@ -89,6 +96,9 @@ const issueEndMail = createIssueEndMailWorker({
 const service = createService({ db, bus, webhooks, pullRequests });
 const parked = createParkedWorker({ service });
 const quiet = createQuietWorker({ service });
+const fileStore =
+  "missing" in config.files ? undefined : createFileStore(config.files);
+const fileCleanup = fileStore && createFileWorker({ db, store: fileStore });
 const slack =
   "missing" in config.slack
     ? undefined
@@ -114,6 +124,7 @@ const server = serve(
       unsubscribeKey,
       slack,
       askPerson: config.TRAIL_ASK_PERSON,
+      fileStore,
     }).fetch,
     port: config.PORT,
     hostname: config.HOST,
@@ -124,6 +135,7 @@ const server = serve(
     webhookWorker.start();
     issueEndMail.start();
     parked.start();
+    fileCleanup?.start();
     quiet.start();
     pullRequests.start();
   },
@@ -145,6 +157,7 @@ onShutdownSignal({
       webhookWorker.stop(),
       issueEndMail.stop(),
       parked.stop(),
+      fileCleanup?.stop(),
       slack?.stop(),
     ]);
     await pullRequests.stop();

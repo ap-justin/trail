@@ -93,6 +93,7 @@ const noRoute = [
   "get_product",
   "get_issue",
   "get_thread",
+  "get_file",
   "list_labels",
   "list_status_updates",
   "remove_from_project",
@@ -101,6 +102,8 @@ const noRoute = [
   "test_webhook",
   "whoami",
   "set_my_photo",
+  // its route takes the raw bytes as its body
+  "attach_file",
   "clear_my_photo",
   "clear_my_title",
 ];

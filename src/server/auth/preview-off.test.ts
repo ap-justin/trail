@@ -18,5 +18,6 @@ test("without preview mode, me tells the sign-in page there is no preview sign-i
   expect(await me.json()).toMatchObject({
     state: "anonymous",
     previewSignIn: false,
+    fileUploads: false,
   });
 });

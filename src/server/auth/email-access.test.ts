@@ -52,6 +52,7 @@ test("an email invitee signs in as a member and sees exactly its products", asyn
     ownerName: owner,
     emailSignIn: true,
     previewSignIn: false,
+    fileUploads: false,
   });
   expect(await productKeys(cookie)).toEqual([mine.key]);
   expect(await isLetIn(cookie)).toBe(true);

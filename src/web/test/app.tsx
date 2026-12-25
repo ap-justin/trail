@@ -54,6 +54,7 @@ export function meView(state: MeView["state"]): MeView {
         ownerName,
         emailSignIn: true,
         previewSignIn: false,
+        fileUploads: false,
       };
     case "not_invited":
       return {
@@ -65,6 +66,7 @@ export function meView(state: MeView["state"]): MeView {
         ownerName,
         emailSignIn: true,
         previewSignIn: false,
+        fileUploads: false,
       };
     default:
       return {
@@ -76,6 +78,7 @@ export function meView(state: MeView["state"]): MeView {
         ownerName,
         emailSignIn: true,
         previewSignIn: false,
+        fileUploads: false,
       };
   }
 }

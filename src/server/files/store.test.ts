@@ -49,10 +49,8 @@ test.each([500, "cut", "silent"] as const)(
 
 test("a stream goes out with its length, where the bucket would refuse one sent in chunks", async () => {
   const chunked: typeof fetch = (input, init) => {
-    const { "content-length": _, ...headers } = init?.headers as Record<
-      string,
-      string
-    >;
+    const headers = new Headers(init?.headers);
+    headers.delete("content-length");
     return s3.fetch(input, { ...init, headers });
   };
   const log = vi.spyOn(console, "error").mockImplementation(() => {});

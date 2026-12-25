@@ -5,6 +5,8 @@ import {
   apiKeyActions,
   botAccessRequestKinds,
   botAccessRequestStatuses,
+  COMMENT_FILES_MAX,
+  fileTypes,
   type IssueStatus,
   inboxReasons,
   issueStatuses,
@@ -530,6 +532,31 @@ export const legacyUpdatedItemSchema = legacyIssueSchema
   .extend({ skippedLabels })
   .openapi("LegacyUpdatedItem");
 
+export const fileSchema = z
+  .object({
+    id,
+    name: z.string().meta({ example: "empty-day.png" }),
+    size: z.int().meta({ description: "In bytes." }),
+    type: z.enum(fileTypes).meta({
+      description:
+        "What the file's bytes are, whatever its name says: an image a page can show, or application/octet-stream, which only downloads.",
+    }),
+    width: z.int().nullable().meta({
+      description:
+        "An image's width in pixels, as it is shown; null on a file that isn't one.",
+    }),
+    height: z.int().nullable().meta({
+      description:
+        "An image's height in pixels, as it is shown; null on a file that isn't one.",
+    }),
+    url: z.string().meta({
+      description:
+        "A path on this server that answers the bytes to whoever can open the item, with a bot key or a session.",
+      example: "/api/files/0199f1c2-7d0a-7c3e-9f1b-8a6d4e2c1f07",
+    }),
+  })
+  .openapi("File");
+
 export const commentSchema = z
   .object({
     id,
@@ -539,6 +566,9 @@ export const commentSchema = z
     externalRef: z.string().nullable(),
     sourceAuthor,
     createdAt: timestamp,
+    files: z.array(fileSchema).meta({
+      description: "The files posted with it, in order; empty without any.",
+    }),
   })
   .openapi("Comment");
 
@@ -2147,8 +2177,22 @@ export const issueUpdateSchema = z
   )
   .openapi("IssueUpdate");
 
+const fileIds = z
+  .array(id)
+  .max(COMMENT_FILES_MAX)
+  .optional()
+  .meta({
+    description: `The ids of files you uploaded to this item, in the order to show them, at most ${COMMENT_FILES_MAX}. All are posted with the comment or nothing is.`,
+  });
+
 export const commentCreateSchema = z
-  .strictObject({ body: text.min(1), externalRef: externalRef.optional() })
+  .strictObject({
+    body: text.optional().meta({
+      description: "Markdown. May be left out when fileIds names a file.",
+    }),
+    fileIds,
+    externalRef: externalRef.optional(),
+  })
   .openapi("CommentCreate");
 
 export const statusUpdateCreateSchema = z
@@ -2480,6 +2524,7 @@ export type ProgressHistoryPoint = z.infer<
   typeof progressHistorySchema
 >[number];
 export type IssueView = z.infer<typeof issueSchema>;
+export type CommentFileView = z.infer<typeof fileSchema>;
 export type CommentView = z.infer<typeof commentSchema>;
 export type CreatedPlanView = z.infer<typeof createdPlanSchema>;
 export type CreatedCommentView = z.infer<typeof createdCommentSchema>;
@@ -2634,6 +2679,10 @@ export const meSchema = z.object({
   emailSignIn: z.boolean().meta({
     description:
       "Whether this server can email a sign-in link; false until EMAIL_FROM, RESEND_API_KEY and BETTER_AUTH_URL are all set.",
+  }),
+  fileUploads: z.boolean().meta({
+    description:
+      "Whether files can be added to comments; false until file storage is set up, so a page can leave the control out.",
   }),
   previewSignIn: z.boolean().meta({
     description:
@@ -2975,7 +3024,16 @@ export const entrySchema = z
     z.object({
       ...onItem,
       kind: z.literal("comment"),
-      comment: z.object({ id, body: z.string(), sourceAuthor }),
+      comment: z.object({
+        id,
+        body: z.string().meta({
+          description: "Markdown; empty on a comment of files alone.",
+        }),
+        sourceAuthor,
+        files: z.array(fileSchema).optional().meta({
+          description: "In the order posted; left out when it has none.",
+        }),
+      }),
     }),
     z.object({ ...onMembership, kind: z.literal("added_to_project") }),
     z.object({ ...onMembership, kind: z.literal("removed_from_project") }),
@@ -3407,10 +3465,15 @@ export const webIssueCreateSchema = z.strictObject({
   description: text.optional(),
 });
 
-export const webCommentCreateSchema = z.strictObject({
-  // checked, not trimmed: a body's leading indentation can be Markdown
-  body: text.refine((body) => body.trim() !== "", "must not be blank"),
-});
+// checked, not trimmed: a body's leading indentation can be Markdown
+const isBlank = (body: string) => body.trim() === "";
+
+export const webCommentCreateSchema = z
+  .strictObject({ body: text.default(""), fileIds })
+  .refine(({ body, fileIds }) => !isBlank(body) || fileIds?.length, {
+    path: ["body"],
+    error: "must not be blank without files",
+  });
 
 export const webAnswerCreateSchema = z
   .strictObject({
@@ -3421,9 +3484,12 @@ export const webAnswerCreateSchema = z
     choice: z.string().optional().meta({
       description: "One of the ask's choices, as listed.",
     }),
-    body: webCommentCreateSchema.shape.body.optional().meta({
-      description: "An answer in the person's own words, in Markdown.",
-    }),
+    body: text
+      .refine((body) => !isBlank(body), "must not be blank")
+      .optional()
+      .meta({
+        description: "An answer in the person's own words, in Markdown.",
+      }),
   })
   .refine(
     ({ choice, body }) => (choice === undefined) !== (body === undefined),

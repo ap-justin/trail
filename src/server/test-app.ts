@@ -8,6 +8,7 @@ import type { MailMessage } from "./auth/mail.js";
 import { type Db, migrate, openDatabase } from "./db/client.js";
 import { invite, product, productMember } from "./db/schema.js";
 import { type ActivityEvent, createEventBus } from "./events/bus.js";
+import type { FileStore } from "./files/store.js";
 import {
   createPullRequests,
   type PullRequestOptions,
@@ -170,6 +171,7 @@ export function setupTestApp({
   webhooks: webhookOverrides = {},
   pullRequests: pullRequestOverrides = {},
   askPerson,
+  fileStore,
 }: {
   auth?: Partial<AuthConfig>;
   /** replaces how webhooks resolve hosts and send; by default every name resolves to a public address and nothing is sent */
@@ -191,6 +193,8 @@ export function setupTestApp({
   pullRequests?: Pick<PullRequestOptions, "token" | "fetch" | "now">;
   /** whom the MCP texts tell bots to ask; nobody by default */
   askPerson?: string;
+  /** where files on comments are kept; none by default, so files are off */
+  fileStore?: FileStore;
 } = {}) {
   /** every sign-in email sent, in order; none leaves the process */
   const mail: MailMessage[] = [];
@@ -233,6 +237,7 @@ export function setupTestApp({
     pullRequests,
     unsubscribeKey: deriveUnsubscribeKey(testAuthConfig.BETTER_AUTH_SECRET),
     askPerson,
+    fileStore,
   });
   const bot = createBot(db, "tester");
   const github = fakeGitHub();

@@ -80,6 +80,10 @@ export const UPDATE_COMMENT =
 export const COMMENT_HOLDS =
   "A comment holds what changed for the work and why, a decision or scope change, a blocker and who clears it, or that it is done. It leaves out commit SHAs, CI runs and logs, review findings and agent run ids: those stay on the pull request, and the pull request goes in the item's links.";
 
+/** How files go on a comment: add_comment and POST /items/{key}/comments both say it. */
+export const COMMENT_FILES =
+  "To put files on it, upload each to the item first (attach_file, or POST /items/{key}/files), then name their ids in fileIds, at most 10: they show in that order, and a comment with files may have no body.";
+
 const createItem = createRoute({
   method: "post",
   path: "/items",
@@ -164,7 +168,7 @@ const addComment = createRoute({
   method: "post",
   path: "/items/{key}/comments",
   summary: "Comment on an item: a todo, an issue or a note",
-  description: COMMENT_HOLDS,
+  description: `${COMMENT_HOLDS} ${COMMENT_FILES}`,
   tags,
   request: {
     params: itemParam,

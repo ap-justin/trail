@@ -267,6 +267,8 @@ export function toComment(row: Comment): CommentView {
     externalRef: row.externalRef,
     sourceAuthor: row.sourceAuthor,
     createdAt: row.createdAt.toISOString(),
+    // a create stored before files replays without any
+    files: row.files ?? [],
   };
 }
 
