@@ -1,4 +1,9 @@
-import type { WebActorView, WebTagBotsView } from "@/lib/api-types";
+import type {
+  WebActorView,
+  WebItemLinkView,
+  WebTagBotsView,
+} from "@/lib/api-types";
+import { foldAscii } from "../../shared/tags";
 
 /** The most the server reads of what follows an @. */
 const TYPED_MAX = 200;
@@ -73,4 +78,37 @@ export function botsMatching(
         ...named((name) => !name.startsWith(text) && name.includes(text)),
       ];
   return found.slice(0, BOTS_MAX);
+}
+
+/**
+ * Whether `typed` starts the item's key or a word of its title, as `keyStarts` and
+ * `titleWordStarts` in src/server/service/item-search.ts have it. The server also finds an
+ * item by a former or source key, which can't be told from here.
+ */
+export function itemStarts(
+  typed: string,
+  { key, title }: Pick<WebItemLinkView, "key" | "title">,
+): boolean {
+  const text = foldAscii(typed);
+  if (foldAscii(key).startsWith(text)) return true;
+  const words = foldAscii(title);
+  for (let at = words.indexOf(text); at >= 0; at = words.indexOf(text, at + 1)) {
+    if (at === 0 || !/[a-z0-9\u00c0-\u1fff]/.test(words[at - 1] as string))
+      return true;
+  }
+  return false;
+}
+
+/** Whether `typed` goes on past a bot's whole name and a space, and starts no longer name. */
+export function pastBotName(
+  typed: string,
+  bots: readonly WebActorView[],
+): boolean {
+  const text = foldAscii(typed);
+  const names = bots.map(({ name }) => foldAscii(name));
+  return (
+    names.some(
+      (name) => text.startsWith(name) && /\s/.test(text[name.length] ?? ""),
+    ) && !names.some((name) => name.startsWith(text))
+  );
 }

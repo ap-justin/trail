@@ -4,7 +4,11 @@ import { useState } from "react";
 import { describe, expect, test, vi } from "vitest";
 import { TagField } from "@/components/tag-field";
 import { type TagSource, TagSourceProvider } from "@/components/tag-source";
-import type { WebActorView, WebItemLinkView } from "@/lib/api-types";
+import type {
+  WebActorView,
+  WebItemLinkView,
+  WebTagBotsView,
+} from "@/lib/api-types";
 
 const bot = (name: string, title: string | null = null): WebActorView => ({
   id: `bot-${name}`,
@@ -277,6 +281,78 @@ describe("closing", () => {
     await user.type(field(), "yz and more");
     expect(read).toHaveBeenCalledTimes(asked);
   });
+
+  const late = item("ORC-9", "Scout reports late");
+  const lateRow = "ORC-9, Open, Scout reports late";
+
+  test("a bot's whole name and a space close the list, and going back into the name lists again", async () => {
+    const user = userEvent.setup();
+    renderField({ items: async () => [late] });
+    await user.type(field(), "@scout");
+    await listed("Scout, bot, PM, Orchard", lateRow);
+    await user.keyboard(" ");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    await user.keyboard("{Backspace}");
+    await listed("Scout, bot, PM, Orchard", lateRow);
+    await user.keyboard(" {Enter}");
+    expect(field()).toHaveValue("@scout \n");
+  });
+
+  test("a bot's name and a space list on while a longer name starts with them", async () => {
+    const user = userEvent.setup();
+    renderField({
+      bots: async () => ({
+        bots: [bot("Scout"), bot("Scout Two")],
+        productKeys: [],
+      }),
+      items: async () => [late],
+    });
+    await user.type(field(), "@Scout ");
+    await listed("Scout Two, bot", lateRow);
+    await user.keyboard("two");
+    await listed("Scout Two, bot", lateRow);
+    await user.keyboard(" ");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  });
+
+  test("a bot's name typed before the bots are read closes the list as they arrive", async () => {
+    const user = userEvent.setup();
+    let arrive = (_: WebTagBotsView) => {};
+    const read = new Promise<WebTagBotsView>((resolve) => {
+      arrive = resolve;
+    });
+    renderField({ bots: () => read, items: async () => [late] });
+    await user.type(field(), "@Scout ");
+    await listed(lateRow);
+    await act(async () => arrive({ bots, productKeys: [] }));
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    expect(field()).toHaveValue("@Scout \n");
+  });
+
+  test("a picked name keeps its @ closed until it is deleted, then the @ lists again", async () => {
+    const user = userEvent.setup();
+    renderField();
+    await user.type(field(), "@sc");
+    await listed("Scout, bot, PM, Orchard");
+    await user.keyboard("{Enter}{Backspace}");
+    expect(field()).toHaveValue("@Scout");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    await user.keyboard("{Backspace}".repeat(5));
+    expect(field()).toHaveValue("@");
+    await user.keyboard("atl");
+    await listed(all[0] as string);
+  });
+
+  test("an @ closed with Escape stays closed when text before it moves it", async () => {
+    const user = userEvent.setup();
+    renderField();
+    await user.type(field(), "@sc");
+    await listed("Scout, bot, PM, Orchard");
+    await user.keyboard("{Escape}{Home}Hi {End}{Backspace}");
+    expect(field()).toHaveValue("Hi @s");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  });
 });
 
 describe("answers", () => {
@@ -316,6 +392,98 @@ describe("answers", () => {
     expect(options()).toEqual([all[0], ...allItems]);
     await answer("l", [items[2] as WebItemLinkView]);
     expect(options()).toEqual([all[0], allItems[2]]);
+  });
+
+  test("Enter is a new line while the items listed are only those for other text", async () => {
+    const user = userEvent.setup();
+    const { read, answer } = held();
+    renderField({ items: read });
+    await user.type(field(), "@");
+    await listed(...all);
+    await answer("", items);
+    await user.keyboard("maya");
+    expect(options()).toEqual(allItems);
+    expect(marked()).toBeUndefined();
+    await user.keyboard("{Enter}");
+    expect(field()).toHaveValue("@maya\n");
+  });
+
+  test("of the items for other text only a match is picked, until the answer makes every row one", async () => {
+    const user = userEvent.setup();
+    const { read, answer } = held();
+    renderField({ items: read });
+    await user.type(field(), "@");
+    await listed(...all);
+    await answer("", items);
+    await user.keyboard("l");
+    expect(marked()).toBe(all[0]);
+    await user.keyboard("{ArrowDown}");
+    expect(marked()).toBe(allItems[2]);
+    await user.click(screen.getByRole("option", { name: allItems[0] }));
+    expect(field()).toHaveValue("@l");
+    expect(marked()).toBe(allItems[2]);
+    // found by a key it had before, which nothing in the row shows
+    await answer("l", [items[2] as WebItemLinkView, item("ORC-7", "Renamed")]);
+    await user.keyboard("{ArrowDown}");
+    expect(marked()).toBe("ORC-7, Open, Renamed");
+    await user.keyboard("{Enter}");
+    expect(field()).toHaveValue("ORC-7 ");
+  });
+
+  test("a highlight moved to an item that stops matching goes to the first that matches", async () => {
+    const user = userEvent.setup();
+    const { read, answer } = held();
+    renderField({ items: read });
+    await user.type(field(), "@");
+    await listed(...all);
+    await answer("", items);
+    await user.keyboard("{ArrowUp}");
+    expect(marked()).toBe(allItems[2]);
+    await user.keyboard("cr");
+    expect(options()).toEqual(allItems);
+    expect(marked()).toBe(allItems[1]);
+    await user.keyboard("{Tab}");
+    expect(field()).toHaveValue("ORC-214 ");
+  });
+
+  /** The line under "No results": those words alone are also in the screen reader's region. */
+  const nothingFound = () => screen.queryByText(/^Only bots that can open/);
+
+  test("No results stays up while more letters wait for their answer, until a space", async () => {
+    const user = userEvent.setup();
+    const { read, answer } = held();
+    renderField({ items: read });
+    await user.type(field(), "@zeb");
+    await answer("zeb", []);
+    const said = nothingFound();
+    expect(said).toBeInTheDocument();
+    await user.keyboard("r");
+    expect(said).toBeInTheDocument();
+    await answer("zebr", []);
+    expect(said).toBeInTheDocument();
+    await user.keyboard(" ");
+    expect(nothingFound()).not.toBeInTheDocument();
+  });
+
+  test("No results waits for the answer when the text before it had rows, or may match more", async () => {
+    const user = userEvent.setup();
+    const { read, answer } = held();
+    renderField({ items: read });
+    await user.type(field(), "@sc");
+    await listed("Scout, bot, PM, Orchard");
+    await answer("sc", []);
+    await user.keyboard("x");
+    expect(nothingFound()).not.toBeInTheDocument();
+    await answer("scx", []);
+    expect(nothingFound()).toBeInTheDocument();
+    await user.clear(field());
+    await user.type(field(), "@low");
+    await answer("low", [items[2] as WebItemLinkView]);
+    await user.keyboard("x");
+    await answer("lowx", []);
+    expect(nothingFound()).toBeInTheDocument();
+    await user.keyboard("{Backspace}");
+    expect(nothingFound()).not.toBeInTheDocument();
   });
 
   test("nothing found says who is listed, but for a key only that there is nothing", async () => {

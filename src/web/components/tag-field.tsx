@@ -24,7 +24,14 @@ import type {
   WebItemLinkView,
   WebTagBotsView,
 } from "@/lib/api-types";
-import { botsMatching, movedBy, startsKey, tagStart } from "@/lib/tag-query";
+import {
+  botsMatching,
+  itemStarts,
+  movedBy,
+  pastBotName,
+  startsKey,
+  tagStart,
+} from "@/lib/tag-query";
 import {
   keyboardSettled,
   scrollFieldDown,
@@ -54,7 +61,9 @@ type Tagging = {
   /** The text from the @ to the cursor. */
   typed: string;
   answer: Answer | null;
-  /** The row the highlight was moved to; null while it is on the first. */
+  /** The start of `typed` that was answered with no rows, while none have come up since. */
+  empty: string | null;
+  /** The row the highlight was moved to; null while it is on the first that can be picked. */
   marked: string | null;
   /** Fading out: there to be seen, and nothing else. */
   leaving: boolean;
@@ -131,8 +140,11 @@ export function TagField({
   const listRef = useRef<HTMLDivElement>(null);
   const [botsRead, readBots] = useTagBots(source, itemKey);
   const [tagging, setTagging] = useState<Tagging | null>(null);
-  /** Where each @ is that has had its pick or its Escape, which typing on doesn't list again. */
-  const done = useRef<number[]>([]);
+  /**
+   * Where each @ is that has had its pick or its Escape, which typing on doesn't list again
+   * while `text` still stands there: the picked name, or after an Escape the @ alone.
+   */
+  const done = useRef<{ at: number; text: string }[]>([]);
 
   const bots = botsRead ?? noBots;
   const { typed = "", answer = null } = tagging ?? {};
@@ -155,6 +167,11 @@ export function TagField({
     })),
   ];
   const rows = found(typed, answer?.items ?? []);
+  // items answered for other text stay drawn, but only those that match this text can be picked
+  const pickable = rows.filter(
+    (row) =>
+      "bot" in row || answer?.typed === typed || itemStarts(typed, row.item),
+  );
   // words after a space that match nothing are the comment going on: no need to ask about more
   const over =
     answer !== null &&
@@ -200,45 +217,60 @@ export function TagField({
 
   const failed = answer?.failed ?? false;
   const none = rows.length === 0 && !waiting && !failed;
+  let empty: string | null = null;
+  if (rows.length === 0) {
+    const before = tagging?.empty ?? null;
+    if (before !== null && typed.startsWith(before)) empty = before;
+    else if (none && answer?.typed === typed) empty = typed;
+  }
   const shown =
     current !== null &&
     (rows.length > 0 ||
-      // after a space with no match, and while what was typed has no answer, there is nothing to say
-      (!spaced && (waiting ? slow : failed || answer?.typed === typed)));
+      // after a space with no match, and while rows may still come, there is nothing to say
+      (!spaced && (waiting ? slow : failed || empty !== null)));
   const listed = shown && !current.leaving;
   const marked =
-    rows.find((row) => row.id === current?.marked) ?? rows[0] ?? null;
+    pickable.find((row) => row.id === current?.marked) ?? pickable[0] ?? null;
+  const mark = (row: Row) => {
+    if (current && pickable.includes(row))
+      setTagging({ ...current, marked: row.id });
+  };
 
   const close = () =>
     setTagging(
       (now) => now && { ...now, leaving: true, marked: marked?.id ?? null },
     );
   const gone = () => setTagging((now) => (now?.leaving ? null : now));
+  // the bots can arrive after one's whole name and a space were typed
+  const past =
+    tagging !== null && !tagging.leaving && pastBotName(typed, bots.bots);
   // nothing on the page fades out for it
   useLayoutEffect(() => {
-    if (tagging?.leaving && !shown) setTagging(null);
-  }, [tagging, shown]);
+    if (past || (tagging?.leaving && !shown)) setTagging(null);
+  }, [past, tagging, shown]);
 
   /** Follows the cursor. Only typing opens the list; moving about in the text can close it. */
   const look = (field: HTMLTextAreaElement, typing: boolean) => {
     if (!source) return;
     const { value: text, selectionStart: cursor, selectionEnd } = field;
     const at = cursor === selectionEnd ? tagStart(text, cursor) : null;
+    const now = at === null ? "" : text.slice(at + 1, cursor);
     const open = tagging && !tagging.leaving ? tagging : null;
     if (
       at === null ||
-      done.current.includes(at) ||
-      (!typing && at !== open?.start)
+      done.current.some((tag) => tag.at === at) ||
+      (!typing && at !== open?.start) ||
+      pastBotName(now, bots.bots)
     ) {
       if (open) close();
       return;
     }
-    const now = text.slice(at + 1, cursor);
     if (at === open?.start && now === open.typed) return;
     setTagging({
       start: at,
       typed: now,
       answer: at === open?.start ? open.answer : null,
+      empty: at === open?.start ? empty : null,
       marked: null,
       leaving: false,
     });
@@ -248,18 +280,25 @@ export function TagField({
     const { value: text, selectionStart: cursor } = field;
     const inserted = inputType.startsWith("insert");
     done.current = done.current
-      .map((at) => movedBy(at, value, text, cursor))
-      // gone with its @, or that @ typed over with a new one
-      .filter((at) => text[at] === "@" && !(inserted && at === cursor - 1));
+      .map((tag) => ({ ...tag, at: movedBy(tag.at, value, text, cursor) }))
+      // gone with its text, or its @ typed over with a new one
+      .filter(
+        (tag) =>
+          text.startsWith(tag.text, tag.at) &&
+          !(inserted && tag.at === cursor - 1),
+      );
     onValueChange(text);
     look(field, true);
   };
 
   const pick = (row: Row) => {
     const field = fieldRef.current;
-    if (!field || !current) return;
+    if (!field || !current || !pickable.includes(row)) return;
     const end = current.start + 1 + typed.length;
-    done.current.push(current.start);
+    done.current.push({
+      at: current.start,
+      text: "bot" in row ? `@${row.bot.name}` : "@",
+    });
     close();
     // one space after the tag, the text's own when it has one
     typeOver(
@@ -278,16 +317,15 @@ export function TagField({
       event.preventDefault();
       // the list alone closes, not a dialog around the field
       event.stopPropagation();
-      done.current.push(current.start);
+      done.current.push({ at: current.start, text: "@" });
       close();
       return;
     }
     if (marked === null || event.shiftKey) return;
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (step !== undefined) {
-      const at = rows.indexOf(marked) + step + rows.length;
-      const next = rows[at % rows.length] as Row;
-      setTagging({ ...current, marked: next.id });
+      const at = pickable.indexOf(marked) + step + pickable.length;
+      mark(pickable[at % pickable.length] as Row);
     } else if (event.key === "Enter" || event.key === "Tab") {
       pick(marked);
     } else return;
@@ -385,9 +423,8 @@ export function TagField({
                           .filter(Boolean)
                           .join(", ")}
                         marked={row === marked}
-                        onMark={() =>
-                          setTagging({ ...current, marked: row.id })
-                        }
+                        pickable={pickable.includes(row)}
+                        onMark={() => mark(row)}
                         onPick={() => pick(row)}
                         className="items-center"
                       >
@@ -416,9 +453,8 @@ export function TagField({
                         id={row.id}
                         name={`${row.item.key}, ${statusLabel(row.item.status)}, ${row.item.title}`}
                         marked={row === marked}
-                        onMark={() =>
-                          setTagging({ ...current, marked: row.id })
-                        }
+                        pickable={pickable.includes(row)}
+                        onMark={() => mark(row)}
                         onPick={() => pick(row)}
                         className="max-lg:py-3 max-lg:leading-5 lg:items-center"
                       >
@@ -537,6 +573,7 @@ function Option({
   id,
   name,
   marked,
+  pickable,
   onMark,
   onPick,
   className,
@@ -546,6 +583,7 @@ function Option({
   /** What a screen reader says of the row. */
   name: string;
   marked: boolean;
+  pickable: boolean;
   onMark: () => void;
   onPick: () => void;
   className?: string;
@@ -573,6 +611,7 @@ function Option({
       role="option"
       aria-label={name}
       aria-selected={marked}
+      aria-disabled={!pickable || undefined}
       onClick={onPick}
       onPointerMove={(event) => {
         // the list scrolling under a pointer at rest moves no highlight
