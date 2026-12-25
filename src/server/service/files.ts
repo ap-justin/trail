@@ -4,6 +4,7 @@ import {
   count,
   eq,
   inArray,
+  isNull,
   lte,
   ne,
   or,
@@ -281,6 +282,8 @@ export function createFiles({
             and(
               eq(file.uploaderId, values.uploaderId),
               inArray(file.state, ["uploading", "ready"]),
+              // true of both states, and what lets SQLite use file_uploader_unposted_idx
+              isNull(file.commentId),
             ),
           )
           .get();
