@@ -377,7 +377,7 @@ export const apiKey = sqliteTable(
     messagingPeers: text("messaging_peers", { enum: messagingPeerScopes })
       .notNull()
       .default("all"),
-    // the server invite this key was minted through, if any
+    // the server invite this key joined through, or was given from its bot's older key
     inviteId: text("invite_id").references(() => serverInvite.id),
   },
   (t) => [

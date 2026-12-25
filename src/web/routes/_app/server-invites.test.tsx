@@ -512,6 +512,47 @@ test("revoking one key shows it revoked at once and takes it back when trail ref
   ).toBeVisible();
 });
 
+test("a bot with a replaced key has a row and a named button per key, and the dialog names it once", async () => {
+  signedInAs("owner");
+  const invite = serverInvite();
+  const [hazel, ...others] = invite.bots;
+  if (!hazel) throw new Error("the fixture has bots");
+  const writes = serveInvites([
+    {
+      ...invite,
+      bots: [{ ...hazel, keyPrefix: "9999ffff" }, hazel, ...others],
+    },
+  ]);
+  renderApp(path);
+  const user = userEvent.setup();
+  const region = await card();
+
+  await user.click(
+    within(region).getByRole("button", {
+      name: "Revoke key trail_1111aaaa for Hazel",
+    }),
+  );
+  await waitFor(() =>
+    expect(writes.map((w) => w.path)).toEqual(["/keys/1111aaaa/revoke"]),
+  );
+  // the replacement stays, now the bot's only live key
+  expect(
+    await within(region).findByRole("button", { name: "Revoke key for Hazel" }),
+  ).toBeVisible();
+
+  // Hazel loses access now: that an older key is revoked already is no news
+  await user.click(
+    within(region).getByRole("button", { name: "Revoke all keys" }),
+  );
+  expect(
+    await screen.findByRole("alertdialog", {
+      name: "Revoke 2 keys from Better Giving server?",
+    }),
+  ).toHaveAccessibleDescription(
+    "Hazel and Ada lose access right away. Iris’s key is already revoked.",
+  );
+});
+
 test("a refused key revoke shows trail's own reason", async () => {
   signedInAs("owner");
   serveInvites([serverInvite()]);

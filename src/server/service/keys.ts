@@ -17,6 +17,7 @@ import {
   product,
   project,
   projectProduct,
+  serverInvite,
   type WebhookSubscriptionKind,
   webhookSubscription,
 } from "../db/schema.js";
@@ -399,8 +400,21 @@ function writeScopeGrants(
 }
 
 function mintKey(tx: Tx, actorId: string, scope: KeyScopeInput): string {
-  const { inboxOnly, actions, productIds, projectIds, messaging } =
-    resolveScopeInput(tx, scope);
+  return insertKey(tx, actorId, resolveScopeInput(tx, scope));
+}
+
+function insertKey(
+  tx: Tx,
+  actorId: string,
+  {
+    inboxOnly,
+    actions,
+    productIds,
+    projectIds,
+    messaging,
+  }: ReturnType<typeof resolveScopeInput>,
+  inviteId: string | null = null,
+): string {
   const prefix = randomBytes(4).toString("hex");
   const key = `trail_${prefix}_${randomBytes(32).toString("base64url")}`;
   const { id } = tx
@@ -413,6 +427,7 @@ function mintKey(tx: Tx, actorId: string, scope: KeyScopeInput): string {
       actions,
       messagingMode: messaging?.mode ?? "send",
       messagingPeers: messaging?.peers ?? "all",
+      inviteId,
     })
     .returning({ id: apiKey.id })
     .get();
@@ -840,6 +855,67 @@ export function createKey(
   return db.transaction((tx) => createKeyTx(tx, botRef, scope), {
     behavior: "immediate",
   });
+}
+
+/**
+ * Mints another key for the bot of the live key with this prefix, with that
+ * key's scope and server invite. The old key stays live.
+ */
+export function replaceKey(
+  db: Db,
+  prefix: string,
+): { actor: { id: string }; key: string } {
+  return db.transaction(
+    (tx) => {
+      const old = tx
+        .select()
+        .from(apiKey)
+        .where(eq(apiKey.prefix, prefix))
+        .get();
+      if (!old) {
+        throw new NotFoundError(
+          `no key with prefix ${prefix}: \`trail key list\` shows each key's prefix`,
+        );
+      }
+      if (old.revokedAt) {
+        throw new ConflictError(
+          `trail_${prefix} is revoked, and only a live key can be replaced`,
+        );
+      }
+      const joined =
+        old.inviteId === null
+          ? undefined
+          : tx
+              .select()
+              .from(serverInvite)
+              .where(eq(serverInvite.id, old.inviteId))
+              .get();
+      if (joined?.revokedAt) {
+        throw new ConflictError(
+          `invite "${joined.name}" (${joined.id}) is revoked, so trail_${prefix} can't be replaced through it`,
+        );
+      }
+      const scope = scopesOf(tx, [old.id]).get(old.id);
+      const key = insertKey(
+        tx,
+        old.actorId,
+        {
+          inboxOnly: old.inboxOnly,
+          actions: old.actions,
+          productIds: scope?.products?.map((p) => p.id) ?? null,
+          projectIds: scope?.projects.map((p) => p.id) ?? null,
+          messaging: {
+            mode: old.messagingMode,
+            peers: old.messagingPeers,
+            botIds: scope?.messaging?.bots.map((b) => b.id) ?? [],
+          },
+        },
+        old.inviteId,
+      );
+      return { actor: { id: old.actorId }, key };
+    },
+    { behavior: "immediate" },
+  );
 }
 
 export type KeyListing = {

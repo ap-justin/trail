@@ -1,5 +1,16 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { and, asc, eq, gt, inArray, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  lt,
+  or,
+  sql,
+} from "drizzle-orm";
 import type {
   BotAccessScopeInput,
   BotAccessScopeView,
@@ -31,8 +42,10 @@ import {
   ValidationError,
 } from "./errors.js";
 import {
+  andList,
   createBotTx,
   type KeyActor,
+  type KeyScope,
   type KeyScopeInput,
   liveKeyScope,
   messagingBotIds,
@@ -351,6 +364,21 @@ export function scopeSpecToView(
   };
 }
 
+/** A live key's scope as a stored one: products by key, projects by slug, messaging bots by actor id. */
+function keyScopeSpec(scope: KeyScope): BotAccessScopeSpec {
+  const messaging = scope.messaging && {
+    ...scope.messaging,
+    bots: scope.messaging.bots.map((b) => b.id),
+  };
+  if (scope.inboxOnly) return { inboxOnly: true, messaging };
+  return {
+    products: scope.products?.map((p) => p.key) ?? null,
+    projects: scope.products && scope.projects.map((p) => p.slug),
+    actions: scope.actions,
+    messaging,
+  };
+}
+
 /** A scope edit that named no messaging keeps the key's, spelled out so views show the whole scope. */
 function withCurrentMessaging(
   tx: Tx,
@@ -360,14 +388,7 @@ function withCurrentMessaging(
   if (spec.messaging) return spec;
   const live = liveKeyScope(tx, keyId);
   if (!live?.messaging) return spec;
-  return {
-    ...spec,
-    messaging: {
-      mode: live.messaging.mode,
-      peers: live.messaging.peers,
-      bots: live.messaging.bots.map((b) => b.id),
-    },
-  };
+  return { ...spec, messaging: keyScopeSpec(live).messaging };
 }
 
 /** A signup or invite ceiling that named no messaging sends to scoped peers only, unless its scope is unrestricted. */
@@ -493,6 +514,65 @@ export function sameScope(a: BotAccessScopeSpec, b: BotAccessScopeSpec) {
   const key = (spec: BotAccessScopeSpec) =>
     JSON.stringify(specOf(normalScope(spec)));
   return key(a) === key(b);
+}
+
+/**
+ * What a scope outside `ceiling` grants beyond it, in words, for a refusal.
+ * Each part is clipped alone, since a whole clip can fall back to inbox-only.
+ */
+function widerParts(
+  db: Db | Tx,
+  scope: BotAccessScopeSpec,
+  ceiling: BotAccessScopeSpec,
+): string[] {
+  const open: BotAccessScopeSpec = {
+    products: null,
+    projects: null,
+    actions: null,
+  };
+  const wider: string[] = [];
+  const beyond = <T extends string>(
+    noun: string,
+    has: T[] | null | undefined,
+    kept: T[] | null | undefined,
+  ) => {
+    const extra = has?.filter((v) => !kept?.includes(v)) ?? [];
+    if (extra.length > 0) {
+      wider.push(`${noun}${extra.length === 1 ? "" : "s"} ${andList(extra)}`);
+    }
+  };
+
+  if (ceiling.inboxOnly && !scope.inboxOnly) {
+    wider.push("products, projects and actions (the invite is inbox only)");
+  } else if (!scope.inboxOnly) {
+    if (scope.products === null && ceiling.products != null) {
+      wider.push("every product");
+    } else {
+      const reach = clipScope(scope, {
+        ...open,
+        products: ceiling.products,
+        projects: ceiling.projects,
+      });
+      beyond("product", scope.products, reach.products);
+      beyond("project", scope.projects, reach.projects);
+    }
+    if (scope.actions === null && ceiling.actions != null) {
+      wider.push("every action");
+    } else {
+      const acts = clipScope(scope, { ...open, actions: ceiling.actions });
+      beyond("action", scope.actions, acts.actions);
+    }
+  }
+
+  const has = scopeSpecToView(db, scope).messaging;
+  const kept = scopeSpecToView(
+    db,
+    clipScope(scope, { ...open, messaging: ceiling.messaging }),
+  ).messaging;
+  if (has.mode !== kept.mode) wider.push(`messaging mode ${has.mode}`);
+  if (has.peers !== kept.peers) wider.push("messaging any bot");
+  else beyond("messaging bot", has.bots, kept.bots);
+  return wider;
 }
 
 // trail_inv_<8 hex prefix>_<43 base64url chars of 32 random bytes>, like a key's shape
@@ -1712,6 +1792,119 @@ export function pollBotAccessRequest(
         },
         scope,
       };
+    },
+    { behavior: "immediate" },
+  );
+}
+
+/**
+ * Gives the live key with this prefix the server invite its bot joined
+ * through: that of the bot's newest older key holding one, revoked or not. The
+ * key's scope must sit inside the invite's ceiling, the bot's own team aside: a
+ * joined key limited to products gets that team too, even outside the ceiling.
+ * `linked` is false when the key already had the invite.
+ */
+export function linkKeyInvite(
+  db: Db,
+  prefix: string,
+): {
+  actorId: string;
+  invite: { id: string; name: string };
+  linked: boolean;
+} {
+  return db.transaction(
+    (tx) => {
+      const key = tx
+        .select({
+          id: apiKey.id,
+          actorId: apiKey.actorId,
+          createdAt: apiKey.createdAt,
+          inviteId: apiKey.inviteId,
+          rowid: sql<number>`${apiKey}.rowid`,
+        })
+        .from(apiKey)
+        .where(eq(apiKey.prefix, prefix))
+        .get();
+      if (!key) {
+        throw new NotFoundError(
+          `no key with prefix ${prefix}: \`trail key list\` shows each key's prefix`,
+        );
+      }
+      const live = liveKeyScope(tx, key.id);
+      if (!live) {
+        throw new ConflictError(
+          `trail_${prefix} is revoked, and only a live key can be linked to an invite`,
+        );
+      }
+      const own = key.inviteId
+        ? tx
+            .select({ id: serverInvite.id, name: serverInvite.name })
+            .from(serverInvite)
+            .where(eq(serverInvite.id, key.inviteId))
+            .get()
+        : undefined;
+      const older = tx
+        .select({ invite: serverInvite })
+        .from(apiKey)
+        .innerJoin(serverInvite, eq(serverInvite.id, apiKey.inviteId))
+        .where(
+          and(
+            eq(apiKey.actorId, key.actorId),
+            isNotNull(apiKey.inviteId),
+            // rowid: two keys minted in one millisecond keep their order
+            or(
+              lt(apiKey.createdAt, key.createdAt),
+              and(
+                eq(apiKey.createdAt, key.createdAt),
+                sql`${apiKey}.rowid < ${key.rowid}`,
+              ),
+            ),
+          ),
+        )
+        .orderBy(desc(apiKey.createdAt), desc(sql`${apiKey}.rowid`))
+        .get();
+      if (own && (!older || older.invite.id === own.id)) {
+        return { actorId: key.actorId, invite: own, linked: false };
+      }
+      if (!older) {
+        throw new ConflictError(
+          `no older key of the bot that holds trail_${prefix} has a server invite, so there is none to link`,
+        );
+      }
+      const { invite } = older;
+      const named = { id: invite.id, name: invite.name };
+      if (own) {
+        throw new ConflictError(
+          `trail_${prefix} already has another invite, "${own.name}" (${own.id}), not "${invite.name}" (${invite.id})`,
+        );
+      }
+      if (invite.revokedAt) {
+        throw new ConflictError(
+          `invite "${invite.name}" (${invite.id}) is revoked, so no key can be linked to it`,
+        );
+      }
+      const scope = keyScopeSpec(live);
+      const ceiling = currentSpec(tx, invite.ceiling);
+      if (ceiling.products) {
+        const teams = tx
+          .select({ key: product.key })
+          .from(product)
+          .where(
+            and(eq(product.ownerId, key.actorId), eq(product.kind, "team")),
+          )
+          .all();
+        ceiling.products = [...ceiling.products, ...teams.map((t) => t.key)];
+      }
+      if (!sameScope(scope, clipScope(scope, ceiling))) {
+        throw new ConflictError(
+          `trail_${prefix} reaches more than invite "${invite.name}" (${invite.id}) allows: ${widerParts(tx, scope, ceiling).join("; ")}. Link a narrower key instead: mint one with \`trail key create\``,
+        );
+      }
+      tx.update(apiKey)
+        .set({ inviteId: invite.id })
+        .where(eq(apiKey.id, key.id))
+        .run();
+      return { actorId: key.actorId, invite: named, linked: true };
     },
     { behavior: "immediate" },
   );

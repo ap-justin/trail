@@ -2088,6 +2088,8 @@ test("--help prints usage on stdout and exits 0, naming key scope and --projects
   expect(code).toBe(0);
   expect(stdout).toMatch(/^Usage:/);
   expect(stdout).toMatch(/^ {2}trail key scope <prefix> /m);
+  expect(stdout).toMatch(/^ {2}trail key replace <prefix> /m);
+  expect(stdout).toMatch(/^ {2}trail key link-invite <prefix> /m);
   expect(stdout).toMatch(/^ {2}--projects <slugs> /m);
   expect(stdout).toMatch(/^ {2}--messaging-mode <mode>$/m);
   expect(stdout).toMatch(/^ {2}--messaging-peers <peers>$/m);
@@ -2354,6 +2356,61 @@ test("invite revoke of an unknown id exits 1 and revokes nothing", () => {
   expect(inviteLine(id)?.at(-1)).toBe("no");
   expect(works(key)).toBe(true);
   expect(run("invite", "revoke").code).toBe(2);
+});
+
+test("key replace prints the new key once and how to revoke the old one, which still works; --key-only keeps stdout to the key", () => {
+  const { id, join } = serverInviteOf("Replace box");
+  const old = join("Replaced one");
+  const hint = `trail: the old key still works: once the bot uses the new one, run \`trail key revoke ${old.slice(6, 14)}\`\n`;
+
+  const plain = run("key", "replace", old.slice(6, 14));
+  expect(plain.code).toBe(0);
+  const fresh = createdKey(plain.stdout);
+  // booleans, so a failure prints no key
+  expect(plain.stderr.includes(fresh)).toBe(false);
+  expect(plain.stderr).toContain(hint);
+
+  const only = run("key", "replace", old, "--key-only");
+  expect(only.code).toBe(0);
+  expect(/^trail_[0-9a-f]{8}_\S{43}\n$/.test(only.stdout)).toBe(true);
+  expect(only.stderr).toContain(hint);
+
+  const all = [old, fresh, only.stdout.trim()];
+  expect(all.every(works)).toBe(true);
+  expect(inviteLine(id)?.at(-2)).toBe("1");
+  expect(run("invite", "revoke", id, "--keys").stdout).toMatch(
+    /^revoked 3 joined keys$/m,
+  );
+  expect(all.some(works)).toBe(false);
+
+  const refused = run("key", "replace", old);
+  expect([refused.code, refused.stdout]).toEqual([1, ""]);
+  expect(refused.stderr).toMatch(/^trail: trail_[0-9a-f]{8} is revoked/);
+});
+
+test("key link-invite links a key made with key create, says so when it already is, and exits 1 when refused", () => {
+  const { id, join } = serverInviteOf("Link box");
+  const joined = join("Linked one");
+  const actorId = withDb((db) => resolveKey(db, joined))?.id as string;
+  const create = (...scope: string[]) =>
+    createdKey(run("key", "create", actorId, ...scope).stdout);
+  const key = create("--actions", "read", "--messaging-peers", "scoped");
+  const prefix = key.slice(6, 14);
+  const target = `trail_${prefix} (actor ${actorId}) to invite ${id} (Link box)\n`;
+  expect(run("key", "link-invite", prefix)).toEqual({
+    code: 0,
+    stdout: `linked ${target}`,
+    stderr: "",
+  });
+  expect(run("key", "link-invite", prefix)).toEqual({
+    code: 0,
+    stdout: `already linked: ${target}`,
+    stderr: "",
+  });
+
+  const wide = run("key", "link-invite", create().slice(6, 14));
+  expect([wide.code, wide.stdout]).toEqual([1, ""]);
+  expect(wide.stderr).toMatch(/every action/);
 });
 
 test("people list says who has an email on file and how each signs in, and never prints an address", () => {
