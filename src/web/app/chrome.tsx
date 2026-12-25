@@ -72,7 +72,7 @@ export function AppChrome({
     null,
   );
 
-  const create = useAction(api.createIssue, async (issue) => {
+  const create = useAction(api.createIssue, (issue) => {
     queryClient.setQueryData(keys.issue(issue.key), issue);
     void queryClient.invalidateQueries({ queryKey: keys.products });
     // the product's detail, its item lists under every filter, and their counts
@@ -80,7 +80,8 @@ export function AppChrome({
       queryKey: keys.product(issue.product.key),
     });
     setDialog(null);
-    await navigate({ to: "/products/$key/$n", params: itemParams(issue.key) });
+    // not awaited: a navigation the leave prompt refuses never settles
+    void navigate({ to: "/products/$key/$n", params: itemParams(issue.key) });
   });
 
   const signOut = useMutation({

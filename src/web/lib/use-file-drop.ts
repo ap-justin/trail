@@ -7,6 +7,10 @@ const GONE_MS = 100;
 const carriesFiles = (event: DragEvent) =>
   event.dataTransfer?.types.includes("Files") ?? false;
 
+/** A dragged image of a page brings its address; files from the system don't. */
+const carriesLink = (event: DragEvent) =>
+  event.dataTransfer?.types.includes("text/uri-list") ?? false;
+
 /** The files of a drop, a folder marked as one. Read during the event: the browser empties it after. */
 function droppedFiles(transfer: DataTransfer): AddedFile[] {
   return [...transfer.items].flatMap((item) => {
@@ -20,7 +24,8 @@ function droppedFiles(transfer: DataTransfer): AddedFile[] {
 /**
  * Whether files are being dragged over the window, handing over those dropped inside
  * `zone`. While `on`, a drop of files anywhere never opens one in the tab, also while
- * `accepting` is false; dragged text and links are left alone.
+ * `accepting` is false; dragged text and links are left alone. An image dragged from this
+ * page counts as files to the browser, and is refused.
  */
 export function useFileDrop({
   on,
@@ -51,10 +56,24 @@ export function useFileDrop({
     const ending = new AbortController();
     const { signal } = ending;
     let leaving: ReturnType<typeof setTimeout> | undefined;
-    const end = () => {
+    // dragstart fires only for a drag that begins on this page
+    let beganHere = false;
+    const isOwn = (event: DragEvent) => beganHere && carriesLink(event);
+    const hide = () => {
       clearTimeout(leaving);
       setDragging(false);
     };
+    const end = () => {
+      beganHere = false;
+      hide();
+    };
+    window.addEventListener(
+      "dragstart",
+      () => {
+        beganHere = true;
+      },
+      { signal },
+    );
     // dragover repeats for as long as the drag is over the page, so it alone says the drag
     // is on: counting enters and leaves of child elements flickers
     window.addEventListener(
@@ -63,7 +82,7 @@ export function useFileDrop({
         if (!carriesFiles(event)) return;
         event.preventDefault();
         clearTimeout(leaving);
-        const taking = canTake();
+        const taking = canTake() && !isOwn(event);
         if (event.dataTransfer) {
           event.dataTransfer.dropEffect = taking ? "copy" : "none";
         }
@@ -78,7 +97,8 @@ export function useFileDrop({
         // browser names the element entered, so the next dragover takes this back
         if (event.relatedTarget) return;
         clearTimeout(leaving);
-        leaving = setTimeout(end, GONE_MS);
+        // a drag that began here can come back, so it isn't over yet
+        leaving = setTimeout(hide, GONE_MS);
       },
       { signal },
     );
@@ -88,10 +108,11 @@ export function useFileDrop({
     window.addEventListener(
       "drop",
       (event) => {
+        const own = isOwn(event);
         end();
         if (!carriesFiles(event)) return;
         event.preventDefault();
-        take(event);
+        if (!own) take(event);
       },
       { signal },
     );

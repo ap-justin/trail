@@ -1,3 +1,4 @@
+import { onlineManager } from "@tanstack/react-query";
 import {
   act,
   createEvent,
@@ -8,9 +9,10 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { describe, expect, test, vi } from "vitest";
-import type { WebPostedCommentView } from "@/lib/api-types";
-import { renderApp, signedInAs } from "@/test/app";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import type { EntryView, WebPostedCommentView } from "@/lib/api-types";
+import { notFound, renderApp, signedInAs } from "@/test/app";
+import { FakeEventSource } from "@/test/event-source";
 import {
   commentEntry,
   commentFile,
@@ -20,7 +22,7 @@ import {
 import { server } from "@/test/server";
 
 type Sent = { key: string | null; body?: string; fileIds?: string[] };
-type Answer = () => Response | Promise<Response>;
+type Answer = () => Response | undefined | Promise<Response | undefined>;
 
 const refused = (status: number, code: string, message: string) => () =>
   HttpResponse.json({ error: { code, message } }, { status });
@@ -43,7 +45,8 @@ function held(answer?: Answer) {
 
 /**
  * Opens TRL-14 where files can be added. `uploads` and `posts` answer the first uploads of a
- * name and the first posts, in turn; all others go well. A file's id is its name.
+ * name and the first posts, in turn; all others go well. A file's id is its name. Reads of
+ * the item answer with `timeline`, which each posted comment joins.
  */
 async function openBox({
   uploads = {},
@@ -56,10 +59,11 @@ async function openBox({
 } = {}) {
   const uploaded: string[] = [];
   const posted: Sent[] = [];
+  const timeline: EntryView[] = [];
   signedInAs("member", { fileUploads });
   server.use(
     http.get("/api/web/items/TRL-14", () =>
-      HttpResponse.json(issue({ timeline: [] })),
+      HttpResponse.json(issue({ timeline })),
     ),
     http.post("/api/web/items/TRL-14/files", async ({ request }) => {
       const name = new URL(request.url).searchParams.get("name") ?? "";
@@ -73,16 +77,18 @@ async function openBox({
     http.post("/api/web/items/TRL-14/comments", async ({ request }) => {
       const sent = (await request.json()) as Omit<Sent, "key">;
       posted.push({ key: request.headers.get("idempotency-key"), ...sent });
-      const answer = posts.shift();
-      if (answer) return answer();
-      const entry = commentEntry("e9", "2026-11-11T12:00:00.000Z", {
+      const answer = await posts.shift()?.();
+      if (answer) return answer;
+      const id = `sent-${posted.length}`;
+      const entry = commentEntry(id, "2026-11-11T12:00:00.000Z", {
         comment: {
-          id: "c9",
+          id: `c-${id}`,
           body: sent.body ?? "",
           sourceAuthor: null,
           files: (sent.fileIds ?? []).map((id) => commentFile(id, { id })),
         },
       });
+      timeline.push(entry);
       return HttpResponse.json(
         postedComment(entry) satisfies WebPostedCommentView,
         { status: 201 },
@@ -91,7 +97,7 @@ async function openBox({
   );
   const app = renderApp("/products/TRL/14");
   const field = await screen.findByRole("textbox", { name: "Comment" });
-  return { ...app, field, uploaded, posted };
+  return { ...app, field, uploaded, posted, timeline };
 }
 
 const fileOf = (name: string, bytes = 5) =>
@@ -114,9 +120,19 @@ const uploadsDone = () =>
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument(),
   );
 
+/** Goes to another page; not awaited, as a navigation the prompt refuses never settles. */
+const leave = (router: ReturnType<typeof renderApp>["router"]) =>
+  act(
+    async () =>
+      void router.navigate({
+        to: "/products/$key/$n",
+        params: { key: "TRL", n: "nowhere" },
+      }),
+  );
+
 /** A drag as jsdom can carry it, over `target`; whether the page took it from the browser. */
 function drag(
-  kind: "dragOver" | "drop",
+  kind: "dragStart" | "dragOver" | "drop",
   target: Element,
   types: string[],
   files: File[] = [],
@@ -251,6 +267,39 @@ describe("dropping files", () => {
     expect(label()).toBeNull();
     expect(drag("drop", field, ["text/plain"])).toBe(false);
   });
+
+  // what Chromium puts on a drag of an image in the page
+  const image = ["text/uri-list", "text/html", "Files"];
+
+  test("an image dragged from the page itself is not taken, and the next drag from outside is", async () => {
+    const { field } = await openBox();
+    drag("dragStart", screen.getByRole("heading", { level: 1 }), image);
+    expect(drag("dragOver", field, image)).toBe(true);
+    expect(label()).toBeNull();
+    expect(drag("drop", field, image, [fileOf("shot.png")])).toBe(true);
+    expect(screen.queryByRole("list", { name: "Files to post" })).toBeNull();
+    drag("dragOver", field, image);
+    expect(label()).toBeInTheDocument();
+    drag("drop", field, image, [fileOf("other.png")]);
+    expect(
+      tray().getByRole("button", { name: "Remove other.png" }),
+    ).toBeInTheDocument();
+    await uploadsDone();
+  });
+
+  test("a drag from the page whose end was never told doesn't stop one from outside", async () => {
+    const { field } = await openBox();
+    const title = screen.getByRole("heading", { level: 1 });
+    drag("dragStart", title, image);
+    drag("dragOver", field, ["Files"]);
+    expect(label()).toBeInTheDocument();
+    fireEvent.pointerMove(field);
+    expect(label()).toBeNull();
+    drag("dragStart", title, image);
+    fireEvent.pointerMove(field);
+    drag("dragOver", field, image);
+    expect(label()).toBeInTheDocument();
+  });
 });
 
 describe("posting while files upload", () => {
@@ -351,6 +400,28 @@ describe("posting while files upload", () => {
 });
 
 describe("a post that fails", () => {
+  afterEach(() => onlineManager.setOnline(true));
+
+  test("offline it fails at once, keeping text and files, and the retry carries the same key", async () => {
+    const { field, posted } = await openBox({
+      posts: [() => HttpResponse.error()],
+    });
+    await userEvent.type(field, "See this");
+    await pick(fileOf("a.csv"));
+    await uploadsDone();
+    onlineManager.setOnline(false);
+    await userEvent.click(button());
+    await waitFor(() => expect(button()).not.toHaveAttribute("aria-busy"));
+    expect(field).toHaveValue("See this");
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(tray().getAllByRole("listitem")).toHaveLength(1);
+    onlineManager.setOnline(true);
+    await userEvent.click(button());
+    await noTray();
+    expect(posted).toHaveLength(2);
+    expect(posted[1]).toEqual(posted[0]);
+  });
+
   test("keeps text and files; trying again uploads nothing and carries the same key", async () => {
     const { field, posted, uploaded } = await openBox({
       posts: [() => HttpResponse.error()],
@@ -403,25 +474,139 @@ describe("a post that fails", () => {
   });
 });
 
+describe("a read of the item asked before the comment posted", () => {
+  const stale = () => HttpResponse.json(issue({ timeline: [] }));
+  /** Holds the next read of the item, which finds no comments. */
+  function holdRead() {
+    const read = held(stale);
+    const asked = vi.fn();
+    server.use(
+      http.get(
+        "/api/web/items/TRL-14",
+        () => {
+          asked();
+          return read.answer();
+        },
+        { once: true },
+      ),
+    );
+    return {
+      letGo: read.letGo,
+      asked: () => waitFor(() => expect(asked).toHaveBeenCalledTimes(1)),
+    };
+  }
+
+  test("doesn't take the comment away, and what else changed still arrives", async () => {
+    const { field, queryClient, timeline } = await openBox();
+    const read = holdRead();
+    FakeEventSource.current.workflow();
+    await read.asked();
+    timeline.push(
+      commentEntry("e8", "2026-11-11T11:00:00.000Z", {
+        comment: { id: "c8", body: "Meanwhile", sourceAuthor: null },
+      }),
+    );
+    await userEvent.type(field, "See this");
+    await userEvent.click(button());
+    await waitFor(() => expect(field).toHaveValue(""));
+    await read.letGo();
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(await screen.findByText("Meanwhile")).toBeInTheDocument();
+    expect(screen.getByText("See this")).toBeInTheDocument();
+  });
+
+  test("when it is the page's first, the page still loads, with the comment", async () => {
+    const post = held();
+    const { router, field, queryClient } = await openBox({
+      posts: [post.answer],
+    });
+    const goTo = (n: string) =>
+      router.navigate({ to: "/products/$key/$n", params: { key: "TRL", n } });
+    await userEvent.type(field, "See this");
+    await userEvent.click(button());
+    await goTo("nowhere");
+    await screen.findByRole("heading", { name: "Page not found" });
+    queryClient.removeQueries({ queryKey: ["issue", "TRL-14"] });
+    const read = holdRead();
+    await goTo("14");
+    await read.asked();
+    await post.letGo();
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    await read.letGo();
+    expect(await screen.findByText("See this")).toBeInTheDocument();
+  });
+});
+
+test("New issue works again after the prompt kept the person on the page", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const { router } = await openBox();
+  const filed: unknown[] = [];
+  server.use(
+    http.post("/api/web/issues", async ({ request }) => {
+      filed.push(await request.json());
+      return HttpResponse.json(issue({ key: "TRL-15" }), { status: 201 });
+    }),
+  );
+  await pick(fileOf("a.csv"));
+  await uploadsDone();
+  const file = async (title: string) => {
+    const [newIssue] = screen.getAllByRole("button", { name: "New issue" });
+    if (!newIssue) throw new Error("no New issue button");
+    await userEvent.click(newIssue);
+    const dialog = within(await screen.findByRole("dialog"));
+    await userEvent.type(dialog.getByLabelText("Title"), title);
+    await userEvent.click(dialog.getByRole("button", { name: "Create issue" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+  };
+  await file("One");
+  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+  expect(router.state.location.pathname).toBe("/products/TRL/14");
+  await file("Two");
+  expect(filed).toEqual([
+    { product: "TRL", title: "One", description: "" },
+    { product: "TRL", title: "Two", description: "" },
+  ]);
+  confirm.mockRestore();
+});
+
+test("files are kept when a read of the item fails, and dropped without a prompt once it is not found", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const { router, queryClient } = await openBox();
+  await pick(fileOf("a.csv"));
+  await uploadsDone();
+  const reread = async (answer: () => Response) => {
+    server.use(http.get("/api/web/items/TRL-14", answer));
+    FakeEventSource.current.workflow();
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  };
+  await reread(down);
+  expect(tray().getAllByRole("listitem")).toHaveLength(1);
+  await leave(router);
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(router.state.location.pathname).toBe("/products/TRL/14");
+  await reread(notFound);
+  await screen.findByRole("heading", { name: "Page not found" });
+  await leave(router);
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe("/products/TRL/nowhere"),
+  );
+  expect(confirm).toHaveBeenCalledTimes(1);
+  confirm.mockRestore();
+});
+
 test("leaving with files that aren't posted asks first, and with text alone doesn't", async () => {
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   const { router, field } = await openBox();
   await userEvent.type(field, "See this");
   await pick(fileOf("a.csv"));
   await uploadsDone();
-  const leave = () =>
-    act(
-      async () =>
-        void router.navigate({
-          to: "/products/$key/$n",
-          params: { key: "TRL", n: "nowhere" },
-        }),
-    );
-  await leave();
+  await leave(router);
   expect(confirm).toHaveBeenCalledTimes(1);
   expect(router.state.location.pathname).toBe("/products/TRL/14");
   await userEvent.click(tray().getByRole("button", { name: "Remove a.csv" }));
-  await leave();
+  await leave(router);
   await waitFor(() =>
     expect(router.state.location.pathname).toBe("/products/TRL/nowhere"),
   );

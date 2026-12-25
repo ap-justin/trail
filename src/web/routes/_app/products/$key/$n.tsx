@@ -36,11 +36,12 @@ function ItemPage() {
     },
     enabled: numbered,
   });
-  const { comment, tray } = useCommenting(key, session.fileUploads);
+  const notFound = isNotFound(issue.error);
+  const { comment, tray } = useCommenting(key, session.fileUploads, notFound);
   const answers = useAnswerAsk();
   const image = useShownImage();
 
-  if (!numbered || isNotFound(issue.error)) return <NotFoundPage />;
+  if (!numbered || notFound) return <NotFoundPage />;
   if (issue.data && issue.data.key !== key) {
     return (
       <Navigate

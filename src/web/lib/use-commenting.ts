@@ -12,13 +12,23 @@ type NewComment = { body: string; fileIds: string[] };
 
 const UPLOADS_GONE = "trail no longer has these uploads.";
 
-/** Posting a comment on the item, and the files being added to it: a fresh start per page. */
-export function useCommenting(itemKey: string, fileUploads: boolean) {
+/**
+ * Posting a comment on the item, and the files being added to it: a fresh start per page.
+ * Once the item is `notFound` its files can't be posted, so they are dropped.
+ */
+export function useCommenting(
+  itemKey: string,
+  fileUploads: boolean,
+  notFound: boolean,
+) {
   const queryClient = useQueryClient();
   const [tray] = useState(() =>
     createTray((file, options) => api.uploadFile(itemKey, file, options)),
   );
   useEffect(() => () => tray.clear(), [tray]);
+  useEffect(() => {
+    if (notFound) tray.clear();
+  }, [tray, notFound]);
   const unposted = useSyncExternalStore(tray.subscribe, () =>
     hasUnposted(tray.rows()),
   );
@@ -45,14 +55,21 @@ export function useCommenting(itemKey: string, fileUploads: boolean) {
         throw new ApiError(error.status, error.code, UPLOADS_GONE);
       }
     },
-    (posted, vars) => {
+    async (posted, vars) => {
+      const queryKey = keys.issue(vars.itemKey);
+      // a read asked before the comment posted would take it away again
+      await queryClient.cancelQueries({ queryKey });
       sent.current = null;
       tray.clear();
       queryClient.setQueryData<WebItemView>(
-        keys.issue(vars.itemKey),
+        queryKey,
         (current) => current && withPosted(current, posted),
       );
+      // brings what the cancelled read would have, also when it was the item's first
+      void queryClient.invalidateQueries({ queryKey });
     },
+    // offline, a waiting post would lock the box, then go out after the person left
+    { networkMode: "always" },
   );
 
   return {

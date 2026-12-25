@@ -1,4 +1,8 @@
-import { type MutationFunction, useMutation } from "@tanstack/react-query";
+import {
+  type MutationFunction,
+  type NetworkMode,
+  useMutation,
+} from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
 type Outcome<TVars> = {
@@ -12,10 +16,13 @@ type Outcome<TVars> = {
  * render. The components clear or close when they see pending fall with no error; Query's
  * own state reaches React through a batch a fast answer can beat, so it would skip the
  * pending render, or show pending fall a render before the error.
+ *
+ * Offline a write waits for the connection; `networkMode: "always"` has it fail at once.
  */
 export function useAction<TVars, TData>(
   mutationFn: MutationFunction<TData, TVars>,
   onSuccess?: (data: TData, vars: TVars) => unknown,
+  { networkMode = "online" }: { networkMode?: NetworkMode } = {},
 ) {
   const [outcome, setOutcome] = useState<Outcome<TVars>>({
     pending: false,
@@ -26,6 +33,7 @@ export function useAction<TVars, TData>(
   const inFlight = useRef(false);
   const mutation = useMutation({
     mutationFn,
+    networkMode,
     onSuccess: async (data, vars) => {
       await onSuccess?.(data, vars);
       setOutcome({ pending: false, error: null, vars });
