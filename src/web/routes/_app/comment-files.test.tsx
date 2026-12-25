@@ -356,6 +356,39 @@ describe("posting while files upload", () => {
     expect(posted[0]?.fileIds).toEqual(["fast.csv", "slow.mov"]);
   });
 
+  test.each([
+    ["finishes", undefined],
+    ["fails", down],
+  ])("focus on an x whose upload %s goes to the text", async (_, answer) => {
+    const first = held();
+    const second = held(answer);
+    const { field } = await openBox({
+      uploads: { "a.mov": [first.answer], "b.mov": [second.answer] },
+    });
+    await pick(fileOf("a.mov"), fileOf("b.mov"));
+    await userEvent.click(button());
+    await userEvent.click(tray().getByRole("button", { name: "Remove a.mov" }));
+    expect(tray().getByRole("button", { name: "Remove b.mov" })).toHaveFocus();
+    await second.letGo();
+    await waitFor(() => expect(button()).not.toHaveAttribute("aria-busy"));
+    expect(field).toHaveFocus();
+    await first.letGo();
+  });
+
+  test("focus that left the x before its upload finished is not moved", async () => {
+    const slow = held();
+    await openBox({ uploads: { "slow.mov": [slow.answer] } });
+    await pick(fileOf("slow.mov"));
+    await userEvent.click(button());
+    const remove = tray().getByRole("button", { name: "Remove slow.mov" });
+    act(() => remove.focus());
+    // a press on an empty part of the page
+    act(() => remove.blur());
+    await slow.letGo();
+    await noTray();
+    expect(document.body).toHaveFocus();
+  });
+
   test("taking out the last file that uploads posts without it", async () => {
     const slow = held();
     const { field, posted } = await openBox({
@@ -472,6 +505,35 @@ describe("a post that fails", () => {
     expect(uploaded).toEqual(["a.csv", "a.csv"]);
     expect(posted).toHaveLength(2);
   });
+});
+
+test("the last post's error is gone while the next one waits, and only an error of a new post shows again", async () => {
+  const slow = held(down);
+  const { field } = await openBox({
+    uploads: { "a.csv": [() => undefined, slow.answer] },
+    posts: [refused(422, "file_not_postable", "No such file: a.csv"), down],
+  });
+  const retry = () => tray().findByRole("button", { name: "Retry a.csv" });
+  const oldError = () =>
+    screen.queryByText("trail no longer has these uploads.");
+  await pick(fileOf("a.csv"));
+  await uploadsDone();
+  await userEvent.click(button());
+  await userEvent.click(await retry());
+  expect(oldError()).toBeInTheDocument();
+  await userEvent.click(button());
+  expect(button()).toHaveAccessibleDescription(
+    "Posts when the upload finishes",
+  );
+  expect(oldError()).toBeNull();
+  expect(field).not.toHaveAttribute("aria-invalid");
+  await slow.letGo();
+  await userEvent.click(await retry());
+  expect(oldError()).toBeNull();
+  await uploadsDone();
+  await userEvent.click(button());
+  expect(await screen.findByText("Try again in a minute.")).toBeInTheDocument();
+  expect(field).toHaveAttribute("aria-invalid", "true");
 });
 
 describe("a read of the item asked before the comment posted", () => {

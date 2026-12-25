@@ -111,11 +111,15 @@ export function CommentBox({
   tray,
 }: CommentBoxProps) {
   const [body, setBody] = useState("");
+  /** Comment was pressed again since `error`, and its post has yet to start. */
+  const [errorIsOld, setErrorIsOld] = useState(false);
+  const shownError = errorIsOld ? null : error;
   const [wasPending, setWasPending] = useState(pending);
   if (pending !== wasPending) {
     setWasPending(pending);
     // the comment landed: it is in the timeline now, so the box starts over
     if (!pending && !error) setBody("");
+    if (pending) setErrorIsOld(false);
   }
   const rows = useRows(tray);
   const { hasFiles, failed, uploading, fileIds } = trayState(rows);
@@ -148,8 +152,12 @@ export function CommentBox({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (held || busy) return;
-    if (uploading === 0) post();
-    else setAwaited(rows.filter(isMoving).map(({ id }) => id));
+    if (uploading === 0) {
+      post();
+      return;
+    }
+    setAwaited(rows.filter(isMoving).map(({ id }) => id));
+    setErrorIsOld(true);
   };
   const settle = useEffectEvent(() => {
     if (awaited === null) return;
@@ -226,7 +234,7 @@ export function CommentBox({
           onValueChange={setBody}
           readOnly={busy}
           aria-describedby={errorId}
-          aria-invalid={error ? true : undefined}
+          aria-invalid={shownError ? true : undefined}
           news={spoken.map(({ id, text }) => <span key={id}>{text}. </span>)}
           bare
           className={cn("flex-1 resize-none text-sm", tray && "pb-0")}
@@ -284,7 +292,7 @@ export function CommentBox({
         />
       )}
       <p id={errorId} role="status" className="mt-1 text-xs text-destructive">
-        {error}
+        {shownError}
       </p>
       {/* below lg the reason runs on in the same sentence and the button takes its own row */}
       <div className="mt-1 text-muted-foreground lg:flex lg:flex-wrap lg:items-center lg:gap-x-2.5 lg:gap-y-2">

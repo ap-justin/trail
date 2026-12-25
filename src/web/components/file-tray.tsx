@@ -1,5 +1,12 @@
 import { FileIcon, RotateCwIcon, XIcon } from "lucide-react";
-import { type RefObject, useEffect, useRef, useState } from "react";
+import {
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { focusIsLost } from "@/components/answer-ask";
 import { FileName, useCutName } from "@/components/file-name";
 import { Button } from "@/components/ui/button";
 import {
@@ -142,7 +149,7 @@ function Row({
   const removeRef = useRef<HTMLButtonElement>(null);
   const glyph = "text-muted-foreground hover:text-foreground";
   return (
-    <li className="flex min-h-11 animate-in items-center gap-2 fade-in-0 duration-(--duration-menu) motion-reduce:animate-none lg:min-h-10">
+    <li className="flex min-h-11 animate-in items-center gap-2 fade-in-0 duration-(--duration-menu) ease-out motion-reduce:animate-none lg:min-h-10">
       <Thumbnail row={row} />
       <span className="flex min-w-0 flex-1 flex-col">
         {row.kind !== "too_many" && (
@@ -208,10 +215,18 @@ export function FileTray({
   waiting: boolean;
   onRemove: (id: string) => void;
   onRetry: (id: string) => void;
-  /** Where focus goes once no row is left to take it. */
+  /** Where focus goes once no row is left to take it, or the button that had it goes away. */
   fieldRef: RefObject<HTMLElement | null>;
 }) {
   const listRef = useRef<HTMLUListElement>(null);
+  // whether focus is in the list, which React leaves true when a button goes: it fires no
+  // blur for what it removes
+  const heldFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!heldFocus.current || !focusIsLost()) return;
+    heldFocus.current = false;
+    fieldRef.current?.focus({ preventScroll: true });
+  });
   if (rows.length === 0) return null;
 
   const remove = (id: string) => {
@@ -228,6 +243,13 @@ export function FileTray({
     <ul
       ref={listRef}
       aria-label="Files to post"
+      onFocus={() => {
+        heldFocus.current = true;
+      }}
+      onBlur={({ target }) => {
+        // still the active element when it is the window that lost focus
+        if (document.activeElement !== target) heldFocus.current = false;
+      }}
       className="mt-3 mb-1.5 flex flex-col gap-2 lg:max-w-100"
     >
       {rows.map((row) => (
