@@ -92,7 +92,11 @@ export function itemStarts(
   const text = foldAscii(typed);
   if (foldAscii(key).startsWith(text)) return true;
   const words = foldAscii(title);
-  for (let at = words.indexOf(text); at >= 0; at = words.indexOf(text, at + 1)) {
+  for (
+    let at = words.indexOf(text);
+    at >= 0;
+    at = words.indexOf(text, at + 1)
+  ) {
     if (at === 0 || !/[a-z0-9\u00c0-\u1fff]/.test(words[at - 1] as string))
       return true;
   }
