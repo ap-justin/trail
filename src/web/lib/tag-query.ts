@@ -86,7 +86,7 @@ export function botsMatching(
  * Whether `typed` starts the item's key or a word of its title, as `keyStarts` and
  * `titleWordStarts` in src/server/service/item-search.ts have it. The server also finds an
  * item by a former or source key, which can't be told from here. A whole key matches only the
- * item it names, so TRL-14 never puts in TRL-145.
+ * item it names, so TRL-14 can't pick TRL-145 before the server has answered for it.
  */
 export function itemStarts(
   typed: string,
