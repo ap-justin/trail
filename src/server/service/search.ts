@@ -10,6 +10,7 @@ import {
   type SearchPart,
   searchDoc,
 } from "../db/schema.js";
+import { oneLine } from "../one-line.js";
 import { ValidationError } from "./errors.js";
 import { SEARCH_WORDS_MAX } from "./validate.js";
 
@@ -358,10 +359,7 @@ function quoteOf(db: Db, id: number, match: string): string {
     db.get<{ body: string }>(
       sql`select substr(body, 1, ${QUOTE_CHARS * 2}) as body from search_source where id = ${id}`,
     ).body;
-  const chars = [...text.replace(/\s+/g, " ").trim()];
-  return chars.length <= QUOTE_CHARS
-    ? chars.join("")
-    : `${chars.slice(0, QUOTE_CHARS - 1).join("")}…`;
+  return oneLine(text, QUOTE_CHARS);
 }
 
 /** The name of whoever last changed this part of the item; undefined when nobody has since it was created. */

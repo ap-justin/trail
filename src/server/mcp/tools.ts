@@ -61,7 +61,7 @@ import {
   WHICH_ITEM,
 } from "../api/items.js";
 import { PLAN } from "../api/plans.js";
-import { STATUS_UPDATE_HOLDS } from "../api/products.js";
+import { OVERVIEW, STATUS_UPDATE_HOLDS } from "../api/products.js";
 import { LABEL_CREATORS } from "../api/routes.js";
 import { SEARCH } from "../api/search.js";
 import {
@@ -880,6 +880,17 @@ export function registerTools(
       run("get_product", () =>
         toProductRead(service.getProduct(actor, product)),
       ),
+  );
+
+  register(
+    "get_overview",
+    {
+      description: `${OVERVIEW} Call it before you start on a product that is new to you, then search for the topic you work on.`,
+      inputSchema: () => z.strictObject({ product }),
+      annotations: read,
+    },
+    ({ product }) =>
+      run("get_overview", () => service.getOverview(actor, product)),
   );
 
   register(

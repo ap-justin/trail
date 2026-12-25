@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import type { IssueView, itemUpdateSchema } from "../../shared/schemas.js";
 import { toIssue, withUpdateNotes } from "../api/serialize.js";
+import { oneLine } from "../one-line.js";
 import type {
   Bot,
   Issue,
@@ -15,14 +16,7 @@ import type {
 /** The longest a description or an event's text runs in a compact row, in characters, its "…" included. */
 export const COMPACT_TEXT_MAX = 200;
 
-/** `text` on one line, cut at `COMPACT_TEXT_MAX`. */
-function lineOf(text: string): string {
-  // by code point, so a cut never leaves half a surrogate pair
-  const chars = [...text.replace(/\s+/g, " ").trim()];
-  return chars.length <= COMPACT_TEXT_MAX
-    ? chars.join("")
-    : `${chars.slice(0, COMPACT_TEXT_MAX - 1).join("")}…`;
-}
+const lineOf = (text: string) => oneLine(text, COMPACT_TEXT_MAX);
 
 export function toCompactItem(row: Issue) {
   return {
