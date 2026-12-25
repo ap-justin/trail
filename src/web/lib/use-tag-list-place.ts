@@ -21,8 +21,9 @@ function visible() {
   const view = window.visualViewport;
   const top = view?.offsetTop ?? 0;
   const bottom = top + (view?.height ?? window.innerHeight);
-  // a browser's own bars take far less than a keyboard does
-  const keyboard = window.innerHeight - bottom > 100;
+  // a browser's own bars take far less than a keyboard does, and zooming in takes nothing
+  const keyboard =
+    view != null && window.innerHeight - view.height * view.scale > 100;
   return { top: Math.max(TOP_BAR, top), bottom, keyboard };
 }
 
@@ -32,6 +33,8 @@ function visible() {
  */
 export function scrollFieldDown(field: HTMLElement) {
   if (isWide() || !window.visualViewport) return;
+  // at the page's end only this moves the view on, over the part the keyboard covers
+  if (visible().keyboard) field.scrollIntoView({ block: "end" });
   const { bottom, keyboard } = visible();
   const end = keyboard ? bottom : bottom - TAB_BAR;
   window.scrollBy(0, field.getBoundingClientRect().bottom + FIELD_GAP - end);
