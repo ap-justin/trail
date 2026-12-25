@@ -87,38 +87,77 @@ test("an item's page carries what its description and comments name, by the item
   );
 });
 
-test("a key the viewer can't open reads exactly like one that names nothing", async () => {
+test("someone who can't open an item sees no trace of it: on a page, in the reply to their comment, or in the list", async () => {
   const p = addProject("Seen");
   const hidden = addProject("Hidden");
   const member = await memberOf(p.id);
   const secret = await item(hidden.key, "issue", { title: "Secret plan" });
-  await importItem("SRC-4", "Secret import");
-  const text = `Blocked by ${secret}, src-4 and @${secret}`;
+  const secretImport = await importItem("SRC-4", "Secret import");
+  const renamed = await request("PATCH", `/api/v1/products/${hidden.key}`, {
+    json: { key: "HIDNOW" },
+  });
+  expect(renamed.status).toBe(200);
+  const spellings = [secret, "HIDNOW-1", "src-4", secretImport];
+  const text = `Blocked by ${spellings.join(", ")} and @${secret}`;
   const page = await item(p.key, "issue", { description: text });
   await comment(page, text);
+  const raw = async (method: string, path: string, json?: unknown) =>
+    (
+      await request(method, `/api/web/items/${page}${path}`, {
+        key: null,
+        cookie: member,
+        json,
+      })
+    ).text();
 
+  // the owner is shown them all, so there is something to hide
   expect(refs(await mentions(page)).map(([ref]) => ref)).toEqual([
     secret,
+    "HIDNOW-1",
+    secretImport,
     "SRC-4",
   ]);
-  const res = await request("GET", `/api/web/items/${page}`, {
-    key: null,
-    cookie: member,
-  });
-  const raw = await res.text();
-  expect(raw).not.toContain("Secret");
-  expect(JSON.parse(raw).mentions).toEqual({ bots: [], items: [] });
+  const read = await raw("GET", "");
+  expect(read).not.toContain("Secret");
+  expect(JSON.parse(read).mentions).toEqual({ bots: [], items: [] });
 
-  // the reply to a comment of their own says no more
-  const posted = await request("POST", `/api/web/items/${page}/comments`, {
-    key: null,
-    cookie: member,
-    json: { body: `${secret} and ${page}` },
-  });
-  expect(posted.status).toBe(201);
-  expect(refs(((await posted.json()) as Body).mentions)).toEqual([
-    [page, page],
-  ]);
+  const posted = await raw("POST", "/comments", { body: `${text} ${page}` });
+  expect(posted).not.toContain("Secret");
+  expect(refs(JSON.parse(posted).mentions)).toEqual([[page, page]]);
+
+  for (const typed of [
+    ...spellings,
+    ...[hidden.key, "HIDNOW", "HIDNOW-", "SRC-"],
+    ...["secret", "secret plan", "plan", "import"],
+  ]) {
+    const q = encodeURIComponent(typed);
+    expect(await raw("GET", `/tags/items?q=${q}`), typed).toBe('{"items":[]}');
+    expect(await tags(page, typed), typed).not.toEqual([]);
+  }
+  expect(await tags(page, "", member)).toEqual([]);
+});
+
+test("the keys sent for the list start only the items of products the viewer sees, a former key too", async () => {
+  const p = addProject("Mine");
+  const hidden = addProject("Theirs");
+  for (const [from, to] of [
+    [p.key, "MINENOW"],
+    [hidden.key, "THEIRSNOW"],
+  ]) {
+    const renamed = await request("PATCH", `/api/v1/products/${from}`, {
+      json: { key: to },
+    });
+    expect(renamed.status).toBe(200);
+  }
+  const page = await item("MINENOW", "issue");
+  const keysFor = async (cookie: string) =>
+    (await get(`/items/${page}/tags/bots`, cookie)).body.productKeys;
+  expect((await keysFor(await memberOf(p.id))).sort()).toEqual(
+    [p.key, "MINENOW"].sort(),
+  );
+  expect(await keysFor(ownerCookie)).toEqual(
+    expect.arrayContaining([p.key, "MINENOW", hidden.key, "THEIRSNOW"]),
+  );
 });
 
 test("the bots a comment tells are named in their own spelling, with their page for the owner alone", async () => {
@@ -237,8 +276,6 @@ test("someone invited to a product is listed only the bots they already see in i
     "N busy elsewhere",
     "N silent",
   ]);
-  const { body } = await get(`/items/${page}/tags/bots`, member);
-  expect(body.productKeys).toEqual([p.key]);
 });
 
 test("items are listed latest first with this product's own ahead, and never the item itself or a hidden one", async () => {
