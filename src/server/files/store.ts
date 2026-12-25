@@ -16,8 +16,11 @@ export type ByteStream = ReadableStream<Bytes>;
 export type FileStore = {
   /** Stores exactly `size` bytes of `body`; an error `body` ends with is rethrown as it is, and nothing is stored. */
   put(name: string, body: ByteStream, size: number): Promise<void>;
-  /** The object's bytes, to read or cancel; null when there is none. */
-  get(name: string): Promise<{ body: ByteStream; size: number } | null>;
+  /** The object's bytes, to read or cancel; null when there is none. `signal` aborts when their reader leaves, which closes them at any point. */
+  get(
+    name: string,
+    signal?: AbortSignal,
+  ): Promise<{ body: ByteStream; size: number } | null>;
   /** Deletes the object; one that isn't there counts as deleted. */
   delete(name: string, signal?: AbortSignal): Promise<void>;
 };
@@ -33,6 +36,19 @@ const down = () =>
     "storage_down",
   );
 
+/** A failure in trail's own words, so its message is safe to log. */
+class Told extends Error {}
+
+/** What the log says of a failure: other errors' messages name the bucket's address, or a header with the key. */
+function reasonOf(why: unknown): string {
+  if (why instanceof Told) return why.message;
+  const cause = why instanceof Error && why.cause ? why.cause : why;
+  if (!(cause instanceof Error)) return "unknown";
+  return "code" in cause && typeof cause.code === "string"
+    ? cause.code
+    : cause.name;
+}
+
 /** A timer that aborts `controller` once `ms` pass between `start` and `stop`. */
 function silence(controller: AbortController, ms: number) {
   let timer: NodeJS.Timeout | undefined;
@@ -42,7 +58,7 @@ function silence(controller: AbortController, ms: number) {
     start() {
       stop();
       timer = setTimeout(
-        () => controller.abort(new Error(`no answer in ${ms} ms`)),
+        () => controller.abort(new Told(`no answer in ${ms} ms`)),
         ms,
       );
     },
@@ -82,18 +98,16 @@ export function createFileStore({
 
   /** Logs why a call failed, without the address or the key, and gives the error to throw. */
   function failed(what: string, why: unknown) {
-    const cause = why instanceof Error && why.cause ? why.cause : why;
-    console.error(
-      `file storage: ${what} failed:`,
-      cause instanceof Error ? cause.message : cause,
-    );
+    console.error(`file storage: ${what} failed:`, reasonOf(why));
     return down();
   }
 
-  /** The code S3 gives in an error's XML, so the log says more than the status. */
+  /** The status and the code S3 gives in an error's XML, so the log says more than the status. */
   async function refusal(res: Response) {
     const text = await res.text().catch(() => "");
-    return `${res.status} ${/<Code>(\w+)<\/Code>/.exec(text)?.[1] ?? ""}`.trim();
+    return new Told(
+      `${res.status} ${/<Code>(\w+)<\/Code>/.exec(text)?.[1] ?? ""}`.trim(),
+    );
   }
 
   return {
@@ -133,7 +147,7 @@ export function createFileStore({
             "content-type": "application/octet-stream",
           },
         });
-        if (!res.ok) throw new Error(await refusal(res));
+        if (!res.ok) throw await refusal(res);
         await res.body?.cancel();
       } catch (error) {
         await reader.cancel(error).catch(() => {});
@@ -144,14 +158,16 @@ export function createFileStore({
       }
     },
 
-    async get(name) {
+    async get(name, signal) {
       const controller = new AbortController();
       const quiet = silence(controller, silenceMs);
       quiet.start();
       let res: Response;
       try {
         res = await call("GET", name, {
-          signal: controller.signal,
+          signal: signal
+            ? AbortSignal.any([signal, controller.signal])
+            : controller.signal,
           // the size told to the reader is the object's own
           headers: { "accept-encoding": "identity" },
         });
@@ -159,13 +175,26 @@ export function createFileStore({
           await res.body?.cancel();
           return null;
         }
-        if (!res.ok || !res.body) throw new Error(await refusal(res));
+        if (!res.ok || !res.body) throw await refusal(res);
       } catch (error) {
-        throw failed("get", error);
+        // the reader left, which is no failure of storage's
+        throw signal?.aborted ? down() : failed("get", error);
       } finally {
         quiet.stop();
       }
       const reader = (res.body as ByteStream).getReader();
+      let left = false;
+      const leave = (reason?: unknown) => {
+        left = true;
+        return reader.cancel(reason);
+      };
+      // a response whose reader has already gone is never read or cancelled by the server
+      const onAbort = () => void leave().catch(() => {});
+      if (signal?.aborted) {
+        onAbort();
+        throw down();
+      }
+      signal?.addEventListener("abort", onAbort, { once: true });
       return {
         size: Number(res.headers.get("content-length")),
         body: new ReadableStream(
@@ -174,15 +203,17 @@ export function createFileStore({
               quiet.start();
               try {
                 const { done, value } = await reader.read();
+                // an error, not an end: the bytes so far are not the whole file
+                if (left) throw down();
                 if (done) out.close();
                 else out.enqueue(value);
               } catch (error) {
-                throw failed("get", error);
+                throw left ? down() : failed("get", error);
               } finally {
                 quiet.stop();
               }
             },
-            cancel: (reason) => reader.cancel(reason),
+            cancel: leave,
           },
           { highWaterMark: 0 },
         ),
@@ -195,7 +226,7 @@ export function createFileStore({
         const res = await call("DELETE", name, {
           signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         });
-        if (!res.ok && res.status !== 404) throw new Error(await refusal(res));
+        if (!res.ok && res.status !== 404) throw await refusal(res);
         await res.body?.cancel();
       } catch (error) {
         throw failed("delete", error);

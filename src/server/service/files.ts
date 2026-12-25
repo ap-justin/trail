@@ -356,12 +356,15 @@ export function createFiles({
     /**
      * The file and how to read its bytes, for an actor who reaches its item
      * now: a posted one, or one not posted yet to its uploader alone. Anything
-     * else is the same 404.
+     * else is the same 404. `read`'s signal aborts when whoever asked leaves.
      */
     openFile(
       actor: ActingActor,
       id: string,
-    ): { file: FileView; read: () => Promise<ByteStream> } {
+    ): {
+      file: FileView;
+      read: (signal?: AbortSignal) => Promise<ByteStream>;
+    } {
       const row = db
         .select({ file })
         .from(file)
@@ -382,8 +385,8 @@ export function createFiles({
       const storage = requireStore();
       return {
         file: toFileView(row),
-        async read() {
-          const found = await storage.get(objectName(row.id));
+        async read(signal) {
+          const found = await storage.get(objectName(row.id), signal);
           if (found?.size === row.size) return found.body;
           await found?.body.cancel();
           console.error(

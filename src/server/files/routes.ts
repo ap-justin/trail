@@ -179,7 +179,7 @@ export function fileRoutes({
     headers["Content-Length"] = String(file.size);
     // Hono answers HEAD through this handler and drops the body, which would leave storage's hanging
     if (c.req.raw.method === "HEAD") return c.body(null, 200, headers);
-    return c.body(await read(), 200, headers);
+    return c.body(await read(c.req.raw.signal), 200, headers);
   });
   return files;
 }

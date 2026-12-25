@@ -12,8 +12,14 @@ import { createFileStore } from "./store.js";
 
 const s3 = await startFakeS3();
 afterAll(() => s3.close());
+/** Answers the next downloads in the bucket's place, while set. */
+let answerGet: ((signal: AbortSignal) => Promise<Response>) | undefined;
+const bucketFetch: typeof fetch = (input, init) =>
+  answerGet && init?.method === "GET"
+    ? answerGet(init.signal as AbortSignal)
+    : s3.fetch(input, init);
 const { app, db, bot, request, addProject } = setupTestApp({
-  fileStore: createFileStore({ ...s3.storage, fetch: s3.fetch }),
+  fileStore: createFileStore({ ...s3.storage, fetch: bucketFetch }),
 });
 const { key: item } = (await (
   await request("POST", "/api/v1/items", {
@@ -73,6 +79,40 @@ test("10 MB goes in and comes out whole, and HEAD answers without it", async () 
   const { res: headRes } = await head.answer;
   expect(headRes.statusCode).toBe(200);
   expect(headRes.headers["content-length"]).toBe(String(bytes.length));
+});
+
+test("a reader who leaves before storage answers leaves nothing open there, and no failure in the log", async () => {
+  const sent = upload({ "content-length": "5" });
+  sent.req.end("hello");
+  const { url } = JSON.parse((await sent.answer).body.toString());
+
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  let call: AbortSignal | undefined;
+  let answerNow = (_: Response) => {};
+  answerGet = (signal) => {
+    call = signal;
+    return new Promise((resolve) => {
+      answerNow = resolve;
+    });
+  };
+  const { req, answer } = send("GET", url, {});
+  answer.catch(() => {});
+  req.end();
+  await vi.waitFor(() => expect(call).toBeDefined());
+  req.destroy();
+  await vi.waitFor(() => expect(call?.aborted).toBe(true));
+  // an answer already on its way when the call was given up
+  const closed = vi.fn();
+  answerNow(
+    new Response(new ReadableStream({ cancel: closed }), {
+      headers: { "content-length": "5" },
+    }),
+  );
+  await vi.waitFor(() => expect(closed).toHaveBeenCalled());
+  await new Promise((done) => setImmediate(done));
+  expect(log).not.toHaveBeenCalled();
+  log.mockRestore();
+  answerGet = undefined;
 });
 
 test("a file declared too large is refused before any of it is sent", async () => {
