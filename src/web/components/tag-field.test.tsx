@@ -164,6 +164,20 @@ describe("opening", () => {
     await listed("Scout, bot, PM, Orchard", all[0] as string, "Iris, bot");
   });
 
+  test("the bot called exactly what was typed comes before longer names", async () => {
+    const user = userEvent.setup();
+    renderField({
+      bots: async () => ({
+        bots: [bot("Scout Two"), bot("Scout")],
+        productKeys: [],
+      }),
+    });
+    await user.type(field(), "@scout");
+    await listed("Scout, bot", "Scout Two, bot");
+    await user.keyboard("{Enter}");
+    expect(field()).toHaveValue("@Scout ");
+  });
+
   test("the start of a key lists items alone, and a bot called just that", async () => {
     const user = userEvent.setup();
     renderField({

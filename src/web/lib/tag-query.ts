@@ -57,9 +57,9 @@ export function startsKey(
 }
 
 /**
- * The bots to list for `typed`, of `bots` in the order a bare @ lists them: those whose name
- * starts with it, then those whose name contains it. For the start of an item's key only a
- * bot called exactly that, which could be reached no other way.
+ * The bots to list for `typed`, of `bots` in the order a bare @ lists them: the one called
+ * exactly that, those whose name starts with it, then those whose name contains it. For the
+ * start of an item's key only the first, which could be reached no other way.
  */
 export function botsMatching(
   typed: string,
@@ -71,10 +71,12 @@ export function botsMatching(
     startsKey(typed, productKeys) && isProductKey(prefix, productKeys);
   const named = (test: (name: string) => boolean) =>
     bots.filter(({ name }) => test(name.toLowerCase()));
+  const exact = named((name) => name === text);
   const found = keyed
-    ? named((name) => name === text)
+    ? exact
     : [
-        ...named((name) => name.startsWith(text)),
+        ...exact,
+        ...named((name) => name.startsWith(text) && name !== text),
         ...named((name) => !name.startsWith(text) && name.includes(text)),
       ];
   return found.slice(0, BOTS_MAX);
