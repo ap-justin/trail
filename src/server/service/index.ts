@@ -121,6 +121,7 @@ import {
   progressItems,
   projectProgress,
 } from "./progress.js";
+import { queueQuietNotices, quietAt } from "./quiet.js";
 import type { Tx } from "./tx.js";
 import {
   checkParkedUntil,
@@ -205,6 +206,7 @@ import {
   projectWorkflow,
   projectWorkflowCounts,
   type WorkflowCounts,
+  workflowStateIs,
 } from "./workflow.js";
 
 export type {
@@ -609,6 +611,8 @@ export type ItemQuery = PageQuery & {
   waitingOn?: string;
   /** when true, only items in workflowState ready (open, unblocked, not waiting_on, not parked) */
   ready?: boolean;
+  /** when true, only items in workflowState in_progress with no activity for a week */
+  quiet?: boolean;
   /** filter by derived active workflow state */
   workflowState?: ActiveWorkflowState;
   /** text in an item's title, key or sourceKey, matched trimmed and ignoring the case of A-Z; an item it names exactly comes first */
@@ -5630,6 +5634,18 @@ export function createService({
       });
     },
 
+    /**
+     * Tells one bot of every item of its own that has gone quiet, the bot with the
+     * longest quiet one first. A notice is no activity on its item: it writes no
+     * event, so no feed, webhook or email carries it.
+     */
+    nudgeQuiet(now: Date): void {
+      const notices = db.transaction((tx) => queueQuietNotices(tx, now), {
+        behavior: "immediate",
+      });
+      for (const notice of notices) bus.publishItem(notice);
+    },
+
     /** Posts a status update on exactly one of a product and a project. */
     createStatusUpdate(
       actor: ActingActor,
@@ -6531,52 +6547,15 @@ export function createService({
         }
       }
       if (
-        (query.ready === true || query.workflowState !== undefined) &&
+        (query.ready === true ||
+          query.quiet === true ||
+          query.workflowState !== undefined) &&
         type === "note"
       ) {
         throw new ValidationError(
-          "notes have no workflow state: drop ready and workflow_state when listing notes",
+          "notes have no workflow state: drop ready, quiet and workflow_state when listing notes",
         );
       }
-      const hasUnfinishedBlocker = sql`exists (select 1 from ${issueDependency} d join ${issue} prereq on prereq.id = d.depends_on_id where d.issue_id = ${issue.id} and prereq.status in ('triage', 'open', 'in_progress'))`;
-      const workflowFilterOf = (state: ActiveWorkflowState): SQL => {
-        switch (state) {
-          case "done":
-            return eq(issue.status, "done");
-          case "waiting_on":
-            return and(
-              inArray(issue.status, ["open", "in_progress"]),
-              isNotNull(issue.waitingOn),
-            ) as SQL;
-          case "parked":
-            return and(
-              inArray(issue.status, ["open", "in_progress"]),
-              isNull(issue.waitingOn),
-              isNotNull(issue.parkedUntil),
-            ) as SQL;
-          case "blocked":
-            return and(
-              inArray(issue.status, ["open", "in_progress"]),
-              isNull(issue.waitingOn),
-              isNull(issue.parkedUntil),
-              hasUnfinishedBlocker,
-            ) as SQL;
-          case "in_progress":
-            return and(
-              eq(issue.status, "in_progress"),
-              isNull(issue.waitingOn),
-              isNull(issue.parkedUntil),
-              sql`not (${hasUnfinishedBlocker})`,
-            ) as SQL;
-          case "ready":
-            return and(
-              eq(issue.status, "open"),
-              isNull(issue.waitingOn),
-              isNull(issue.parkedUntil),
-              sql`not (${hasUnfinishedBlocker})`,
-            ) as SQL;
-        }
-      };
       const filters = [
         itemsReached(db, reachFor(actor), issue.id, issue.productId),
         query.product === undefined
@@ -6620,10 +6599,11 @@ export function createService({
               resolveAssignee(db, query.assignee, "to filter by"),
             ),
         waitingOn === undefined ? undefined : waitingOnIs(waitingOn),
-        query.ready === true ? workflowFilterOf("ready") : undefined,
+        query.ready === true ? workflowStateIs("ready") : undefined,
+        query.quiet === true ? quietAt(new Date()) : undefined,
         query.workflowState === undefined
           ? undefined
-          : workflowFilterOf(query.workflowState),
+          : workflowStateIs(query.workflowState),
         text === undefined ? undefined : itemMatches(text),
       ];
       const rank = text === undefined ? undefined : exactRank(text);

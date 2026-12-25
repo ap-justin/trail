@@ -1312,6 +1312,7 @@ export const inboxReasons = [
   "ready",
   "ended",
   "due",
+  "quiet",
 ] as const;
 
 /** A bot may mute an item before its first notice. Each new notice replaces the previous one. */

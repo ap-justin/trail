@@ -1,4 +1,14 @@
-import { and, asc, eq, inArray, ne, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import {
   type ActorKind,
@@ -155,6 +165,48 @@ export function deriveWorkflowState(input: {
   if (input.unfinishedBlockerCount > 0) return "blocked";
   if (input.status === "in_progress") return "in_progress";
   return "ready";
+}
+
+const hasUnfinishedBlocker = sql`exists (select 1 from ${issueDependency} d join ${issue} prereq on prereq.id = d.depends_on_id where d.issue_id = ${issue.id} and prereq.status in ('triage', 'open', 'in_progress'))`;
+
+/** `deriveWorkflowState` giving `state`, as a condition on `issue` for a query that lists no notes. */
+export function workflowStateIs(state: ActiveWorkflowState): SQL {
+  switch (state) {
+    case "done":
+      return eq(issue.status, "done");
+    case "waiting_on":
+      return and(
+        inArray(issue.status, ["open", "in_progress"]),
+        isNotNull(issue.waitingOn),
+      ) as SQL;
+    case "parked":
+      return and(
+        inArray(issue.status, ["open", "in_progress"]),
+        isNull(issue.waitingOn),
+        isNotNull(issue.parkedUntil),
+      ) as SQL;
+    case "blocked":
+      return and(
+        inArray(issue.status, ["open", "in_progress"]),
+        isNull(issue.waitingOn),
+        isNull(issue.parkedUntil),
+        hasUnfinishedBlocker,
+      ) as SQL;
+    case "in_progress":
+      return and(
+        eq(issue.status, "in_progress"),
+        isNull(issue.waitingOn),
+        isNull(issue.parkedUntil),
+        sql`not (${hasUnfinishedBlocker})`,
+      ) as SQL;
+    case "ready":
+      return and(
+        eq(issue.status, "open"),
+        isNull(issue.waitingOn),
+        isNull(issue.parkedUntil),
+        sql`not (${hasUnfinishedBlocker})`,
+      ) as SQL;
+  }
 }
 
 /**

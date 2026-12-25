@@ -214,7 +214,7 @@ export function itemRoutes(service: Service) {
       return c.json(withSkippedLabels(toIssue(created), created), 201);
     })
     .openapi(listItems, (c) => {
-      const { waiting_on, ready, workflow_state, ...query } =
+      const { waiting_on, ready, quiet, workflow_state, ...query } =
         c.req.valid("query");
       return c.json(
         toPage(
@@ -222,6 +222,7 @@ export function itemRoutes(service: Service) {
             ...query,
             waitingOn: waiting_on,
             ready: ready === "true" ? true : undefined,
+            quiet: quiet === "true" ? true : undefined,
             workflowState: workflow_state,
           }),
           toIssue,

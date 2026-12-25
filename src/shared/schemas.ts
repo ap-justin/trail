@@ -1313,7 +1313,10 @@ export const unifiedEntrySchema = z.union([
       }),
       key: z.string(),
       title: z.string(),
-      reason: z.enum(inboxReasons),
+      reason: z.enum(inboxReasons).meta({
+        description:
+          "The item's latest news. due: its parked time came. quiet: it is in progress, assigned to you, and nothing has changed on it for 7 days, so finish it, park it until a date, or put it back to open.",
+      }),
       result: z.string().optional().meta({
         description:
           "On an ended notice: how the item ended. Left out when nobody said.",
@@ -2399,6 +2402,10 @@ const statusFilterSchema = z
     example: "open",
   });
 
+/** What `quiet` lists: list_items and GET /items both say it. */
+export const QUIET_ITEMS =
+  "When true, lists only work that has gone quiet: in_progress items with no change, comment or prerequisite ending for 7 days, not parked, blocked or waiting on anybody. Refused with type note or about.";
+
 export const itemListQuerySchema = pageQuerySchema.extend({
   query: z.string().max(200).optional().meta({
     description:
@@ -2429,6 +2436,9 @@ export const itemListQuerySchema = pageQuerySchema.extend({
   ready: z.enum(["true", "false"]).optional().meta({
     description:
       "When true, lists only open items, not parked, whose prerequisites are satisfied and that wait on nobody (workflowState ready). Refused with type note or about.",
+  }),
+  quiet: z.enum(["true", "false"]).optional().meta({
+    description: QUIET_ITEMS,
   }),
   workflow_state: activeWorkflowStateSchema.optional().meta({
     description:

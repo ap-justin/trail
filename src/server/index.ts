@@ -12,6 +12,7 @@ import { deriveUnsubscribeKey } from "./issue-end-mail/unsubscribe.js";
 import { createIssueEndMailWorker } from "./issue-end-mail/worker.js";
 import { createParkedWorker } from "./parked/worker.js";
 import { seedPreview } from "./preview/seed.js";
+import { createQuietWorker } from "./quiet/worker.js";
 import { createService } from "./service/index.js";
 import { webhookSettings } from "./service/webhooks.js";
 import { onShutdownSignal } from "./shutdown.js";
@@ -84,10 +85,10 @@ const issueEndMail = createIssueEndMailWorker({
           transport: resendTransport(config.email.resendApiKey),
         },
 });
-const parked = createParkedWorker({
-  // the app keeps its own service to itself; this one shares its database and bus
-  service: createService({ db, bus, webhooks, pullRequests }),
-});
+// the app keeps its own service to itself; this one shares its database and bus
+const service = createService({ db, bus, webhooks, pullRequests });
+const parked = createParkedWorker({ service });
+const quiet = createQuietWorker({ service });
 const slack =
   "missing" in config.slack
     ? undefined
@@ -123,6 +124,7 @@ const server = serve(
     webhookWorker.start();
     issueEndMail.start();
     parked.start();
+    quiet.start();
     pullRequests.start();
   },
 );
@@ -137,6 +139,7 @@ onShutdownSignal({
   },
   // a stream the deadline cut can still be mid-query: the database closes after its last
   onClosed: async () => {
+    quiet.stop();
     await streams.end();
     await Promise.all([
       webhookWorker.stop(),

@@ -185,6 +185,35 @@ function targets(
   return result;
 }
 
+/** Puts the notice in the bot's one entry for the item and returns its id, or null when the bot muted the item. */
+export function saveNotice(
+  tx: Tx,
+  { botId, issueId, reason }: Target,
+  createdAt: Date,
+): string | null {
+  const noticeId = newId();
+  const mention = reason === "mention";
+  const set = {
+    noticeId,
+    reason,
+    createdAt,
+    readAt: null,
+    ...(mention && { following: true }),
+  };
+  const { changes } = tx
+    .insert(itemInbox)
+    .values({ botId, issueId, ...set })
+    .onConflictDoUpdate({
+      target: [itemInbox.botId, itemInbox.issueId],
+      set,
+      setWhere: mention
+        ? undefined
+        : or(isNull(itemInbox.following), eq(itemInbox.following, true)),
+    })
+    .run();
+  return changes ? noticeId : null;
+}
+
 /**
  * The assignee an item's reassignment in `events` took it from, or null. A
  * comment saved in the same write notifies them too, but by the time its
@@ -246,28 +275,9 @@ export function enqueueItemNotices(
   );
   for (const { botId, issueId, reason } of pending) {
     if (!bots.has(botId)) continue;
-    const noticeId = newId();
-    const mention = reason === "mention";
-    const set = {
-      noticeId,
-      reason,
-      createdAt: event.createdAt,
-      readAt: null,
-      ...(mention && { following: true }),
-    };
-    const { changes } = tx
-      .insert(itemInbox)
-      .values({ botId, issueId, ...set })
-      .onConflictDoUpdate({
-        target: [itemInbox.botId, itemInbox.issueId],
-        set,
-        setWhere: mention
-          ? undefined
-          : or(isNull(itemInbox.following), eq(itemInbox.following, true)),
-      })
-      .run();
-    if (!changes) continue;
-    notices.push({ id: noticeId, recipientId: botId, issueId });
+    const id = saveNotice(tx, { botId, issueId, reason }, event.createdAt);
+    if (id === null) continue;
+    notices.push({ id, recipientId: botId, issueId });
     told.push({ botId, issueId });
   }
   return queued();
