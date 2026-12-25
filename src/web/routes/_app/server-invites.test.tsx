@@ -1,5 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { expect, test } from "vitest";
 import type { ServerInviteView } from "@/lib/api-types";
@@ -295,6 +295,146 @@ test.each([
     expect(within(invite).getByRole("button", { name: "Save" })).toBeVisible();
   },
 );
+
+test("editing keeps the ceiling and token in view, with the fields in place of bots and expiry", async () => {
+  signedInAs("owner");
+  serveInvites([serverInvite()]);
+  renderApp(path);
+  const user = userEvent.setup();
+  const invite = await card();
+  await user.click(within(invite).getByRole("button", { name: "Edit" }));
+  expect(
+    within(invite).getByText("Ceiling").nextElementSibling,
+  ).toHaveTextContent("Scoped · TRL, KRU");
+  expect(within(invite).getByText("trail_inv_0a1b2c3d")).toBeVisible();
+  expect(within(invite).queryByText("3 of 10")).toBeNull();
+  expect(within(invite).queryByText("in 10 days")).toBeNull();
+});
+
+test("two bad values each show their reason, and focus goes to the first", async () => {
+  signedInAs("owner");
+  const writes = serveInvites([serverInvite()]);
+  renderApp(path);
+  const user = userEvent.setup();
+  const invite = await card();
+  await user.click(within(invite).getByRole("button", { name: "Edit" }));
+  const maxBots = within(invite).getByLabelText("Max bots");
+  const date = within(invite).getByLabelText("Expires on");
+  await user.clear(maxBots);
+  await user.type(maxBots, "0");
+  await user.clear(date);
+  await user.click(within(invite).getByRole("button", { name: "Save" }));
+  expect(maxBots).toHaveAccessibleDescription(
+    expect.stringContaining(
+      "Enter a whole number of at least 1, or leave it empty.",
+    ),
+  );
+  expect(date).toHaveAccessibleDescription(
+    expect.stringContaining("Pick a date."),
+  );
+  await waitFor(() => expect(maxBots).toHaveFocus());
+  expect(writes).toEqual([]);
+});
+
+test("a save shows it is running, and one that fails keeps the typed values and says why", async () => {
+  signedInAs("owner");
+  serveInvites([serverInvite()]);
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  server.use(
+    http.patch(base, async () => {
+      await held;
+      return HttpResponse.json(
+        { error: { code: "internal", message: "internal server error" } },
+        { status: 500 },
+      );
+    }),
+  );
+  renderApp(path);
+  const user = userEvent.setup();
+  const invite = await card();
+  await user.click(within(invite).getByRole("button", { name: "Edit" }));
+  const maxBots = within(invite).getByLabelText("Max bots");
+  await user.clear(maxBots);
+  await user.type(maxBots, "12");
+  // a screen reader misses a message whose region appears with it
+  const message = within(within(invite).getByRole("form")).getByRole("status");
+  expect(message).toBeEmptyDOMElement();
+  await user.click(within(invite).getByRole("button", { name: "Save" }));
+  expect(
+    await within(invite).findByRole("button", { name: "Saving…" }),
+  ).toHaveAttribute("aria-disabled", "true");
+  answer();
+  await waitFor(() => expect(message).toHaveTextContent(serverFault));
+  expect(within(invite).getByRole("button", { name: "Save" })).toBeVisible();
+  expect(maxBots).toHaveValue(12);
+  expect(maxBots).not.toBeInvalid();
+  expect(within(invite).getByLabelText("Expires on")).not.toBeInvalid();
+});
+
+test.each([
+  [
+    "Save",
+    (user: UserEvent, invite: HTMLElement) =>
+      user.click(within(invite).getByRole("button", { name: "Save" })),
+  ],
+  [
+    "Cancel",
+    (user: UserEvent, invite: HTMLElement) =>
+      user.click(within(invite).getByRole("button", { name: "Cancel" })),
+  ],
+  ["Escape", (user: UserEvent) => user.keyboard("{Escape}")],
+] as const)(
+  "%s closes the edit and puts focus back on Edit",
+  async (_, leave) => {
+    signedInAs("owner");
+    serveInvites([serverInvite()]);
+    renderApp(path);
+    const user = userEvent.setup();
+    const invite = await card();
+    await user.click(within(invite).getByRole("button", { name: "Edit" }));
+    await leave(user, invite);
+    await waitFor(() =>
+      expect(
+        within(invite).getByRole("button", { name: "Edit" }),
+      ).toHaveFocus(),
+    );
+    expect(within(invite).queryByLabelText("Max bots")).toBeNull();
+  },
+);
+
+test("a save that lands after Cancel leaves an edit opened since alone", async () => {
+  signedInAs("owner");
+  serveInvites([serverInvite()]);
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  server.use(
+    http.patch(base, async () => {
+      await held;
+      return HttpResponse.json(serverInvite({ joinedCount: 4 }));
+    }),
+  );
+  renderApp(path);
+  const user = userEvent.setup();
+  const invite = await card();
+  await user.click(within(invite).getByRole("button", { name: "Edit" }));
+  await user.click(within(invite).getByRole("button", { name: "Save" }));
+  await user.click(within(invite).getByRole("button", { name: "Cancel" }));
+  await user.click(within(invite).getByRole("button", { name: "Edit" }));
+  const maxBots = within(invite).getByLabelText("Max bots");
+  await user.clear(maxBots);
+  await user.type(maxBots, "25");
+  answer();
+  // the new count shows the save has landed
+  expect(await within(invite).findByText(/^4 joined/)).toBeVisible();
+  expect(maxBots).toBeVisible();
+  expect(maxBots).toHaveValue(25);
+  expect(maxBots).toHaveFocus();
+});
 
 test("revoking the invite asks first, with Cancel focused, then posts revoke", async () => {
   signedInAs("owner");

@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { ServerMark } from "@/components/bot-access";
 import { BotAvatar, modes } from "@/components/bot-access-messaging";
 import { accessLabel } from "@/components/bot-access-scope";
@@ -160,8 +161,37 @@ function Fact({
   );
 }
 
+function CeilingFact({
+  ceiling,
+  className,
+}: {
+  ceiling: Scope;
+  className: string;
+}) {
+  const { reach, detail } = ceilingLines(ceiling);
+  return (
+    <Fact label="Ceiling" className={className}>
+      <p>{reach}</p>
+      <p className="text-xs text-muted-foreground">{detail}</p>
+    </Fact>
+  );
+}
+
+function TokenFact({
+  prefix,
+  className,
+}: {
+  prefix: string;
+  className: string;
+}) {
+  return (
+    <Fact label="Token" className={className}>
+      <p className="font-mono text-xs">trail_inv_{prefix}</p>
+    </Fact>
+  );
+}
+
 function Facts({ invite, now }: { invite: Invite; now: Date }) {
-  const { reach, detail } = ceilingLines(invite.ceiling);
   const expires = new Date(invite.expiresAt);
   const lapsed = expires.getTime() <= now.getTime();
   const lasted = Math.max(
@@ -171,10 +201,10 @@ function Facts({ invite, now }: { invite: Invite; now: Date }) {
   const left = daysUntil(localYmd(expires), now);
   return (
     <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 lg:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))] lg:gap-x-6">
-      <Fact label="Ceiling" className="col-span-2 lg:col-span-1">
-        <p>{reach}</p>
-        <p className="text-xs text-muted-foreground">{detail}</p>
-      </Fact>
+      <CeilingFact
+        ceiling={invite.ceiling}
+        className="col-span-2 lg:col-span-1"
+      />
       <Fact label="Bots">
         <p>
           {invite.maxBots === null
@@ -202,9 +232,10 @@ function Facts({ invite, now }: { invite: Invite; now: Date }) {
           </>
         )}
       </Fact>
-      <Fact label="Token" className="col-span-2 lg:col-span-1">
-        <p className="font-mono text-xs">trail_inv_{invite.tokenPrefix}</p>
-      </Fact>
+      <TokenFact
+        prefix={invite.tokenPrefix}
+        className="col-span-2 lg:col-span-1"
+      />
     </dl>
   );
 }
@@ -215,6 +246,10 @@ function fieldOf(cause: unknown): "maxBots" | "expiresAt" | null {
   return cause.message.startsWith("maxBots") ? "maxBots" : "expiresAt";
 }
 
+/**
+ * The invite's facts with Bots and Expires opened into fields. From xl it keeps the four columns of
+ * `Facts`; at lg those are too narrow for a date, so Ceiling and Token stack beside the fields.
+ */
 function EditPanel({
   invite,
   now,
@@ -275,7 +310,8 @@ function EditPanel({
         maxBots: maxBots === "" ? null : Number(maxBots),
         ...(dateChanged && { expiresAt: endOfLocalDay(date) }),
       });
-      onClose();
+      // canceled while saving: closing again would take focus, or shut an edit opened since
+      if (form.current) onClose();
     } catch (cause) {
       const field = fieldOf(cause);
       setErrors(field ? { [field]: failure(cause) } : { form: failure(cause) });
@@ -283,14 +319,14 @@ function EditPanel({
     }
   }
 
-  const input = "bg-background md:text-base lg:h-9 lg:text-sm";
+  const input = "md:text-base lg:h-9 lg:text-sm";
   return (
     <form
       ref={form}
       aria-label={`Edit ${invite.name}`}
       // submit checks the fields itself; the date's min would refuse an untouched past expiry
       noValidate
-      className="mt-4 grid gap-4 rounded-xl bg-muted p-3.5 lg:grid-cols-2 lg:p-4"
+      className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_repeat(2,minmax(0,1.5fr))] lg:grid-rows-[auto_1fr] lg:gap-x-6 lg:gap-y-3 xl:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))]"
       onSubmit={submit}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
@@ -298,13 +334,23 @@ function EditPanel({
         onClose();
       }}
     >
-      <div>
+      <dl className="mb-2 grid gap-x-4 gap-y-3 sm:col-span-full sm:grid-cols-subgrid lg:col-start-1 lg:col-end-2 lg:row-span-2 lg:row-start-1 lg:mb-0 lg:grid-cols-1 lg:content-start xl:contents">
+        <CeilingFact
+          ceiling={invite.ceiling}
+          className="xl:col-start-1 xl:row-span-2 xl:row-start-1"
+        />
+        <TokenFact
+          prefix={invite.tokenPrefix}
+          className="xl:col-start-4 xl:row-start-1"
+        />
+      </dl>
+      <div className="min-w-0">
         <label htmlFor={`${id}-max`} className="font-medium">
           Max bots
         </label>
         <p
           id={`${id}-max-hint`}
-          className="mb-1.5 text-xs text-muted-foreground"
+          className="mb-1.5 text-xs text-muted-foreground xl:whitespace-nowrap"
         >
           {invite.joinedCount} joined. Empty for no limit.
         </p>
@@ -324,18 +370,18 @@ function EditPanel({
         <p
           role="alert"
           id={`${id}-max-error`}
-          className="text-xs text-destructive"
+          className="text-xs text-destructive not-empty:mt-1.5"
         >
           {errors.maxBots}
         </p>
       </div>
-      <div>
+      <div className="min-w-0">
         <label htmlFor={`${id}-date`} className="font-medium">
           Expires on
         </label>
         <p
           id={`${id}-date-hint`}
-          className="mb-1.5 text-xs text-muted-foreground"
+          className="mb-1.5 text-xs text-muted-foreground xl:whitespace-nowrap"
         >
           Up to a year from today
         </p>
@@ -353,13 +399,13 @@ function EditPanel({
         <p
           role="alert"
           id={`${id}-date-error`}
-          className="text-xs text-destructive"
+          className="text-xs text-destructive not-empty:mt-1.5"
         >
           {errors.expiresAt}
         </p>
       </div>
-      <div className="lg:col-span-2">
-        <div className="flex gap-2">
+      <div className="col-span-full flex flex-wrap items-center gap-x-3 gap-y-1.5 lg:col-start-2 lg:row-start-2 lg:self-start">
+        <div className="flex gap-2 max-lg:basis-full">
           <Button
             type="submit"
             size="sm"
@@ -383,7 +429,7 @@ function EditPanel({
         <p
           role="status"
           id={`${id}-status`}
-          className="text-xs text-destructive empty:hidden"
+          className="text-xs text-destructive empty:absolute"
         >
           {errors.form}
         </p>
@@ -449,7 +495,7 @@ function Confirm({
         <p
           role="status"
           id={statusId}
-          className="text-xs text-destructive empty:hidden"
+          className="text-xs text-destructive empty:absolute"
         >
           {error}
         </p>
@@ -657,9 +703,9 @@ function InviteCard({
           now={now}
           onSave={(update) => props.onUpdate(invite.id, update)}
           onClose={() => {
-            setEditing(false);
-            // the panel took the focused control with it
-            requestAnimationFrame(() => editRef.current?.focus());
+            // the panel takes the focused control with it, and Edit must be back before it can take focus
+            flushSync(() => setEditing(false));
+            editRef.current?.focus();
           }}
         />
       ) : (
