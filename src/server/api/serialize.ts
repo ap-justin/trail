@@ -34,6 +34,7 @@ import type {
   BotAccessPollResult,
   BotAccessRequestCreated,
 } from "../service/bot-access.js";
+import type { DecisionParts } from "../service/decisions.js";
 import type {
   ActivityEntry,
   Actor,
@@ -154,6 +155,13 @@ export function toLink(l: Issue["links"][number]): IssueView["links"][number] {
   };
 }
 
+const toDecisionParts = ({ decision, replacedBy }: DecisionParts) => ({
+  ...(decision && {
+    decision: { ...decision, decidedAt: decision.decidedAt.toISOString() },
+  }),
+  ...(replacedBy && { replacedBy }),
+});
+
 export function toIssue(row: Issue): IssueView {
   return {
     id: row.id,
@@ -198,6 +206,7 @@ export function toIssue(row: Issue): IssueView {
     hiddenBlockers: row.hiddenBlockers,
     ...(row.access && { access: row.access }),
     ...(row.about && { about: row.about }),
+    ...toDecisionParts(row),
     ...(row.notes && { notes: row.notes }),
     ...(row.notesCount && { notesCount: row.notesCount }),
   };
@@ -274,8 +283,9 @@ export function toComment(row: Comment): CommentView {
 
 export const toSearchResult = (found: SearchResult): SearchResultView => ({
   ...found,
-  items: found.items.map((hit) => ({
+  items: found.items.map(({ decision, replacedBy, ...hit }) => ({
     ...hit,
+    ...toDecisionParts({ decision, replacedBy }),
     passages: hit.passages.map((p) => ({ ...p, at: p.at.toISOString() })),
   })),
 });

@@ -156,6 +156,11 @@ const pairs: {
   { tool: "list_items", rest: "get /items", toolOnly: ["full"] },
   { tool: "search", rest: "get /search" },
   {
+    tool: "record_decision",
+    rest: "post /decisions",
+    toolOnly: ["idempotency_key"],
+  },
+  {
     tool: "add_comment",
     rest: "post /items/{key}/comments",
     toolOnly: [...itemNames, "issueId", "idempotency_key"],

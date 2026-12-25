@@ -81,6 +81,10 @@ const keyed: [string, (k: string) => Body][] = [
   ["post_status_update", (k) => ({ product: k, body: "x", health: "at_risk" })],
   ["list_items", (k) => ({ product: k })],
   ["search", (k) => ({ product: k, query: "b" })],
+  [
+    "record_decision",
+    (k) => ({ product: k, decision: "d", reason: "r", decided_by: "Sam" }),
+  ],
   ["add_todo", (k) => ({ product: k, title: "t" })],
   ["file_issue", (k) => ({ product: k, title: "t" })],
   ["create_project", (k) => ({ name: "p", products: [k] })],

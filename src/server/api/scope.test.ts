@@ -668,6 +668,7 @@ test("the spec documents each gated operation's 403 with the action it needs", a
     "DELETE /projects/{slug}/items/{key}": `${needs("issues")}${viaProject(PROJECT_REMOVE_SCOPE)}`,
     "PUT /projects/{slug}/order": `${needs("issues")}${viaProject(PROJECT_ORDER_SCOPE)}`,
     "GET /search": needs("read"),
+    "POST /decisions": `${needs("issues")}${viaProject(VIA_PROJECT_FILING)}, or replaces names a note the key's bot didn't write, in a product it doesn't own: the message names who edits it (code forbidden)`,
     "GET /webhooks": null,
     "POST /webhooks": needs("read"),
     "GET /webhooks/{id}": needs("read"),

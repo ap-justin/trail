@@ -55,6 +55,7 @@ const TOOLS = [
   "message_bot",
   "order_project_items",
   "post_status_update",
+  "record_decision",
   "remove_from_project",
   "request_scope_change",
   "rotate_webhook_secret",

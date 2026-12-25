@@ -42,6 +42,11 @@ export function toCompactItem(row: Issue) {
     // without it, an item blocked only by items out of reach would read as blocked by nothing
     ...(row.hiddenBlockers > 0 && { hiddenBlockers: row.hiddenBlockers }),
     projects: row.projects.map((p) => p.slug),
+    ...(row.decision && {
+      decidedBy: row.decision.decidedBy,
+      decidedAt: row.decision.decidedAt.toISOString(),
+    }),
+    ...(row.replacedBy && { replacedBy: row.replacedBy.key }),
     updatedAt: row.updatedAt.toISOString(),
     // not `description`, so no bot takes the cut text for the whole and writes it back
     descriptionPreview: lineOf(row.description),
