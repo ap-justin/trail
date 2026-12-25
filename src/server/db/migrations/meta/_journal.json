@@ -260,6 +260,13 @@
       "when": 1798122628948,
       "tag": "0036_product_key_alias",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "6",
+      "when": 1798177338603,
+      "tag": "0037_quiet_notices",
+      "breakpoints": true
     }
   ]
 }

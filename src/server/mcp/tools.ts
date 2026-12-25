@@ -35,6 +35,7 @@ import {
   projectItemsSchema,
   projectOrderSchema,
   projectUpdateSchema,
+  QUIET_ITEMS,
   statusUpdateCreateSchema,
   teamCreateSchema,
   todoCreateSchema,
@@ -561,7 +562,7 @@ export function registerTools(
   register(
     "list_items",
     {
-      description: `List items newest first, filtered by any of query, product, project, type (todo, issue or note), status, assignee, about, waiting_on, ready and workflow_state, a page at a time: pass nextCursor back as cursor until it is null. Without type it lists issues and todos only; notes need type "note" or about, with status "current" or "archived" if any. about, an item's key like TRL-12, lists every note about that item this key reaches, archived ones too, paged like any list: it implies type "note", so type "todo" or "issue" beside it is refused. Send ready true to list only open items, not parked, whose prerequisites are satisfied and that wait on nobody (workflowState ready), or workflow_state for done, in_progress, ready, blocked, parked or waiting_on (both refused with type "note" or about). Your product's triage: product and status "triage". A project's open todos: project, type "todo" and status "open". A project's current notes: project, type "note" and status "current". Only items this key reaches are listed: every item of its products, and the items of its projects and of the projects drawing from its products, whichever product they are in (list_projects lists them; send project for the items of one). Each row is short: key, type, title, status, workflowState, priority, assignee, waitingOn, ask, blockedBy, hiddenBlockers (how many more this key can't see), projects, updatedAt and descriptionPreview, the description's start, with parkedUntil when parked, plus result on a finished item that has one; get_item or full true gives the rest. ${WAITING_ON}`,
+      description: `List items newest first, filtered by any of query, product, project, type (todo, issue or note), status, assignee, about, waiting_on, ready, quiet and workflow_state, a page at a time: pass nextCursor back as cursor until it is null. Without type it lists issues and todos only; notes need type "note" or about, with status "current" or "archived" if any. about, an item's key like TRL-12, lists every note about that item this key reaches, archived ones too, paged like any list: it implies type "note", so type "todo" or "issue" beside it is refused. Send ready true to list only open items, not parked, whose prerequisites are satisfied and that wait on nobody (workflowState ready), or workflow_state for done, in_progress, ready, blocked, parked or waiting_on, or quiet true for in_progress items with no change, comment or prerequisite ending for 7 days (all three refused with type "note" or about). Your product's triage: product and status "triage". A project's open todos: project, type "todo" and status "open". A project's current notes: project, type "note" and status "current". Only items this key reaches are listed: every item of its products, and the items of its projects and of the projects drawing from its products, whichever product they are in (list_projects lists them; send project for the items of one). Each row is short: key, type, title, status, workflowState, priority, assignee, waitingOn, ask, blockedBy, hiddenBlockers (how many more this key can't see), projects, updatedAt and descriptionPreview, the description's start, with parkedUntil when parked, plus result on a finished item that has one; get_item or full true gives the rest. ${WAITING_ON}`,
       inputSchema: () =>
         z.strictObject({
           query: itemListQuerySchema.shape.query,
@@ -576,18 +577,22 @@ export function registerTools(
             description:
               "When true, lists only open items, not parked, whose prerequisites are satisfied and that wait on nobody (workflowState ready). Refused with type note or about.",
           }),
+          quiet: z.boolean().optional().meta({
+            description: QUIET_ITEMS,
+          }),
           workflow_state: itemListQuerySchema.shape.workflow_state,
           ...page,
           ...full,
         }),
       annotations: read,
     },
-    ({ waiting_on, ready, workflow_state, full, ...query }) =>
+    ({ waiting_on, ready, quiet, workflow_state, full, ...query }) =>
       run("list_items", () => {
         const items = service.listItems(actor, {
           ...query,
           waitingOn: waiting_on,
           ready: ready === true ? true : undefined,
+          quiet: quiet === true ? true : undefined,
           workflowState: workflow_state,
         });
         return full ? toPage(items, toIssue) : toPage(items, toCompactItem);
@@ -1262,7 +1267,7 @@ export function registerTools(
   register(
     "list_inbox",
     {
-      description: `List incoming messages, newest first and unread only unless all is true. Set includeItems to true to add notices for items your key can read. Each entry then has kind message or item. A message preview contains the first ${MESSAGE_PREVIEW_CHARS} characters. Pass the message id as messageId to get_thread for the full conversation. To answer a request with expectsReply true, call message_bot with replyTo set to that id. Each item appears once with its latest reason (assigned, comment, mention, ready, ended, or due: a parked item is back), and an ended one carries the item's result when it has one. Pass its key as item to get_item and list_comments. Use unfollow_item to mute it. Call mark_read after handling each entry. For the next page pass nextCursor as cursor and keep all and includeItems unchanged.`,
+      description: `List incoming messages, newest first and unread only unless all is true. Set includeItems to true to add notices for items your key can read. Each entry then has kind message or item. A message preview contains the first ${MESSAGE_PREVIEW_CHARS} characters. Pass the message id as messageId to get_thread for the full conversation. To answer a request with expectsReply true, call message_bot with replyTo set to that id. Each item appears once with its latest reason (assigned, comment, mention, ready, ended, due: a parked item is back, or quiet: nothing has changed for 7 days on an item in progress assigned to you, so finish it, park it until a date, or put it back to open), and an ended one carries the item's result when it has one. Pass its key as item to get_item and list_comments. Use unfollow_item to mute it. Call mark_read after handling each entry. For the next page pass nextCursor as cursor and keep all and includeItems unchanged.`,
       inputSchema: () =>
         z.strictObject({
           all: z

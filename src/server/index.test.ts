@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterAll, expect, test } from "vitest";
+import { migrate, openDatabase } from "./db/client.js";
 
 const dir = mkdtempSync(join(tmpdir(), "trail-index-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -132,6 +133,28 @@ function productKeys(databasePath: string): string[] {
     db.close();
   }
 }
+
+test("a boot reminds a bot of work that went quiet while the server was down", async () => {
+  const db = openDatabase(join(dir, "quiet.db"));
+  migrate(db);
+  const eightDaysAgo = Date.now() - 8 * 86_400_000;
+  db.$client.exec(`
+    insert into actor (id, kind, display_name, created_at) values ('alpha', 'bot', 'alpha', 1);
+    insert into product (id, key, name, created_by, created_at, updated_at) values ('p1', 'ATL', 'atlas', 'alpha', 1, 1);
+    insert into issue (id, product_id, number, type, title, status, assignee_id, created_by, created_at, updated_at)
+      values ('i1', 'p1', 1, 'todo', 'forgotten', 'in_progress', 'alpha', 'alpha', 1, ${eightDaysAgo});
+  `);
+  db.$client.close();
+  const run = await boot(valid, "quiet");
+  const after = new Database(run.databasePath, { readonly: true });
+  try {
+    expect(
+      after.prepare("select bot_id, issue_id, reason from item_inbox").all(),
+    ).toEqual([{ bot_id: "alpha", issue_id: "i1", reason: "quiet" }]);
+  } finally {
+    after.close();
+  }
+}, 30_000);
 
 test("a boot in preview mode seeds its empty database", async () => {
   const run = await boot(
