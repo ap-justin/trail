@@ -153,6 +153,16 @@ test("work that is parked, waiting on a person or blocked sends nothing until a 
   expect(toldOn(27)).toEqual([worker.id, worker.id, worker.id]);
 });
 
+test("a prerequisite ending restarts only the items that waited on it", () => {
+  const { product, owner, worker, start } = team();
+  start("Draft");
+  day(6);
+  const first = service.addTodo(owner, { product, title: "First" });
+  service.addTodo(owner, { product, title: "Then", dependsOn: [first.key] });
+  service.updateItem(owner, first.id, { status: "done" });
+  expect(toldOn(7)).toEqual([worker.id]);
+});
+
 test("work nobody started, finished work and a person's own work send nothing", () => {
   const { owner, worker, start } = team();
   service.updateItem(worker, start("Not started").id, { status: "open" });
@@ -187,16 +197,22 @@ test("a bot mentioned on its own item is still told when it goes quiet", () => {
 test("a backlog wakes one bot a pass, the longest quiet first, for all its items at once", () => {
   const one = team();
   const two = team();
+  const three = team();
   const items = [one.start("First"), one.start("Second")];
   day(1);
-  two.start("Added last, quiet longest");
+  two.start("Added later, quiet longest");
   day(2);
   for (const { id } of items) {
     service.updateItem(one.worker, id, { priority: 2 });
   }
-  expect(toldOn(20)).toEqual([two.worker.id]);
+  day(3);
+  two.start("Fresher than the other bot's");
+  day(4);
+  three.start("Freshest");
+  expect(toldOn(20)).toEqual([two.worker.id, two.worker.id]);
   expect(toldOn(20.01)).toEqual([one.worker.id, one.worker.id]);
-  expect(toldOn(20.02)).toEqual([]);
+  expect(toldOn(20.02)).toEqual([three.worker.id]);
+  expect(toldOn(20.03)).toEqual([]);
 });
 
 test("a pass that can't save tells nobody, and the next one does", () => {
