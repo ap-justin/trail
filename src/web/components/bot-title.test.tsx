@@ -205,6 +205,8 @@ describe("issue", () => {
         onComment={vi.fn()}
         commentPending={false}
         commentError={null}
+        shownImageId={null}
+        onShowImage={() => {}}
       />,
     );
   }

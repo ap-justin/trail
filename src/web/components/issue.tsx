@@ -23,6 +23,8 @@ import {
 import { ActorAvatar, ActorName, BotTitle } from "@/components/actor";
 import { AnswerAsk, AnswerNotice, focusIsLost } from "@/components/answer-ask";
 import { AppLink, textLinkFocus, textLinkTap } from "@/components/app-link";
+import { CommentFiles, isImage } from "@/components/comment-files";
+import { ImageViewer } from "@/components/image-viewer";
 import { ItemDependencies } from "@/components/item-dependencies";
 import { LinkedText } from "@/components/linked-text";
 import { Markdown } from "@/components/markdown";
@@ -75,6 +77,9 @@ export type IssueViewProps = {
   commentError: ReactNode;
   /** The viewer's answers, when the item waits on them. */
   answers: Answers;
+  /** The image of a comment shown large, by its file's id; null for none. */
+  shownImageId: string | null;
+  onShowImage: (fileId: string | null) => void;
 };
 
 /**
@@ -981,10 +986,14 @@ const tagsOf = (item: WebItemView) => ({
 function Comment({
   entry,
   tags,
+  onShowImage,
 }: {
   entry: CommentEntry;
   tags: ReturnType<typeof tagsOf>;
+  onShowImage: (fileId: string) => void;
 }) {
+  const { body, files = [] } = entry.comment;
+  const hasText = body.trim() !== "";
   const bodyId = useId();
   const contentRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -1015,7 +1024,7 @@ function Comment({
   const long = lines !== null && lines > fullLines;
   const action = open ? "Show less" : "Show more";
   const Chevron = open ? ChevronUpIcon : ChevronDownIcon;
-  return (
+  const text = (
     <>
       {/* collapsed, 4 lines with the last one fading out (no motion: the height swaps instantly) */}
       {/* biome-ignore lint/a11y/noStaticElementInteractions: not a control; it opens the body when focus moves in without a press (Tab onto a link the clamp hides), and its mouse and blur handlers only note which node was pressed or left with the window so a clicked link stays put */}
@@ -1070,7 +1079,7 @@ function Comment({
       >
         {/* measured unclamped, so opening and closing never changes the count */}
         <div ref={contentRef}>
-          <Markdown tags={tags}>{entry.comment.body}</Markdown>
+          <Markdown tags={tags}>{body}</Markdown>
         </div>
       </div>
       {long && (
@@ -1087,6 +1096,24 @@ function Comment({
           {action}
           <Chevron aria-hidden="true" className="size-3.5" />
         </button>
+      )}
+    </>
+  );
+  return (
+    <>
+      {hasText && text}
+      {/* outside the fold: always there to see, and no part of the line count */}
+      {files.length > 0 && (
+        <CommentFiles
+          files={files}
+          onOpen={onShowImage}
+          className={cn(
+            hasText
+              ? "mt-2.5"
+              : // 8px under the name or the time, less what the entry itself leaves there
+                files.some(isImage) && "mt-2 @xl:mt-1",
+          )}
+        />
       )}
     </>
   );
@@ -1160,11 +1187,13 @@ function EntryGroupItem({
   group,
   current,
   tags,
+  onShowImage,
   className,
 }: {
   group: EntryGroup;
   current: EntryView | undefined;
   tags: ReturnType<typeof tagsOf>;
+  onShowImage: (fileId: string) => void;
   className?: string;
 }) {
   const { parts, named } = group;
@@ -1228,12 +1257,12 @@ function EntryGroupItem({
           i === 0 && !besideName && (named ? "mt-0.5 @xl:mt-1" : "@xl:mt-0"),
           i === 0 && !named && !opensWithComment && "mt-0",
           // under a Show more, whose own box already adds space
-          i > 0 && "lg:[:has(>button)+&]:mt-0.5",
+          i > 0 && "lg:[:has(>button:last-child)+&]:mt-0.5",
         );
         const id = alone ? undefined : entry.id;
         return isComment(entry) ? (
           <div key={entry.id} data-entry-id={id} className={place}>
-            <Comment entry={entry} tags={tags} />
+            <Comment entry={entry} tags={tags} onShowImage={onShowImage} />
           </div>
         ) : (
           <p
@@ -1250,7 +1279,15 @@ function EntryGroupItem({
 }
 
 /** Oldest first, in the order the server sent. Space alone marks where an entry ends. */
-function Timeline({ item }: { item: WebItemView }) {
+function Timeline({
+  item,
+  shownImageId,
+  onShowImage,
+}: { item: WebItemView } & Pick<
+  IssueViewProps,
+  "shownImageId" | "onShowImage"
+>) {
+  const listRef = useRef<HTMLOListElement>(null);
   const current = currentAskEntry(item);
   const groups = groupEntries(
     // a kind this page has no words for shows nothing, not a bare time
@@ -1259,22 +1296,44 @@ function Timeline({ item }: { item: WebItemView }) {
     ),
   );
   return (
-    <ol>
-      {groups.map((group, i) => {
-        const above = groups[i - 1];
-        const onlyChanges =
-          !group.parts.some(isComment) && !above?.parts.some(isComment);
-        return (
-          <EntryGroupItem
-            key={group.parts[0].id}
-            group={group}
-            current={current}
-            tags={tagsOf(item)}
-            className={above && (onlyChanges ? "mt-3" : "mt-6")}
-          />
-        );
-      })}
-    </ol>
+    <>
+      <ol ref={listRef}>
+        {groups.map((group, i) => {
+          const above = groups[i - 1];
+          const onlyChanges =
+            !group.parts.some(isComment) && !above?.parts.some(isComment);
+          return (
+            <EntryGroupItem
+              key={group.parts[0].id}
+              group={group}
+              current={current}
+              tags={tagsOf(item)}
+              onShowImage={onShowImage}
+              className={above && (onlyChanges ? "mt-3" : "mt-6")}
+            />
+          );
+        })}
+      </ol>
+      <ImageViewer
+        shownId={shownImageId}
+        onShow={onShowImage}
+        imagesWith={(fileId) =>
+          item.timeline
+            .flatMap((entry) =>
+              isComment(entry) ? [entry.comment.files ?? []] : [],
+            )
+            .find((files) => files.some(({ id }) => id === fileId))
+            ?.filter(isImage) ?? []
+        }
+        returnFocus={(fileId) =>
+          [
+            ...(listRef.current?.querySelectorAll<HTMLElement>(
+              "[data-file-id]",
+            ) ?? []),
+          ].find((element) => element.dataset.fileId === fileId) ?? null
+        }
+      />
+    </>
   );
 }
 
@@ -1394,7 +1453,11 @@ export function IssueView(props: IssueViewProps) {
         </h2>
         {/* its own column's width, not the viewport's: at 1024 the rail leaves it about 390px */}
         <div className="@container">
-          <Timeline item={data} />
+          <Timeline
+            item={data}
+            shownImageId={props.shownImageId}
+            onShowImage={props.onShowImage}
+          />
         </div>
         <CommentBox
           itemKey={data.key}

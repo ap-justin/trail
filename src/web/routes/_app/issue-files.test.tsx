@@ -1,0 +1,92 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
+import { describe, expect, test } from "vitest";
+import type { CommentFileView } from "@/lib/api-types";
+import { renderApp, signedInAs } from "@/test/app";
+import { commentEntry, commentFile, issue } from "@/test/fixtures";
+import { server } from "@/test/server";
+
+/** Opens TRL-14 with one comment that holds `files`. */
+async function openWith(files: CommentFileView[]) {
+  signedInAs("member");
+  server.use(
+    http.get("/api/web/items/TRL-14", () =>
+      HttpResponse.json(
+        issue({
+          timeline: [
+            commentEntry("e1", "2026-11-10T10:00:00.000Z", {
+              comment: { id: "c1", body: "", sourceAuthor: null, files },
+            }),
+          ],
+        }),
+      ),
+    ),
+  );
+  const app = renderApp("/products/TRL/14");
+  await screen.findByRole("list", { name: "Files" });
+  return app;
+}
+
+describe("an image of a comment, shown large", () => {
+  const before = commentFile("before.png");
+  const after = commentFile("after.png");
+  const csv = commentFile("scans.csv");
+  const viewer = (name: string) => screen.findByRole("dialog", { name });
+  const closed = () =>
+    waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+  test("the arrows go through the comment's images alone, and closing gives focus to the one last shown", async () => {
+    const user = userEvent.setup();
+    await openWith([before, csv, after]);
+    await user.click(screen.getByRole("button", { name: "before.png" }));
+    const first = await viewer("before.png");
+    expect(within(first).getByText("1 of 2")).toBeInTheDocument();
+    expect(within(first).getByRole("button", { name: "Close" })).toHaveFocus();
+    // at the first, back does nothing
+    await user.keyboard("{ArrowLeft}{ArrowRight}");
+    const second = await viewer("after.png");
+    expect(within(second).getByText("2 of 2")).toBeInTheDocument();
+    expect(
+      within(second).getByRole("button", { name: "Next image" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    await user.keyboard("{Escape}");
+    await closed();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "after.png" })).toHaveFocus(),
+    );
+  });
+
+  test("Back closes it and stays on the item, however many images were looked at", async () => {
+    const user = userEvent.setup();
+    const { router } = await openWith([before, after]);
+    await user.click(screen.getByRole("button", { name: "before.png" }));
+    await viewer("before.png");
+    await user.keyboard("{ArrowRight}");
+    await viewer("after.png");
+    act(() => router.history.back());
+    await closed();
+    expect(router.state.location.pathname).toBe("/products/TRL/14");
+  });
+
+  test("a comment's only image has no steps, and one that doesn't load can be tried again", async () => {
+    const user = userEvent.setup();
+    await openWith([before]);
+    await user.click(screen.getByRole("button", { name: "before.png" }));
+    const dialog = within(await viewer("before.png"));
+    expect(
+      dialog.queryByRole("button", { name: "Next image" }),
+    ).not.toBeInTheDocument();
+    act(() => {
+      dialog.getByRole("img").dispatchEvent(new Event("error"));
+    });
+    expect(dialog.getByRole("alert")).toHaveTextContent(
+      "Couldn't load this image",
+    );
+    expect(
+      dialog.getByRole("link", { name: "Download before.png, 21 KB" }),
+    ).toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "Try again" }));
+    expect(dialog.getByRole("img")).toHaveAttribute("src", before.url);
+  });
+});

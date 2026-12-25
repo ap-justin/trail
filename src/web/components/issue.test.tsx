@@ -27,6 +27,7 @@ import {
   alpha,
   beta,
   commentEntry,
+  commentFile,
   humanUi,
   issue,
   maya,
@@ -49,6 +50,8 @@ function renderIssue(overrides: Partial<IssueViewProps> = {}) {
     commentPending: false,
     commentError: null,
     answers: noAnswers,
+    shownImageId: null,
+    onShowImage: vi.fn(),
     ...overrides,
   };
   const view = render(<IssueView {...props} />);
@@ -445,6 +448,37 @@ describe("long comments", () => {
     );
     expect(body).toHaveClass("max-h-[4lh]", "overflow-hidden");
     expect(body).toHaveTextContent("Paragraph 6.");
+  });
+
+  test("a comment's files show while its text is folded, and don't count toward the fold", () => {
+    const withFile = (id: string, body: string) =>
+      commentEntry(id, `2026-11-1${id}T10:00:00.000Z`, {
+        comment: {
+          id: `cc${id}`,
+          body,
+          sourceAuthor: null,
+          files: [commentFile(`scans-${id}.csv`)],
+        },
+      });
+    renderIssue({
+      issue: {
+        status: "ready",
+        data: issue({
+          timeline: [
+            withFile("0", paragraphs(6)),
+            // with the file's row it would be 6
+            withFile("1", paragraphs(5)),
+          ],
+        }),
+      },
+    });
+    const button = screen.getByRole("button", { name: /^Show more/ });
+    const body = document.getElementById(
+      button.getAttribute("aria-controls") ?? "",
+    );
+    const link = screen.getByRole("link", { name: /^Download scans-0.csv/ });
+    expect(body).toHaveTextContent("Paragraph 6.");
+    expect(body).not.toContainElement(link);
   });
 
   test("a comment of 5 lines or fewer renders in full with no control", () => {
