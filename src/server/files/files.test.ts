@@ -629,6 +629,97 @@ test("over MCP a bot attaches a file, posts it, and reads an image as an image a
   );
 });
 
+/** What one POST of `get_file` calls answers for each id: "image", or why it is a link. */
+async function getFiles(
+  ids: string[],
+  { also = [], signal }: { also?: object[]; signal?: AbortSignal } = {},
+): Promise<string[]> {
+  const calls = ids.map((id, n) => ({
+    jsonrpc: "2.0",
+    id: n + 1,
+    method: "tools/call",
+    params: { name: "get_file", arguments: { id } },
+  }));
+  const res = await app.request("/mcp", {
+    method: "POST",
+    headers: {
+      ...authOf({ key: bot.key }),
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify([...calls, ...also]),
+    ...(signal && { signal }),
+  });
+  if (res.status !== 200) return [];
+  // the SDK answers a batch of one call without its array
+  return [(await res.json()) as Body].flat().map(({ result }) => {
+    const [facts, shown] = result.content;
+    if (shown) return shown.type;
+    if (result.isError) return facts.text;
+    const { url, fetch } = JSON.parse(facts.text);
+    expect(fetch).toContain(`GET ${url}`);
+    return /too large|busy/.exec(fetch)?.[0] ?? fetch;
+  });
+}
+/** A PNG of `megabytes`. */
+const pngOf = (megabytes: number) =>
+  Buffer.concat([PNG, Buffer.alloc(megabytes * 1024 * 1024)]);
+
+test("get_file answers four of the largest images at once and a link for the rest, then images again", async () => {
+  const { id } = await uploaded({ key: bot.key }, pngOf(3.5));
+  const six = Array.from({ length: 6 }, () => id);
+  const some = ["image", "image", "image", "image", "busy", "busy"];
+  expect(await getFiles(six)).toEqual(some);
+  // no more and no fewer: what the first took came back once
+  expect(await getFiles(six)).toEqual(some);
+
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  s3.fail("GET", 503);
+  expect((await getFiles(six)).slice(0, 4)).toEqual(
+    Array(4).fill(expect.stringMatching(/^storage_down: /)),
+  );
+  s3.fail("GET", null);
+  log.mockRestore();
+  expect(await getFiles(six)).toEqual(some);
+
+  const small = await uploaded({ key: bot.key }, pngOf(1));
+  expect(await getFiles(Array(10).fill(small.id))).toEqual(
+    Array(10).fill("image"),
+  );
+});
+
+test("a POST whose caller hangs up gives back what get_file held for it", async () => {
+  const { id } = await uploaded({ key: bot.key }, pngOf(3.5));
+  const { id: small } = await uploaded({ key: bot.key }, pngOf(1));
+  const leaving = new AbortController();
+  // calls cancelled in their own batch are never answered; the small ones leave
+  // no room for a large image even if a poll below held one when these began
+  const hung = getFiles([id, id, id, id, small, small, small, small], {
+    also: [1, 2, 3, 4, 5, 6, 7, 8].map((requestId) => ({
+      jsonrpc: "2.0",
+      method: "notifications/cancelled",
+      params: { requestId },
+    })),
+    signal: leaving.signal,
+  });
+  await vi.waitFor(async () => expect(await getFiles([id])).toEqual(["busy"]));
+  leaving.abort();
+  await hung;
+  expect(await getFiles([id])).toEqual(["image"]);
+});
+
+test.each([
+  [8000, 8000, "image"],
+  [8001, 10, "too large"],
+  [10, 8001, "too large"],
+])(
+  "get_file answers an image of %i x %i pixels as: %s",
+  async (width, height, answer) => {
+    const { id } = await uploaded({ key: bot.key }, pngClaiming(width, height));
+    expect(await getFiles([id])).toEqual([answer]);
+  },
+);
+
 test("attach_file takes 256 KB and says where a larger file goes; broken base64 is refused", async () => {
   const client = await mcp.connect(bot.key);
   const attach = (data: string) => ({ item, name: "a.bin", data });

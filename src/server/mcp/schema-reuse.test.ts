@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import type { z } from "zod";
 import type { Service } from "../service/index.js";
 import type { KeyActor } from "../service/keys.js";
+import { holdBytes } from "./held-bytes.js";
 import { registerTools } from "./tools.js";
 
 /** The input schema each tool registered with, by tool name. */
@@ -14,7 +15,7 @@ function registeredSchemas() {
       schemas.set(name, config.inputSchema);
     },
   } as unknown as McpServer;
-  registerTools(server, {} as Service, {} as KeyActor);
+  registerTools(server, {} as Service, {} as KeyActor, holdBytes());
   return schemas;
 }
 
