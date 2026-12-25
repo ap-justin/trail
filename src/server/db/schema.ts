@@ -108,6 +108,25 @@ export const actorPhotoContentTypes = [
   "image/webp",
 ] as const;
 export type ActorPhotoContentType = (typeof actorPhotoContentTypes)[number];
+/** What a file on a comment is, read from its bytes: an image a page shows, or anything else, which only downloads. */
+export const fileTypes = [
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "application/octet-stream",
+] as const;
+export type FileType = (typeof fileTypes)[number];
+/**
+ * uploading: its bytes are on their way to storage. ready: stored, and on no
+ * comment yet. posted: on a comment, for good. deleting: gone for everyone,
+ * its bytes still to be deleted.
+ */
+export const fileStates = ["uploading", "ready", "posted", "deleting"] as const;
+/** The most bytes a file may have. */
+export const FILE_MAX_BYTES = 10 * 1024 * 1024;
+/** The most files a comment may have. */
+export const COMMENT_FILES_MAX = 10;
 
 // Unqualified column name for CHECKs and index predicates: drizzle renders a column as
 // "table"."col", which fails in the `__new_<table>` copy drizzle-kit builds for a rebuild.
@@ -1229,13 +1248,78 @@ export const comment = sqliteTable(
     externalRef: text("external_ref"),
     sourceAuthor: text("source_author"),
     createdAt: createdAt(),
+    // how many files it was posted with, so the check below can let their comment have no text
+    fileCount: integer("file_count").notNull().default(0),
   },
   (t) => [
-    check("comment_body_check", sql`length(${c(t.body)}) > 0`),
+    check(
+      "comment_body_check",
+      sql`length(${c(t.body)}) > 0 or ${c(t.fileCount)} > 0`,
+    ),
     index("comment_issue_created_idx").on(t.issueId, t.createdAt, t.id),
     uniqueIndex("comment_issue_external_ref_unique")
       .on(t.issueId, t.externalRef)
       .where(sql`${c(t.externalRef)} is not null`),
+  ],
+);
+
+/** A file uploaded to go on a comment: the facts about it, its bytes being in file storage under its id. */
+export const file = sqliteTable(
+  "file",
+  {
+    id: id(),
+    // whoever can open the item can open its posted files, and nobody else
+    issueId: text("issue_id")
+      .notNull()
+      .references(() => issue.id),
+    uploaderId: text("uploader_id")
+      .notNull()
+      .references(() => actor.id),
+    // null until posted
+    commentId: text("comment_id").references(() => comment.id),
+    /** its place among the comment's files, from 0 */
+    position: integer("position"),
+    name: text("name").notNull(),
+    size: integer("size").notNull(),
+    type: text("type", { enum: fileTypes }).notNull(),
+    // an image's, as it is shown
+    width: integer("width"),
+    height: integer("height"),
+    state: text("state", { enum: fileStates }).notNull(),
+    /** when to delete it, or to try again; null once posted */
+    deleteAt: integer("delete_at", { mode: "timestamp_ms" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("file_name_check", sql`length(${c(t.name)}) > 0`),
+    check(
+      "file_size_check",
+      sql`${c(t.size)} between 1 and ${sql.raw(String(FILE_MAX_BYTES))}`,
+    ),
+    check("file_type_check", oneOf(t.type, fileTypes)),
+    check(
+      "file_dimensions_check",
+      sql`case when ${c(t.type)} = 'application/octet-stream' then ${c(t.width)} is null and ${c(t.height)} is null else ifnull(${c(t.width)}, 0) > 0 and ifnull(${c(t.height)}, 0) > 0 end`,
+    ),
+    check("file_state_check", oneOf(t.state, fileStates)),
+    check(
+      "file_posted_check",
+      sql`(${c(t.state)} = 'posted') = (${c(t.commentId)} is not null) and (${c(t.state)} = 'posted') = (${c(t.position)} is not null) and (${c(t.state)} = 'posted') = (${c(t.deleteAt)} is null)`,
+    ),
+    check(
+      "file_position_check",
+      sql`${c(t.position)} between 0 and ${sql.raw(String(COMMENT_FILES_MAX - 1))}`,
+    ),
+    uniqueIndex("file_comment_position_unique")
+      .on(t.commentId, t.position)
+      .where(sql`${c(t.commentId)} is not null`),
+    index("file_delete_at_idx")
+      .on(t.deleteAt)
+      .where(sql`${c(t.deleteAt)} is not null`),
+    // one uploader's files not posted yet
+    index("file_uploader_unposted_idx")
+      .on(t.uploaderId)
+      .where(sql`${c(t.commentId)} is null`),
   ],
 );
 

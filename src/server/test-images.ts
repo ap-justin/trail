@@ -97,3 +97,34 @@ export const pngOfSize = (size: number) => {
   out.set(PNG);
   return out;
 };
+
+/** A GIF header claiming `width` x `height`. */
+export const gifClaiming = (width: number, height: number) =>
+  bytes(
+    "GIF89a",
+    [width & 0xff, width >> 8, height & 0xff, height >> 8],
+    [0, 0, 0],
+  );
+
+/** A JPEG claiming `width` x `height` whose Exif orientation is `orientation`, written in either byte order. */
+export const jpegOriented = (
+  width: number,
+  height: number,
+  orientation: number,
+  { little = false }: { little?: boolean } = {},
+) => {
+  const u16 = (n: number) => (little ? u16be(n).reverse() : u16be(n));
+  const u32 = (n: number) => (little ? u32le(n) : u32be(n));
+  const exif = bytes(
+    "Exif",
+    [0, 0],
+    little ? "II" : "MM",
+    [...u16(42), ...u32(8), ...u16(1)],
+    [...u16(0x0112), ...u16(3), ...u32(1), ...u16(orientation), 0, 0],
+    u32(0),
+  );
+  return bytes(
+    [0xff, 0xd8, 0xff, 0xe1, ...u16be(2 + exif.length), ...exif],
+    [...jpegClaiming(width, height).subarray(2)],
+  );
+};

@@ -111,7 +111,7 @@ function webpDimensions(view: DataView): Dimensions | null {
  * JPEG, a walk over its segment lengths; nothing is decoded. Null when the header
  * is too short or malformed to say.
  */
-function declaredDimensions(
+export function declaredDimensions(
   bytes: Uint8Array,
   type: ActorPhotoContentType,
 ): Dimensions | null {

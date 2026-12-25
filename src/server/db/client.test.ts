@@ -46,6 +46,7 @@ test("migrate builds every table STRICT on an empty file", () => {
     { name: "api_key_project", strict: 1 },
     { name: "bot_access_request", strict: 1 },
     { name: "comment", strict: 1 },
+    { name: "file", strict: 1 },
     { name: "github_pull_request", strict: 1 },
     { name: "idempotency_key", strict: 1 },
     { name: "invite", strict: 1 },
