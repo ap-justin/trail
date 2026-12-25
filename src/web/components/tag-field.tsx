@@ -557,7 +557,7 @@ function TagPanel({
         style={{ maxHeight: place?.maxHeight }}
         onMouseDown={(event) => event.preventDefault()}
         className={cn(
-          "relative animate-in overflow-y-auto overscroll-contain rounded-xl bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 fade-in-0 zoom-in-95 motion-reduce:animate-none data-closed:animate-out data-closed:fade-out-0 motion-reduce:data-closed:animate-none",
+          "relative animate-in overflow-y-auto overscroll-contain rounded-xl bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 fade-in-0 zoom-in-95 motion-reduce:animate-none data-closed:animate-out data-closed:fade-out-0 data-closed:fill-mode-forwards motion-reduce:data-closed:animate-none",
           place?.above === false ? "origin-top" : "origin-bottom",
           fitsText && "w-fit max-w-full",
           !leaving && "pointer-events-auto",
