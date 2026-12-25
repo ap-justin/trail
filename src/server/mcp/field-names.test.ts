@@ -91,6 +91,7 @@ const noRoute = [
   "get_item",
   "get_project",
   "get_product",
+  "get_overview",
   "get_issue",
   "get_thread",
   "list_labels",

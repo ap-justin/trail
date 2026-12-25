@@ -39,6 +39,7 @@ import {
   ISSUE_LINKS_MAX,
   ITEM_NOTES_MAX,
   NOTE_ABOUT_MAX,
+  OVERVIEW_FINISHED_DAYS,
   PARKED_REASON_MAX,
   RESULT_MAX,
   SEARCH_LIMIT,
@@ -335,6 +336,76 @@ export const projectWorkflowSchema = z
       "The project's live execution workflow derived from items, dependencies, ordering and waiting_on.",
   })
   .openapi("ProjectWorkflow");
+
+const overviewRow = itemRefSchema.pick({ key: true, title: true });
+const leftOutCount = z.number().int().min(0);
+
+export const overviewSchema = z
+  .object({
+    product: productSchema.pick({ key: true, name: true }).extend({
+      description: z.string().optional().meta({
+        description:
+          "The start of its description, when it has one and this key reads the product whole.",
+      }),
+    }),
+    decisions: z
+      .array(
+        overviewRow.extend({
+          reason: z.string(),
+          decidedBy: z.string().meta({ example: "Sam" }),
+          decidedAt: timestamp,
+        }),
+      )
+      .meta({
+        description: "The decisions in force, the latest first.",
+      }),
+    waitingOnPeople: z
+      .array(
+        overviewRow.extend({
+          waitingOn: z.string().meta({ example: "Sam" }),
+          ask: z.string(),
+        }),
+      )
+      .meta({
+        description:
+          "Unfinished work that waits on a person, the longest wait first.",
+      }),
+    inProgress: z
+      .array(overviewRow.extend({ assignee: z.string().nullable() }))
+      .meta({
+        description:
+          "Work in progress that waits on no person and no date, the last changed first.",
+      }),
+    finished: z
+      .array(
+        overviewRow.extend({
+          status: z.enum(["done", "canceled"]),
+          result: z.string().nullable(),
+          completedAt: timestamp,
+        }),
+      )
+      .meta({
+        description: `Work done or canceled in the last ${OVERVIEW_FINISHED_DAYS} days, the latest first.`,
+      }),
+    notes: z.array(overviewRow).meta({
+      description:
+        "The current notes that are no decision, the last changed first.",
+    }),
+    leftOut: z
+      .object({
+        decisions: leftOutCount,
+        waitingOnPeople: leftOutCount,
+        inProgress: leftOutCount,
+        finished: leftOutCount,
+        notes: leftOutCount,
+      })
+      .meta({
+        description:
+          "How many more of each this key reaches that the overview had no room for.",
+      }),
+    next: z.string().meta({ description: "Where to read the rest." }),
+  })
+  .openapi("Overview");
 
 /** What an item and a search hit carry when they are a decision, or a note one replaced. */
 const decisionParts = {

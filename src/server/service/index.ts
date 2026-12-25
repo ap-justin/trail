@@ -115,6 +115,7 @@ import {
   scopedMessagePeerIds,
 } from "./keys.js";
 import { createMessaging } from "./messages.js";
+import { type Overview, overviewOf } from "./overview.js";
 import {
   decodeFeedCursor,
   decodeSearchCursor,
@@ -4857,6 +4858,17 @@ export function createService({
         if (isNoteStatus(status)) notes[status] = n;
       }
       return { ...read, notes };
+    },
+
+    /** What is decided, waited on, under way and finished lately in a product, of the items the actor reaches. */
+    getOverview(actor: ActingActor, ref: string): Overview {
+      requireAction(actor, "read", "read a product's overview", () =>
+        resolveNamedProduct(db, ref, actor),
+      );
+      const read = productReads(actor, [
+        resolveNamedProduct(db, ref, actor),
+      ])[0] as ProductView | NamedProduct;
+      return overviewOf(db, read, itemsSeenBy(actor));
     },
 
     /** Newest first; the products the actor may name, with those its projects draw from; with `kind`, only those of that kind it reads whole. */

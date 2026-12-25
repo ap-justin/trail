@@ -143,6 +143,11 @@ export function validWaitingOn(raw: string): string {
   return name;
 }
 
+/** The longest a product's overview runs, in characters of its JSON. */
+export const OVERVIEW_MAX = 8000;
+/** How far back an overview lists finished work, in days. */
+export const OVERVIEW_FINISHED_DAYS = 14;
+
 /** In characters: a name, or a few. */
 export const DECIDED_BY_MAX = 100;
 

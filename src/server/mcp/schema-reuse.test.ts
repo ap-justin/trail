@@ -36,6 +36,7 @@ const TOOLS = [
   "file_issue",
   "get_issue",
   "get_item",
+  "get_overview",
   "get_product",
   "get_project",
   "get_thread",
