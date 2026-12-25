@@ -972,7 +972,19 @@ const fullLines = 5;
 
 type CommentEntry = Extract<EntryView, { kind: "comment" }>;
 
-function Comment({ entry }: { entry: CommentEntry }) {
+/** What a text on the item's page can name, for `Markdown`. */
+const tagsOf = (item: WebItemView) => ({
+  mentions: item.mentions,
+  ownKey: item.key,
+});
+
+function Comment({
+  entry,
+  tags,
+}: {
+  entry: CommentEntry;
+  tags: ReturnType<typeof tagsOf>;
+}) {
   const bodyId = useId();
   const contentRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -1058,7 +1070,7 @@ function Comment({ entry }: { entry: CommentEntry }) {
       >
         {/* measured unclamped, so opening and closing never changes the count */}
         <div ref={contentRef}>
-          <Markdown>{entry.comment.body}</Markdown>
+          <Markdown tags={tags}>{entry.comment.body}</Markdown>
         </div>
       </div>
       {long && (
@@ -1147,10 +1159,12 @@ const isComment = (entry: EntryView): entry is CommentEntry =>
 function EntryGroupItem({
   group,
   current,
+  tags,
   className,
 }: {
   group: EntryGroup;
   current: EntryView | undefined;
+  tags: ReturnType<typeof tagsOf>;
   className?: string;
 }) {
   const { parts, named } = group;
@@ -1219,7 +1233,7 @@ function EntryGroupItem({
         const id = alone ? undefined : entry.id;
         return isComment(entry) ? (
           <div key={entry.id} data-entry-id={id} className={place}>
-            <Comment entry={entry} />
+            <Comment entry={entry} tags={tags} />
           </div>
         ) : (
           <p
@@ -1255,6 +1269,7 @@ function Timeline({ item }: { item: WebItemView }) {
             key={group.parts[0].id}
             group={group}
             current={current}
+            tags={tagsOf(item)}
             className={above && (onlyChanges ? "mt-3" : "mt-6")}
           />
         );
@@ -1356,7 +1371,7 @@ export function IssueView(props: IssueViewProps) {
       <Result issue={data} />
       <ParkedCallout issue={data} />
       {data.description.trim() !== "" && (
-        <Markdown className="px-4 py-3.5 lg:mt-4 lg:p-0">
+        <Markdown tags={tagsOf(data)} className="px-4 py-3.5 lg:mt-4 lg:p-0">
           {data.description}
         </Markdown>
       )}

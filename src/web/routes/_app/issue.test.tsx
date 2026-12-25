@@ -4,7 +4,14 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, test } from "vitest";
 import type { EntryView, WebItemView } from "@/lib/api-types";
 import { notFound, renderApp, signedInAs } from "@/test/app";
-import { issue, issueList, maya, product, trail } from "@/test/fixtures";
+import {
+  issue,
+  issueList,
+  maya,
+  postedComment,
+  product,
+  trail,
+} from "@/test/fixtures";
 import { server } from "@/test/server";
 
 function serveIssue() {
@@ -199,7 +206,7 @@ describe("filing an issue", () => {
 });
 
 describe("commenting", () => {
-  test("Comment is held while empty; a posted comment appends to the timeline as the human", async () => {
+  test("Comment is held while empty; a posted comment appends to the timeline as the human, its tags drawn", async () => {
     signedInAs("member");
     serveIssue();
     const sent: unknown[] = [];
@@ -222,9 +229,22 @@ describe("commenting", () => {
             waitingSince: null,
             choices: null,
           },
-          comment: { id: "c9", body: "Ship it.", sourceAuthor: null },
+          comment: { id: "c9", body: "Ship TRL-9.", sourceAuthor: null },
         };
-        return HttpResponse.json(entry, { status: 201 });
+        return HttpResponse.json(
+          postedComment(entry, {
+            items: [
+              {
+                ref: "TRL-9",
+                key: "TRL-9",
+                title: "Invites",
+                type: "issue",
+                status: "done",
+              },
+            ],
+          }),
+          { status: 201 },
+        );
       }),
     );
     renderApp("/products/TRL/14");
@@ -232,11 +252,14 @@ describe("commenting", () => {
     expect(button).toHaveAttribute("aria-disabled", "true");
     await userEvent.type(
       screen.getByRole("textbox", { name: "Comment" }),
-      "Ship it.",
+      "Ship TRL-9.",
     );
     await userEvent.click(button);
-    expect(await screen.findAllByText("Ship it.")).not.toHaveLength(0);
-    expect(sent).toEqual([{ body: "Ship it." }]);
+    // what it names reads as a link at once
+    expect(
+      await screen.findByRole("link", { name: "TRL-9, Done, Invites" }),
+    ).toBeInTheDocument();
+    expect(sent).toEqual([{ body: "Ship TRL-9." }]);
     await waitFor(() =>
       expect(screen.getByRole("textbox", { name: "Comment" })).toHaveValue(""),
     );
@@ -277,7 +300,7 @@ describe("commenting", () => {
           },
           comment: { id: "c9", body: "Ship it.", sourceAuthor: null },
         };
-        return HttpResponse.json(entry, { status: 201 });
+        return HttpResponse.json(postedComment(entry), { status: 201 });
       }),
     );
     const { router, queryClient } = renderApp("/products/TRL/14");

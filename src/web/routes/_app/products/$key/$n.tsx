@@ -7,6 +7,7 @@ import { api, isNotFound } from "@/lib/api";
 import type { WebItemView } from "@/lib/api-types";
 import { loadableOf } from "@/lib/loadable";
 import { itemParams, paths } from "@/lib/paths";
+import { withPosted } from "@/lib/posted-comment";
 import { keys } from "@/lib/queries";
 import { useAction } from "@/lib/use-action";
 import { useAnswerAsk } from "@/lib/use-answer-ask";
@@ -39,11 +40,10 @@ function ItemPage() {
   // the key travels with the write: Query hands a pending write the latest render's options
   const comment = useAction(
     (vars: { key: string; body: string }) => api.comment(vars.key, vars.body),
-    (entry, vars) => {
-      queryClient.setQueryData<WebItemView>(keys.issue(vars.key), (current) =>
-        current && !current.timeline.some((e) => e.id === entry.id)
-          ? { ...current, timeline: [...current.timeline, entry] }
-          : current,
+    (posted, vars) => {
+      queryClient.setQueryData<WebItemView>(
+        keys.issue(vars.key),
+        (current) => current && withPosted(current, posted),
       );
     },
   );
