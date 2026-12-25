@@ -1,4 +1,6 @@
+import { eq } from "drizzle-orm";
 import { expect, test } from "vitest";
+import { product } from "../db/schema.js";
 import { createBot, createKey, revokeKey } from "../service/keys.js";
 import { atFakeTimeAsync, setupTestApp } from "../test-app.js";
 import { type Body, webSeed } from "./test-seed.js";
@@ -99,7 +101,11 @@ test("someone who can't open an item sees no trace of it: on a page, in the repl
   expect(renamed.status).toBe(200);
   const spellings = [secret, "HIDNOW-1", "src-4", secretImport];
   const text = `Blocked by ${spellings.join(", ")} and @${secret}`;
-  const page = await item(p.key, "issue", { description: text });
+  const page = await item(p.key, "issue");
+  const described = await request("PATCH", `/api/v1/items/${page}`, {
+    json: { description: `${text} ${page}` },
+  });
+  expect(described.status).toBe(200);
   await comment(page, text);
   const raw = async (method: string, path: string, json?: unknown) =>
     (
@@ -111,19 +117,50 @@ test("someone who can't open an item sees no trace of it: on a page, in the repl
     ).text();
 
   // the owner is shown them all, so there is something to hide
-  expect(refs(await mentions(page)).map(([ref]) => ref)).toEqual([
-    secret,
-    "HIDNOW-1",
-    secretImport,
-    "SRC-4",
-  ]);
+  expect(
+    refs(await mentions(page))
+      .map(([ref]) => ref)
+      .sort(),
+  ).toEqual([secret, "HIDNOW-1", secretImport, "SRC-4", page].sort());
   const read = await raw("GET", "");
   expect(read).not.toContain("Secret");
-  expect(JSON.parse(read).mentions).toEqual({ bots: [], items: [] });
+  // the page's own key comes back, so the read does list what the member can open
+  expect(JSON.parse(read).mentions.bots).toEqual([]);
+  expect(refs(JSON.parse(read).mentions)).toEqual([[page, page]]);
 
   const posted = await raw("POST", "/comments", { body: `${text} ${page}` });
   expect(posted).not.toContain("Secret");
   expect(refs(JSON.parse(posted).mentions)).toEqual([[page, page]]);
+
+  const asked = await request("PATCH", `/api/v1/items/${page}`, {
+    json: { waiting_on: `member-${members}`, ask: "Merge it?" },
+  });
+  expect(asked.status).toBe(200);
+  const { waitingSince } = (await asked.json()) as Body;
+  const answered = await raw("POST", "/answer", {
+    waitingSince,
+    body: `${text} ${page}`,
+  });
+  expect(answered).not.toContain("Secret");
+  expect(refs(JSON.parse(answered).mentions)).toEqual([[page, page]]);
+
+  for (const route of ["bots", "items"]) {
+    const missing = await get(`/items/NOPE-1/tags/${route}`, member);
+    expect(missing.status).toBe(404);
+    // its former key and a source key, each of which finds it for the owner
+    for (const ref of [secret, "src-4"]) {
+      const path = `/items/${ref}/tags/${route}`;
+      expect((await get(path, ownerCookie)).status, path).toBe(200);
+      const { status, body } = await get(path, member);
+      expect(status, path).toBe(404);
+      expect(body, path).toEqual({
+        error: {
+          ...missing.body.error,
+          message: missing.body.error.message.replace("NOPE-1", ref),
+        },
+      });
+    }
+  }
 
   for (const typed of [
     ...spellings,
@@ -135,6 +172,54 @@ test("someone who can't open an item sees no trace of it: on a page, in the repl
     expect(await tags(page, typed), typed).not.toEqual([]);
   }
   expect(await tags(page, "", member)).toEqual([]);
+});
+
+test("a hidden item's key that is also a visible item's source key names the visible item alone, and the hidden one for who sees it", async () => {
+  const p = addProject("Shared");
+  const hidden = addProject("Kept");
+  const secret = await item(hidden.key, "issue", { title: "Secret plan" });
+  const twin = await importItem(secret, "Twin from before");
+  const [twinProduct = ""] = twin.split("-");
+  const imported = db
+    .select({ id: product.id })
+    .from(product)
+    .where(eq(product.key, twinProduct))
+    .get() as { id: string };
+  const member = await memberOf(p.id, imported.id);
+  const page = await item(p.key, "issue", { description: `Needs ${secret}` });
+  const raw = async (method: string, path: string, json?: unknown) =>
+    (
+      await request(method, `/api/web/items/${page}${path}`, {
+        key: null,
+        cookie: member,
+        json,
+      })
+    ).text();
+  const shown = [
+    {
+      ref: secret,
+      key: twin,
+      title: "Twin from before",
+      type: "todo",
+      status: "open",
+    },
+  ];
+
+  const read = await raw("GET", "");
+  expect(read).not.toContain("Secret");
+  expect(JSON.parse(read).mentions.items).toEqual(shown);
+
+  const posted = await raw("POST", "/comments", { body: `See ${secret}` });
+  expect(posted).not.toContain("Secret");
+  expect(JSON.parse(posted).mentions.items).toEqual(shown);
+
+  const listed = await raw("GET", `/tags/items?q=${secret}`);
+  expect(listed).not.toContain("Secret");
+  expect(JSON.parse(listed).items.map((i: Body) => i.key)).toEqual([twin]);
+
+  expect((await mentions(page)).items).toMatchObject([
+    { ref: secret, key: secret, title: "Secret plan" },
+  ]);
 });
 
 test("the keys sent for the list start only the items of products the viewer sees, a former key too", async () => {
@@ -262,18 +347,37 @@ test("someone invited to a product is listed only the bots they already see in i
   const other = await item(p.key, "issue");
   const both = { scope: { products: [p.key, hidden.key] } };
   createBot(db, "N silent", both);
+  const own = (projectId: string, botId: string) =>
+    db
+      .update(product)
+      .set({ ownerId: botId })
+      .where(eq(product.id, projectId))
+      .run();
+  const assign = async (key: string, botId: string) => {
+    const res = await request("PATCH", `/api/v1/items/${key}`, {
+      json: { assignee: botId },
+    });
+    expect(res.status).toBe(200);
+  };
   const busy = createBot(db, "N busy elsewhere", both);
-  await item(hidden.key, "issue", { key: busy.key });
+  const theirs = await item(hidden.key, "issue", { key: busy.key });
+  await assign(theirs, busy.actor.id);
+  own(hidden.id, busy.actor.id);
+  const assignee = createBot(db, "N assignee", both);
+  await assign(other, assignee.actor.id);
+  own(p.id, createBot(db, "N owner", both).actor.id);
   const author = createBot(db, "N author", both);
   await comment(other, "hello", author.key);
   const named = (cookie: string) =>
     tagBots(page, cookie).then((names) =>
       names.filter((n) => n.startsWith("N ")),
     );
-  expect(await named(member)).toEqual(["N author"]);
+  expect(await named(member)).toEqual(["N assignee", "N author", "N owner"]);
   expect(await named(ownerCookie)).toEqual([
+    "N assignee",
     "N author",
     "N busy elsewhere",
+    "N owner",
     "N silent",
   ]);
 });
@@ -285,15 +389,24 @@ test("items are listed latest first with this product's own ahead, and never the
   const member = await memberOf(p.id, q.id);
   const file = (product: string, title: string) => () =>
     item(product, "issue", { title });
-  const [page, oldHere, elsewhere, here, secret] = (await atFakeTimeAsync([
-    file(p.key, "Low tide page"),
-    file(p.key, "The low tide readings"),
-    file(q.key, "Low-tide alarm"),
-    file(p.key, "Below the tide"),
-    file(hidden.key, "Low tide secret"),
-  ])) as [string, string, string, string, string];
+  const [page, , anchor, oldHere, elsewhere, here, secret] =
+    (await atFakeTimeAsync([
+      file(p.key, "Low tide page"),
+      file(q.key, "Buoy"),
+      file(q.key, "Anchor"),
+      file(p.key, "The low tide readings"),
+      file(q.key, "Low-tide alarm"),
+      file(p.key, "Below the tide"),
+      file(hidden.key, "Low tide secret"),
+    ])) as [string, string, string, string, string, string, string];
 
-  expect(await tags(page, "", member)).toEqual([here, oldHere, elsewhere]);
+  // four of the five the member could be shown
+  expect(await tags(page, "", member)).toEqual([
+    here,
+    oldHere,
+    elsewhere,
+    anchor,
+  ]);
   expect(await tags(page, "LOW", member)).toEqual([oldHere, elsewhere]);
   expect(await tags(page, "low tide ", member)).toEqual([oldHere]);
   expect(await tags(page, "ow", member)).toEqual([]);
