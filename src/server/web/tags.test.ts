@@ -66,12 +66,18 @@ test("an item's page carries what its description and comments name, by the item
     json: { key: "NEWKEY" },
   });
   expect(renamed.status).toBe(200);
-  const page = await item(p.key, "issue", {
-    description: `Follows ${named.toLowerCase()} and \`LIN-9\``,
-  });
-  await comment(page, `See @lin-9, NEWKEY-1, NOPE-1, NEWKEY-99 and ${page}.`);
+  const description = `Follows ${named.toLowerCase()} and \`LIN-9\``;
+  const page = await item(p.key, "issue", { description });
+  const said = `See @lin-9, NEWKEY-1, NOPE-1, NEWKEY-99 and ${page}.`;
+  await comment(page, said);
 
-  const read = await mentions(page);
+  const { body } = await get(`/items/${page}`, ownerCookie);
+  // the texts come back as they were written
+  expect(body.description).toBe(description);
+  expect(
+    body.timeline.flatMap((e: Body) => (e.comment ? e.comment.body : [])),
+  ).toEqual([said]);
+  const read = body.mentions;
   expect(read.items).toContainEqual({
     ref: named,
     key: "NEWKEY-1",
@@ -172,6 +178,9 @@ test("someone who can't open an item sees no trace of it: on a page, in the repl
     expect(await tags(page, typed), typed).not.toEqual([]);
   }
   expect(await tags(page, "", member)).toEqual([]);
+  // a word that is a hidden product's key finds titles, as a word that is no key does
+  const titled = await item(p.key, "issue", { title: "HIDNOW rollout" });
+  expect(await tags(page, "HIDNOW", member)).toEqual([titled]);
 });
 
 test("a hidden item's key that is also a visible item's source key names the visible item alone, and the hidden one for who sees it", async () => {
