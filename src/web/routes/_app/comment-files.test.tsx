@@ -507,10 +507,14 @@ describe("a post that fails", () => {
     expect(posted[1]).toEqual(posted[0]);
   });
 
-  test("keeps text and files; trying again uploads nothing and carries the same key", async () => {
-    const { field, posted, uploaded } = await openBox({
-      posts: [() => HttpResponse.error()],
-    });
+  test.each<[string, Answer]>([
+    ["no answer", () => HttpResponse.error()],
+    [
+      "an answer cut off after its status",
+      () => new HttpResponse('{"id":', { status: 201 }),
+    ],
+  ])("%s: keeps text and files; trying again uploads nothing and carries the same key", async (_, answer) => {
+    const { field, posted, uploaded } = await openBox({ posts: [answer] });
     await userEvent.type(field, "See this");
     await pick(fileOf("a.csv"));
     await uploadsDone();

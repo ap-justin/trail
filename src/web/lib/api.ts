@@ -67,6 +67,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     throw refusal(response.status, body, response.headers.get("retry-after"));
   }
+  // cut off after its status: as good as no answer, so a write is never taken for done
+  if (body === null) throw offline();
   return body as T;
 }
 
