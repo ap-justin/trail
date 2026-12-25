@@ -201,14 +201,21 @@ async function readAhead(body: ByteStream, size: number, silenceMs: number) {
       clearTimeout(timer);
     }
   }
-  const chunks: Uint8Array[] = [];
+  // copied, since a list of chunks costs far more than their bytes when they come one by one
+  const head = new Uint8Array(Math.min(size, DETECT_BYTES));
+  let rest: Uint8Array<ArrayBuffer> | null = null;
   let ended = false;
   while (!ended && seen < DETECT_BYTES) {
+    const at = seen;
     const chunk = await next();
-    if (chunk === null) ended = true;
-    else chunks.push(chunk);
+    if (chunk === null) {
+      ended = true;
+      break;
+    }
+    const fits = chunk.subarray(0, head.length - at);
+    head.set(fits, at);
+    if (fits.length < chunk.length) rest = chunk.subarray(fits.length);
   }
-  const head = Buffer.concat(chunks);
   let headSent = false;
   const whole: ByteStream = new ReadableStream(
     {
@@ -216,6 +223,11 @@ async function readAhead(body: ByteStream, size: number, silenceMs: number) {
         if (!headSent) {
           headSent = true;
           out.enqueue(head);
+          return;
+        }
+        if (rest !== null) {
+          out.enqueue(rest);
+          rest = null;
           return;
         }
         const chunk = ended ? null : await next();

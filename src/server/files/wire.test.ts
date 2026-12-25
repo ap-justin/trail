@@ -2,13 +2,15 @@ import { createHash } from "node:crypto";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
-import { afterAll, expect, test, vi } from "vitest";
+import { afterAll, afterEach, expect, test, vi } from "vitest";
 import { startFakeS3 } from "../../../scripts/fake-s3.js";
 import { FILE_MAX_BYTES, file } from "../db/schema.js";
+import { HELD_MAX_MS } from "../mcp/held-bytes.js";
 import { setupTestApp } from "../test-app.js";
+import { pngClaiming } from "../test-images.js";
 import { createFileStore } from "./store.js";
 
-// what only a real connection shows: when an answer comes, and what a sender that leaves does
+// what only a real connection shows: when an answer comes, and what a sender or reader that leaves does
 
 const s3 = await startFakeS3();
 afterAll(() => s3.close());
@@ -18,6 +20,10 @@ const bucketFetch: typeof fetch = (input, init) =>
   answerGet && init?.method === "GET"
     ? answerGet(init.signal as AbortSignal)
     : s3.fetch(input, init);
+afterEach(() => {
+  answerGet = undefined;
+  vi.useRealTimers();
+});
 const { app, db, bot, request, addProject } = setupTestApp({
   fileStore: createFileStore({ ...s3.storage, fetch: bucketFetch }),
 });
@@ -35,8 +41,8 @@ const port = await new Promise<number>((resolve) => {
   afterAll(() => void server.close());
 });
 
-function send(method: string, path: string, headers: Record<string, string>) {
-  const req = httpRequest({
+const open = (method: string, path: string, headers: Record<string, string>) =>
+  httpRequest({
     host: "127.0.0.1",
     port,
     method,
@@ -44,6 +50,9 @@ function send(method: string, path: string, headers: Record<string, string>) {
     agent: false,
     headers: { authorization: `Bearer ${bot.key}`, ...headers },
   });
+
+function send(method: string, path: string, headers: Record<string, string>) {
+  const req = open(method, path, headers);
   const answer = new Promise<{ res: IncomingMessage; body: Buffer }>(
     (resolve, reject) => {
       req.on("error", reject);
@@ -112,7 +121,6 @@ test("a reader who leaves before storage answers leaves nothing open there, and 
   await new Promise((done) => setImmediate(done));
   expect(log).not.toHaveBeenCalled();
   log.mockRestore();
-  answerGet = undefined;
 });
 
 test("a file declared too large is refused before any of it is sent", async () => {
@@ -151,4 +159,85 @@ test("a sender that leaves halfway leaves nothing in storage and nothing to post
   );
   expect(s3.objects.size).toBe(before);
   log.mockRestore();
+});
+
+/** A posted image of 3.5 MB: four fill what `get_file` holds at once. */
+async function largeImage(): Promise<string> {
+  const bytes = Buffer.concat([
+    pngClaiming(40, 30),
+    Buffer.alloc(3.5 * 1024 * 1024),
+  ]);
+  const { req, answer } = upload({ "content-length": String(bytes.length) });
+  req.end(bytes);
+  return JSON.parse((await answer).body.toString()).id;
+}
+
+const getFileHeaders = {
+  "content-type": "application/json",
+  accept: "application/json, text/event-stream",
+};
+/** A batch with a `get_file` call for the image under each of these request ids. */
+const getFile = (id: string, ...requestIds: number[]) =>
+  JSON.stringify(
+    requestIds.map((requestId) => ({
+      jsonrpc: "2.0",
+      id: requestId,
+      method: "tools/call",
+      params: { name: "get_file", arguments: { id } },
+    })),
+  );
+async function answersImage(id: string): Promise<boolean> {
+  const { req, answer } = send("POST", "/mcp", getFileHeaders);
+  req.end(getFile(id, 1));
+  return (await answer).body.includes('"type":"image"');
+}
+/** Four large images asked for, their answer begun and not read. */
+async function askAndNotRead(id: string) {
+  const req = open("POST", "/mcp", getFileHeaders);
+  req.on("error", () => {});
+  const begun = new Promise<void>((resolve) =>
+    req.on("response", (res) => {
+      res.on("error", () => {});
+      resolve();
+    }),
+  );
+  req.end(getFile(id, 1, 2, 3, 4));
+  await begun;
+  return req;
+}
+
+test("images in an answer nobody reads count as held until its reader leaves", async () => {
+  const id = await largeImage();
+  const req = await askAndNotRead(id);
+  expect(await answersImage(id)).toBe(false);
+  req.destroy();
+  await vi.waitFor(async () => expect(await answersImage(id)).toBe(true));
+});
+
+test("an answer with images that nobody reads is cut off in the end", async () => {
+  const id = await largeImage();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const req = await askAndNotRead(id);
+  await vi.advanceTimersByTimeAsync(HELD_MAX_MS);
+  vi.useRealTimers();
+  await vi.waitFor(async () => expect(await answersImage(id)).toBe(true));
+  req.destroy();
+});
+
+test("calls that share a request id stop reading once their POST is answered", async () => {
+  const id = await largeImage();
+  const reads: AbortSignal[] = [];
+  answerGet = (signal) => {
+    reads.push(signal);
+    return new Promise((_, reject) =>
+      signal.addEventListener("abort", () => reject(signal.reason)),
+    );
+  };
+  const { req, answer } = send("POST", "/mcp", getFileHeaders);
+  // the fifth has no room, so it answers at once, and for all of them
+  req.end(getFile(id, 1, 1, 1, 1, 1));
+  await answer;
+  await vi.waitFor(() =>
+    expect(reads.map(({ aborted }) => aborted)).toEqual(Array(4).fill(true)),
+  );
 });

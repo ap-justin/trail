@@ -15,7 +15,12 @@ function registeredSchemas() {
       schemas.set(name, config.inputSchema);
     },
   } as unknown as McpServer;
-  registerTools(server, {} as Service, {} as KeyActor, holdBytes());
+  registerTools(
+    server,
+    {} as Service,
+    {} as KeyActor,
+    holdBytes(() => {}),
+  );
   return schemas;
 }
 

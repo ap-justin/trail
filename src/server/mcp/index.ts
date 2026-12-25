@@ -1,3 +1,4 @@
+import type { HttpBindings } from "@hono/node-server";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { Hono } from "hono";
@@ -47,7 +48,14 @@ export function mcpRoutes({
       { name: "trail", version: "1" },
       { instructions: `${instructions}${asksGoTo(askPerson)}` },
     );
-    const held = holdBytes();
+    // none when the app is called without a server, as tests do
+    const outgoing = (c.env as Partial<HttpBindings> | undefined)?.outgoing;
+    const held = holdBytes(() => outgoing?.destroy());
+    // an answer stays in memory until the caller has read it, so its bytes count
+    // until the connection is done with it, not until it is made
+    if (outgoing?.destroyed) held.release();
+    else if (outgoing) outgoing.once("close", held.release);
+    else c.req.raw.signal.addEventListener("abort", held.release);
     registerTools(server, service, c.var.actor, held, askPerson);
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
@@ -59,11 +67,10 @@ export function mcpRoutes({
     try {
       return await Promise.race([
         transport.handleRequest(c.req.raw),
-        hungUp(c.req.raw.signal),
+        hungUp(held.signal),
       ]);
     } finally {
-      held.release();
-      // aborts the calls still reading, so none goes on holding what was released
+      if (!outgoing) held.release();
       await server.close();
     }
   });

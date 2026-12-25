@@ -330,7 +330,10 @@ async function fileContent(
   const busy = fits && !held.take(file.size);
   if (fits && !busy) {
     const bytes = new Uint8Array(
-      await new Response(await read(signal)).arrayBuffer(),
+      await new Response(
+        // the call's own signal misses a call that shares its id with another
+        await read(AbortSignal.any([signal, held.signal])),
+      ).arrayBuffer(),
     );
     if (isImage) {
       return [
