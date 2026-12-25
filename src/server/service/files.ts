@@ -36,8 +36,10 @@ import type { Tx } from "./tx.js";
 export const UNPOSTED_FILE_MS = 24 * 60 * 60 * 1000;
 /** The most files one uploader may have waiting for a comment, across all items. */
 export const UNPOSTED_FILES_MAX = 50;
+/** The longest a request may take to arrive: a slow phone sending 10 MB. */
+export const UPLOAD_MAX_MS = 30 * 60 * 1000;
 /** After this an upload that never finished, its server having stopped, is deleted; none runs this long. */
-const UPLOAD_LOST_MS = 60 * 60 * 1000;
+const UPLOAD_LOST_MS = 2 * UPLOAD_MAX_MS;
 /** How long after a failed upload its bytes are deleted: storage may still be saving what it never answered for. */
 const FAILED_UPLOAD_MS = 5 * 60 * 1000;
 /** How long after a failed delete it is tried again. */

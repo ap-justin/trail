@@ -15,6 +15,7 @@ import { createIssueEndMailWorker } from "./issue-end-mail/worker.js";
 import { createParkedWorker } from "./parked/worker.js";
 import { seedPreview } from "./preview/seed.js";
 import { createQuietWorker } from "./quiet/worker.js";
+import { UPLOAD_MAX_MS } from "./service/files.js";
 import { createService } from "./service/index.js";
 import { webhookSettings } from "./service/webhooks.js";
 import { onShutdownSignal } from "./shutdown.js";
@@ -128,6 +129,8 @@ const server = serve(
     }).fetch,
     port: config.PORT,
     hostname: config.HOST,
+    // Node's own five minutes cut a slow phone sending 10 MB; the cleanup of lost uploads counts on there being a limit
+    serverOptions: { requestTimeout: UPLOAD_MAX_MS },
   },
   (info) => {
     console.log(`trail listening on :${info.port}`);
