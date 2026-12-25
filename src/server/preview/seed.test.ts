@@ -36,7 +36,8 @@ test("the preview person is the owner once an empty database is seeded", () => {
 function snapshot(db: Db): Record<string, unknown[]> {
   const tables = db.$client
     .prepare(
-      "select name from sqlite_schema where type = 'table' and name not like 'sqlite_%' order by name",
+      // table_list tells the search index's own tables, some without a rowid, from trail's
+      "select name from pragma_table_list where type = 'table' and name not like 'sqlite_%' order by name",
     )
     .all() as { name: string }[];
   return Object.fromEntries(

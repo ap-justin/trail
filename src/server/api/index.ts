@@ -19,6 +19,7 @@ import { planRoutes } from "./plans.js";
 import { productRoutes } from "./products.js";
 import { projectRoutes } from "./projects.js";
 import { jsonBodiesOnly, limitBody, MAX_BODY_BYTES } from "./routes.js";
+import { searchRoutes } from "./search.js";
 import { titleRoutes } from "./title.js";
 import { webhookRoutes } from "./webhooks.js";
 
@@ -65,6 +66,7 @@ export function createApi({
   api.route("/", productRoutes(service));
   api.route("/", projectRoutes(service));
   api.route("/", itemRoutes(service));
+  api.route("/", searchRoutes(service));
   api.route("/", planRoutes(service));
   api.route("/", issueRoutes(service));
   api.route("/", commentRoutes(service));

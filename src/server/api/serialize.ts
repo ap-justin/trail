@@ -21,6 +21,7 @@ import type {
   ProjectProgress,
   ProjectView,
   ProjectWorkflowView,
+  SearchResultView,
   SentMessageView,
   ServerInviteView as ServerInviteResponse,
   StatusUpdateView,
@@ -50,6 +51,7 @@ import type {
   ProductView as Product,
   ProductDetail,
   ProjectView as Project,
+  SearchResult,
   SentMessage,
   StatusUpdate,
   Webhook,
@@ -269,6 +271,14 @@ export function toComment(row: Comment): CommentView {
     createdAt: row.createdAt.toISOString(),
   };
 }
+
+export const toSearchResult = (found: SearchResult): SearchResultView => ({
+  ...found,
+  items: found.items.map((hit) => ({
+    ...hit,
+    passages: hit.passages.map((p) => ({ ...p, at: p.at.toISOString() })),
+  })),
+});
 
 /** A comment as its create answers it: with hint when its body reads like a build log. */
 export function toCreatedComment(

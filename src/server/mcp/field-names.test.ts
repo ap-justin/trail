@@ -154,6 +154,7 @@ const pairs: {
   },
   // REST always answers whole rows, so full is the tool's alone
   { tool: "list_items", rest: "get /items", toolOnly: ["full"] },
+  { tool: "search", rest: "get /search" },
   {
     tool: "add_comment",
     rest: "post /items/{key}/comments",

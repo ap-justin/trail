@@ -13,6 +13,7 @@ import {
   messagingPeerScopes,
   productKinds,
   projectHealths,
+  searchParts,
   webhookSubscriptionKinds,
 } from "../server/db/schema.js";
 import {
@@ -39,6 +40,8 @@ import {
   NOTE_ABOUT_MAX,
   PARKED_REASON_MAX,
   RESULT_MAX,
+  SEARCH_LIMIT,
+  SEARCH_WORDS_MAX,
   SLUG_MAX,
   STATUS_FILTER_HELP,
   WAITING_ON_MAX,
@@ -2446,6 +2449,83 @@ export const itemListQuerySchema = pageQuerySchema.extend({
   }),
 });
 
+const searchTime = (which: string) =>
+  z
+    .string()
+    .optional()
+    .meta({
+      description: `An ISO time with Z or an offset: only text written ${which}. A comment is dated by when it was posted; a title, description or result, by its last change.`,
+      example: "2026-12-01T09:00:00Z",
+    });
+
+export const textSearchQuerySchema = z.object({
+  query: z
+    .string()
+    .min(1)
+    .max(300)
+    .meta({
+      description: `A few words on the topic, in any order, or an item's key, which puts that item first. Common words like "the" and "for" are left out, then the first ${SEARCH_WORDS_MAX} words count. A word matches its other endings (payout finds payouts), and one found nowhere can match as the start of a longer word (authen finds authentication). An item needs at least half of the words, across all its texts; items with every word come first.`,
+      example: "hosting database",
+    }),
+  product: productRef.optional(),
+  project: projectSlug.optional().meta({
+    description: "A project's slug, like launch-q4: only its items.",
+  }),
+  type: itemTypeSchema.optional().meta({
+    description: "todo, issue or note. Left out, all three.",
+  }),
+  since: searchTime("from then on"),
+  until: searchTime("before then"),
+  cursor: z.string().optional().meta({
+    description:
+      "The previous page's nextCursor, sent with the same query and filters, to read the next page.",
+  }),
+  limit: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(SEARCH_LIMIT.max)
+    .optional()
+    .meta({
+      description: `Default ${SEARCH_LIMIT.byDefault}, at most ${SEARCH_LIMIT.max}.`,
+    }),
+});
+
+export const searchResultSchema = z
+  .object({
+    items: z.array(
+      itemRefSchema
+        .extend({
+          passages: z
+            .array(
+              z.object({
+                part: z.enum(searchParts),
+                quote: z.string(),
+                by: z.string().meta({
+                  description:
+                    "Who wrote it: a comment's author, or the last to write that part of the item.",
+                }),
+                at: timestamp,
+                commentId: z.string().nullable().meta({
+                  description: "The comment's id, null for any other part.",
+                }),
+              }),
+            )
+            .meta({
+              description:
+                "The text that matched best, and a second one when it holds words the first lacks. A title is quoted only when no other text matched. An item found only by its key has its description quoted, or its newest text when it has no description.",
+            }),
+        })
+        .openapi("SearchHit"),
+    ),
+    nextCursor: z.string().nullable(),
+    total: z.number().int().meta({
+      description:
+        "How many items matched across all pages, of those this key reaches.",
+    }),
+  })
+  .openapi("SearchResult");
+
 export const activityListQuerySchema = pageQuerySchema.extend({
   cursor: z.string().optional().meta({
     description:
@@ -2481,6 +2561,7 @@ export type ProgressHistoryPoint = z.infer<
 >[number];
 export type IssueView = z.infer<typeof issueSchema>;
 export type CommentView = z.infer<typeof commentSchema>;
+export type SearchResultView = z.infer<typeof searchResultSchema>;
 export type CreatedPlanView = z.infer<typeof createdPlanSchema>;
 export type CreatedCommentView = z.infer<typeof createdCommentSchema>;
 export type StatusUpdateView = z.infer<typeof statusUpdateSchema>;
