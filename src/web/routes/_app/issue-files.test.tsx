@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { CommentFileView } from "@/lib/api-types";
 import { renderApp, signedInAs } from "@/test/app";
 import { commentEntry, commentFile, issue } from "@/test/fixtures";
@@ -67,6 +67,52 @@ describe("an image of a comment, shown large", () => {
     act(() => router.history.back());
     await closed();
     expect(router.state.location.pathname).toBe("/products/TRL/14");
+  });
+
+  describe("with the page scrolled down", () => {
+    /** Scrolls the page as jsdom can't: `scrollTo` moves `scrollY`, from 800. */
+    async function openScrolled() {
+      const app = await openWith([before]);
+      vi.stubGlobal("scrollY", 800);
+      vi.stubGlobal("scrollTo", ({ top }: ScrollToOptions) =>
+        vi.stubGlobal("scrollY", top),
+      );
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "before.png" }));
+      await viewer("before.png");
+      return { ...app, user };
+    }
+    type Opened = Awaited<ReturnType<typeof openScrolled>>;
+
+    test.each<[string, (opened: Opened) => unknown]>([
+      [
+        "its x",
+        ({ user }) => user.click(screen.getByRole("button", { name: "Close" })),
+      ],
+      ["Escape", ({ user }) => user.keyboard("{Escape}")],
+      ["Back", ({ router }) => act(() => router.history.back())],
+    ])("closing it by %s leaves the page where it was", async (_, close) => {
+      const opened = await openScrolled();
+      await close(opened);
+      await closed();
+      await waitFor(() =>
+        expect(
+          opened.router.state.resolvedLocation?.state.imageId,
+        ).toBeUndefined(),
+      );
+      expect(window.scrollY).toBe(800);
+    });
+
+    test("another page still starts at its top", async () => {
+      const { router } = await openScrolled();
+      await act(() =>
+        router.navigate({
+          to: "/products/$key/$n",
+          params: { key: "TRL", n: "nowhere" },
+        }),
+      );
+      expect(window.scrollY).toBe(0);
+    });
   });
 
   test("a comment's only image has no steps, and one that doesn't load can be tried again", async () => {
