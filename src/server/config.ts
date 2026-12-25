@@ -49,6 +49,21 @@ const serverSchema = databaseSchema
     SLACK_SIGNING_SECRET: optional,
     SLACK_USER_TOKEN: optional,
     SLACK_PRODUCTS: optional,
+    // the private S3-compatible bucket files on comments live in; apart from the backup's,
+    // whose AWS_* and BUCKET_NAME this server never reads
+    FILES_ENDPOINT: optional.pipe(z.url({ protocol: /^https?$/ }).optional()),
+    // goes into the hostname, so nothing a hostname can't hold
+    FILES_BUCKET: optional.pipe(
+      z
+        .string()
+        .regex(
+          /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/,
+          "must be a bucket name (3 to 63 lowercase letters, digits, dots and hyphens)",
+        )
+        .optional(),
+    ),
+    FILES_ACCESS_KEY_ID: optional,
+    FILES_SECRET_ACCESS_KEY: optional,
     // whom the MCP texts tell bots to ask, by the name waiting_on takes
     TRAIL_ASK_PERSON: z
       .string()
@@ -72,6 +87,10 @@ const serverSchema = databaseSchema
         SLACK_SIGNING_SECRET,
         SLACK_USER_TOKEN,
         SLACK_PRODUCTS,
+        FILES_ENDPOINT,
+        FILES_BUCKET,
+        FILES_ACCESS_KEY_ID,
+        FILES_SECRET_ACCESS_KEY,
         TRAIL_PREVIEW_MODE,
         FLY_APP_NAME,
         FLY_MACHINE_ID,
@@ -106,6 +125,12 @@ const serverSchema = databaseSchema
         SLACK_PRODUCTS,
         ctx,
       ),
+      files: fileStorage({
+        FILES_ENDPOINT,
+        FILES_BUCKET,
+        FILES_ACCESS_KEY_ID,
+        FILES_SECRET_ACCESS_KEY,
+      }),
     }),
   );
 
@@ -127,6 +152,20 @@ export type SlackAutoLink =
   | {
       missing: string[];
       /** True when at least one Slack variable was provided while required ones are missing. */
+      partial: boolean;
+    };
+
+export type FileStorage =
+  | {
+      /** the storage service's address, without the bucket */
+      endpoint: string;
+      bucket: string;
+      accessKeyId: string;
+      secretAccessKey: string;
+    }
+  | {
+      missing: string[];
+      /** True when some of the four are set and others are not. */
       partial: boolean;
     };
 
@@ -164,6 +203,29 @@ function emailSignIn(
   const { EMAIL_FROM: from, RESEND_API_KEY: resendApiKey } = vars;
   if (missing.length > 0 || !from || !resendApiKey) return { missing };
   return { from, resendApiKey };
+}
+
+/** Where files on comments are kept, or the variables it still needs; with none of them trail runs without files. */
+function fileStorage(
+  vars: Record<
+    | "FILES_ENDPOINT"
+    | "FILES_BUCKET"
+    | "FILES_ACCESS_KEY_ID"
+    | "FILES_SECRET_ACCESS_KEY",
+    string | undefined
+  >,
+): FileStorage {
+  const missing = missingOf(vars);
+  const {
+    FILES_ENDPOINT: endpoint,
+    FILES_BUCKET: bucket,
+    FILES_ACCESS_KEY_ID: accessKeyId,
+    FILES_SECRET_ACCESS_KEY: secretAccessKey,
+  } = vars;
+  if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) {
+    return { missing, partial: missing.length < Object.keys(vars).length };
+  }
+  return { endpoint, bucket, accessKeyId, secretAccessKey };
 }
 
 const slackProductKeyPattern = /^[A-Z0-9]{2,10}$/;

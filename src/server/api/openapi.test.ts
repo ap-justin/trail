@@ -22,6 +22,8 @@ test("GET /api/v1/openapi.json serves the spec without a key", async () => {
   expect(operations.sort()).toEqual(
     [
       "GET /activity",
+      "GET /files/{id}",
+      "POST /items/{key}/files",
       "GET /bots",
       "GET /items",
       "GET /items/{key}",
@@ -112,6 +114,19 @@ test("the spec lists the error statuses each operation can return", async () => 
   expect(statuses).toEqual({
     "GET /activity": withForbidden(withNotFound(list)),
     "GET /bots": list,
+    "GET /files/{id}": ["200", "304", "401", "403", "404", "503"],
+    "POST /items/{key}/files": [
+      "201",
+      "401",
+      "403",
+      "404",
+      "409",
+      "411",
+      "413",
+      "415",
+      "422",
+      "503",
+    ],
     "GET /items": withForbidden(withNotFound(list)),
     "GET /items/{key}": withForbidden(withNotFound(list)),
     "GET /items/{key}/comments": withForbidden(withNotFound(list)),

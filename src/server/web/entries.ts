@@ -19,6 +19,7 @@ import {
   projectStatusUpdate,
 } from "../db/schema.js";
 import type { ActivityEvent } from "../events/bus.js";
+import { type FileView, filesOf } from "../service/files.js";
 import { importedEventPayload, type Link } from "../service/index.js";
 import { actorsById } from "./visible.js";
 
@@ -100,6 +101,10 @@ export const shownEvent: SQL = or(
     ),
   ),
 ) as SQL;
+
+/** A comment's files as its entry carries them: left out when it has none. */
+export const withFiles = (files: FileView[] | undefined) =>
+  files?.length ? { files } : {};
 
 /** Whom the item waits on now, as rows and refs show it. */
 export const waitOf = (
@@ -229,6 +234,7 @@ export function entriesByEvent(db: Db, events: ActivityEvent[]): EntryView[][] {
     (e) => e.action === "comment.created",
     (ids) => db.select().from(comment).where(inArray(comment.id, ids)).all(),
   );
+  const files = filesOf(db, [...comments.values()]);
   const issueIds = events
     .map((e) =>
       e.subjectType === "issue"
@@ -400,6 +406,7 @@ export function entriesByEvent(db: Db, events: ActivityEvent[]): EntryView[][] {
                 id: row.id,
                 body: row.body,
                 sourceAuthor: row.sourceAuthor,
+                ...withFiles(files(row.id)),
               },
             },
           ]);
@@ -568,6 +575,7 @@ export function timelineOf(
       ),
     )
     .get();
+  const files = filesOf(db, comments);
   const actorOf = actorsById(db, [
     target.createdBy,
     ...comments.map((c) => c.authorId),
@@ -594,7 +602,12 @@ export function timelineOf(
         actor: actorOf(c.authorId),
         ...base,
         project: null,
-        comment: { id: c.id, body: c.body, sourceAuthor: c.sourceAuthor },
+        comment: {
+          id: c.id,
+          body: c.body,
+          sourceAuthor: c.sourceAuthor,
+          ...withFiles(files(c.id)),
+        },
       }),
     ),
     // the item as it reads now, whatever its title was then

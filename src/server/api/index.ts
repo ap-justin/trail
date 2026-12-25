@@ -10,6 +10,7 @@ import { commentRoutes } from "./comments.js";
 import { decisionRoutes } from "./decisions.js";
 import { createRouter } from "./env.js";
 import { handleError } from "./errors.js";
+import { fileRoutes } from "./files.js";
 import { importRoutes } from "./import.js";
 import { issueRoutes } from "./issues.js";
 import { itemRoutes } from "./items.js";
@@ -56,6 +57,8 @@ export function createApi({
   });
   api.route("/", botAccessRoutes({ db, publicUrl, now }));
   api.use(bearerKey(db));
+  // raw bytes streamed through, with a size limit of its own, so above both limits below
+  api.route("/", fileRoutes(service));
   api.use(jsonBodiesOnly);
   // Body limits sit behind the key check, so an unauthenticated caller can't make
   // them buffer a body. The import and the photo upload set their own and are

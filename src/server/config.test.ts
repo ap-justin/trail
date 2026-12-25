@@ -101,6 +101,47 @@ test("Slack auto-link is on only with signing secret, user token and BETTER_AUTH
   });
 });
 
+const files = {
+  FILES_ENDPOINT: "https://storage.example",
+  FILES_BUCKET: "trail-files",
+  FILES_ACCESS_KEY_ID: "tid_test",
+  FILES_SECRET_ACCESS_KEY: "tsec_test",
+};
+
+test("file storage is on only with all four of its variables, and never with the backup's", () => {
+  expect(loadConfig({ ...required, ...files }).files).toEqual({
+    endpoint: "https://storage.example",
+    bucket: "trail-files",
+    accessKeyId: "tid_test",
+    secretAccessKey: "tsec_test",
+  });
+  // as fly.toml alone leaves it
+  expect(
+    loadConfig({ ...required, FILES_ENDPOINT: files.FILES_ENDPOINT }).files,
+  ).toEqual({
+    missing: ["FILES_BUCKET", "FILES_ACCESS_KEY_ID", "FILES_SECRET_ACCESS_KEY"],
+    partial: true,
+  });
+  expect(
+    loadConfig({
+      ...required,
+      BUCKET_NAME: "backups",
+      AWS_ENDPOINT_URL_S3: "https://storage.example",
+      AWS_ACCESS_KEY_ID: "tid_backup",
+      AWS_SECRET_ACCESS_KEY: "tsec_backup",
+    }).files,
+  ).toEqual({ missing: Object.keys(files), partial: false });
+});
+
+test.each([
+  ["FILES_BUCKET", "evil.example/x"],
+  ["FILES_ENDPOINT", "file:///etc"],
+])("%s refuses %j", (name, value) => {
+  expect(() => loadConfig({ ...required, ...files, [name]: value })).toThrow(
+    name,
+  );
+});
+
 test("SLACK_PRODUCTS trims, uppercases, deduplicates and treats empty values as all products", () => {
   expect(
     loadConfig({

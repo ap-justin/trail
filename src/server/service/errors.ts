@@ -86,10 +86,21 @@ export class InvalidImageError extends ServiceError {
   override readonly name = "InvalidImageError";
 }
 
-/** A value over its size limit that no body limit caught first: a message's text, or a photo sent over MCP or set with the CLI. */
+/** A value over its size limit that no body limit caught first: a message's text, a file, or a photo sent over MCP or set with the CLI. */
 export class PayloadTooLargeError extends ServiceError {
   readonly code = "payload_too_large";
   override readonly name = "PayloadTooLargeError";
+}
+
+/** File storage that isn't set up (`files_off`) or isn't answering (`storage_down`). */
+export class StorageError extends ServiceError {
+  override readonly name = "StorageError";
+  constructor(
+    message: string,
+    readonly code: "files_off" | "storage_down",
+  ) {
+    super(message);
+  }
 }
 
 /** A call made more often than its limit allows; `retryAfter` is the seconds until one would pass. */

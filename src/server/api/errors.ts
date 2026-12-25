@@ -15,6 +15,7 @@ import {
   PayloadTooLargeError,
   RateLimitedError,
   ServiceError,
+  StorageError,
   UnauthorizedError,
   ValidationError,
 } from "../service/errors.js";
@@ -47,6 +48,7 @@ function statusOf(error: ServiceError): ContentfulStatusCode {
   if (error instanceof IdempotencyKeyReusedError) return 422;
   if (error instanceof InvalidImageError) return 422;
   if (error instanceof PayloadTooLargeError) return 413;
+  if (error instanceof StorageError) return 503;
   return 400;
 }
 

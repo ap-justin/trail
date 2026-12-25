@@ -29,7 +29,10 @@ export function ownerName(db: Db, ownerLogin: string): string {
 function meOf(
   db: Db,
   viewer: Viewer,
-  shared: Pick<MeView, "ownerName" | "emailSignIn" | "previewSignIn">,
+  shared: Pick<
+    MeView,
+    "ownerName" | "emailSignIn" | "previewSignIn" | "fileUploads"
+  >,
 ): MeView {
   if (viewer.kind === "anonymous") {
     return {
@@ -72,13 +75,18 @@ function meOf(
 }
 
 /** `GET /me`, which answers every viewer, signed in or not. */
-export function meRoutes(db: Db, auth: TrailAuth) {
+export function meRoutes(
+  db: Db,
+  auth: TrailAuth,
+  { fileUploads }: Pick<MeView, "fileUploads">,
+) {
   return createWebRouter().openapi(getMe, (c) =>
     c.json(
       meOf(db, c.var.viewer, {
         ownerName: ownerName(db, auth.ownerLogin),
         emailSignIn: auth.emailSignIn,
         previewSignIn: auth.previewSignIn !== null && isLoopbackHost(c.req.raw),
+        fileUploads,
       }),
       200,
     ),

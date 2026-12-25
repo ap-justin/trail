@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, ne, sql } from "drizzle-orm";
 import { accessOf, accessOfEmail, visibleProducts } from "../auth/identity.js";
 import type { Db } from "../db/client.js";
 import {
@@ -76,7 +76,14 @@ export function enqueueIssueEndMail(
     tx
       .select({ id: comment.id })
       .from(comment)
-      .where(and(eq(comment.issueId, ended.id), eq(comment.authorId, authorId)))
+      .where(
+        and(
+          eq(comment.issueId, ended.id),
+          eq(comment.authorId, authorId),
+          // one of files alone has nothing to quote
+          ne(comment.body, ""),
+        ),
+      )
       // rowid: two comments in one millisecond keep their insert order
       .orderBy(desc(comment.createdAt), desc(sql`${comment}.rowid`))
       .limit(1)

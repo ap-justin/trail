@@ -615,7 +615,10 @@ export function AppShell({
             </div>
           )}
         </header>
-        <div className="flex min-w-0 flex-1 flex-col bg-background lg:mr-2 lg:mb-2 lg:overflow-clip lg:rounded-3xl lg:border">
+        <div
+          data-slot="sheet"
+          className="relative flex min-w-0 flex-1 flex-col bg-background lg:mr-2 lg:mb-2 lg:overflow-clip lg:rounded-3xl lg:border"
+        >
           {heading != null && !back && (
             <div className="flex items-center gap-2 px-4 pt-3 lg:hidden">
               <ShellHeading

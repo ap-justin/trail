@@ -5,7 +5,7 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
-import { afterAll, expect, test } from "vitest";
+import { afterAll, expect, test, vi } from "vitest";
 import { migrate, openDatabase } from "./db/client.js";
 
 const dir = mkdtempSync(join(tmpdir(), "trail-index-"));
@@ -154,6 +154,51 @@ test("a boot reminds a bot of work that went quiet while the server was down", a
   } finally {
     after.close();
   }
+}, 30_000);
+
+test("a boot with file storage set says files are on and runs their cleanup", async () => {
+  const db = openDatabase(join(dir, "files.db"));
+  migrate(db);
+  db.$client.exec(`
+    insert into actor (id, kind, display_name, created_at) values ('alpha', 'bot', 'alpha', 1);
+    insert into product (id, key, name, created_by, created_at, updated_at) values ('p1', 'ATL', 'atlas', 'alpha', 1, 1);
+    insert into issue (id, product_id, number, type, title, status, created_by, created_at, updated_at)
+      values ('i1', 'p1', 1, 'todo', 'with a file', 'open', 'alpha', 1, 1);
+    insert into file (id, issue_id, uploader_id, name, size, type, state, delete_at, created_at)
+      values ('f1', 'i1', 'alpha', 'a.txt', 1, 'application/octet-stream', 'ready', 1, 1);
+  `);
+  db.$client.close();
+  const seen: { me?: unknown } = {};
+  await boot(
+    {
+      ...valid,
+      // nothing leaves the machine: the bucket goes before the endpoint's host,
+      // and `trail-files.127.0.0.1` is no URL, so each call fails unsent
+      FILES_ENDPOINT: "http://127.0.0.1:9",
+      FILES_BUCKET: "trail-files",
+      FILES_ACCESS_KEY_ID: "made-up-key-id",
+      FILES_SECRET_ACCESS_KEY: "made-up-secret",
+    },
+    "files",
+    async (port) => {
+      const res = await fetch(`http://127.0.0.1:${port}/api/web/me`);
+      seen.me = await res.json();
+      const left = new Database(join(dir, "files.db"), { readonly: true });
+      try {
+        // the cleanup takes a due file before it asks storage to delete it
+        await vi.waitFor(
+          () =>
+            expect(left.prepare("select state from file").all()).toEqual([
+              { state: "deleting" },
+            ]),
+          { timeout: 5000 },
+        );
+      } finally {
+        left.close();
+      }
+    },
+  );
+  expect(seen.me).toMatchObject({ fileUploads: true });
 }, 30_000);
 
 test("a boot in preview mode seeds its empty database", async () => {

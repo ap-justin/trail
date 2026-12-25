@@ -1,5 +1,6 @@
 import type { NotesRead } from "@/components/notes";
 import type {
+  CommentFileView,
   EntryView,
   PersonView,
   ServerInviteView,
@@ -89,6 +90,24 @@ export const postedComment = (
   ...entry,
   mentions: { bots: [], items: [], ...mentions },
 });
+
+/** A file on a comment, by its name: a wide PNG for an image's, else one that only downloads. */
+export function commentFile(
+  name: string,
+  overrides: Partial<CommentFileView> = {},
+): CommentFileView {
+  const image = /\.(png|jpe?g|gif|webp)$/.test(name);
+  return {
+    id: `f-${name}`,
+    name,
+    size: 21 * 1024,
+    type: image ? "image/png" : "application/octet-stream",
+    width: image ? 1440 : null,
+    height: image ? 900 : null,
+    url: `/api/files/f-${name}`,
+    ...overrides,
+  };
+}
 
 export function statusEntry(
   id: string,

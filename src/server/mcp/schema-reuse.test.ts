@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import type { z } from "zod";
 import type { Service } from "../service/index.js";
 import type { KeyActor } from "../service/keys.js";
+import { holdBytes } from "./held-bytes.js";
 import { registerTools } from "./tools.js";
 
 /** The input schema each tool registered with, by tool name. */
@@ -14,7 +15,12 @@ function registeredSchemas() {
       schemas.set(name, config.inputSchema);
     },
   } as unknown as McpServer;
-  registerTools(server, {} as Service, {} as KeyActor);
+  registerTools(
+    server,
+    {} as Service,
+    {} as KeyActor,
+    holdBytes(() => {}),
+  );
   return schemas;
 }
 
@@ -24,6 +30,7 @@ const TOOLS = [
   "add_plan",
   "add_to_project",
   "add_todo",
+  "attach_file",
   "clear_my_photo",
   "clear_my_title",
   "create_issue",
@@ -34,6 +41,7 @@ const TOOLS = [
   "create_webhook",
   "delete_webhook",
   "file_issue",
+  "get_file",
   "get_issue",
   "get_item",
   "get_overview",

@@ -28,8 +28,8 @@ function visible() {
 }
 
 /**
- * Below `lg`, scrolls the page so the field ends just above the keyboard, which leaves the
- * list the most room.
+ * Below `lg`, scrolls the page so the field, with the box drawn around it, ends just above the
+ * keyboard, which leaves the list the most room.
  */
 export function scrollFieldDown(field: HTMLElement) {
   if (isWide() || !window.visualViewport) return;
@@ -37,8 +37,14 @@ export function scrollFieldDown(field: HTMLElement) {
   if (visible().keyboard) field.scrollIntoView({ block: "end" });
   const { bottom, keyboard } = visible();
   const end = keyboard ? bottom : bottom - TAB_BAR;
-  window.scrollBy(0, field.getBoundingClientRect().bottom + FIELD_GAP - end);
+  window.scrollBy(0, boxOf(field).bottom + FIELD_GAP - end);
 }
+
+/** The box drawn around the field, when more than its text is in it; else the field. */
+const boxOf = (field: HTMLElement) =>
+  (
+    field.closest<HTMLElement>("[data-tag-box]") ?? field
+  ).getBoundingClientRect();
 
 /** Whether a keyboard drawn on the screen is up, or none will be. */
 export const keyboardSettled = () =>
@@ -108,7 +114,7 @@ type Place = {
 };
 
 function placeOf(field: HTMLTextAreaElement, list: HTMLElement): Place {
-  const box = field.getBoundingClientRect();
+  const box = boxOf(field);
   const { top, bottom } = visible();
   const over = box.top - GAP - (top + GAP);
   const at = { left: box.left, width: box.width };

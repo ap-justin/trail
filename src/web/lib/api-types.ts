@@ -5,6 +5,7 @@ export type {
   BotAccessOwnerRequestView,
   BotAccessScopeInput,
   BotAccessScopeView,
+  CommentFileView,
   EntryView,
   FeedView,
   MeView,

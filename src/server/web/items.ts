@@ -25,7 +25,7 @@ import {
   webItemSchema,
   webPostedCommentSchema,
 } from "../../shared/schemas.js";
-import { jsonBody, jsonContent } from "../api/routes.js";
+import { idempotencyHeaders, jsonBody, jsonContent } from "../api/routes.js";
 import { toLink } from "../api/serialize.js";
 import type { Db } from "../db/client.js";
 import {
@@ -55,7 +55,7 @@ import {
   deriveWorkflowState,
   noDependencies,
 } from "../service/workflow.js";
-import { timelineOf, waitOf } from "./entries.js";
+import { timelineOf, waitOf, withFiles } from "./entries.js";
 import { createWebRouter, type Member } from "./env.js";
 import { mentionsIn } from "./mentions.js";
 import { actingAs, actorsById, visibleIds, visibleProduct } from "./visible.js";
@@ -88,13 +88,21 @@ const createIssue = createRoute({
 const createComment = createRoute({
   method: "post",
   path: "/items/{key}/comments",
-  request: { params: keyParam, body: jsonBody(webCommentCreateSchema) },
+  request: {
+    params: keyParam,
+    headers: idempotencyHeaders,
+    body: jsonBody(webCommentCreateSchema),
+  },
   responses: {
     201: jsonContent(
       webPostedCommentSchema,
       "The comment, as a timeline entry, and what it names",
     ),
     404: jsonContent(errorSchema, "No such item"),
+    422: jsonContent(
+      errorSchema,
+      "Neither text nor files, a file that can't be posted here (file_not_postable), or an idempotency key used for another comment",
+    ),
   },
 });
 
@@ -470,7 +478,12 @@ const commentEntry = (
   product,
   project: null,
   item: { key, title: row.title, type: row.type, ...waitOf(row) },
-  comment: { id: created.id, body: created.body, sourceAuthor: null },
+  comment: {
+    id: created.id,
+    body: created.body,
+    sourceAuthor: null,
+    ...withFiles(created.files),
+  },
   mentions: mentionsIn(db, member, [created.body]),
 });
 
@@ -493,10 +506,11 @@ export function itemRoutes(db: Db, service: Service) {
     .openapi(createComment, (c) => {
       const member = c.var.member;
       const found = visibleItem(db, member, c.req.valid("param").key);
-      const created = service.addComment(actingAs(member), {
-        issueId: found.row.id,
-        body: c.req.valid("json").body,
-      });
+      const created = service.addComment(
+        actingAs(member),
+        { ...c.req.valid("json"), issueId: found.row.id },
+        { idempotencyKey: c.req.valid("header")["idempotency-key"] },
+      );
       return c.json(commentEntry(db, member, found, created), 201);
     })
     .openapi(answerAsk, (c) => {

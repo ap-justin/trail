@@ -92,6 +92,8 @@ test("tools/list offers one tool per operation, none naming who writes", async (
       "update_item",
       "list_items",
       "add_comment",
+      "attach_file",
+      "get_file",
       "list_comments",
       "search",
       "record_decision",

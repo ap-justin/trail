@@ -1,6 +1,7 @@
 import {
   type ComponentProps,
   type KeyboardEvent,
+  type ReactNode,
   type Ref,
   type RefObject,
   useEffect,
@@ -121,6 +122,7 @@ export function TagField({
   itemKey,
   value,
   onValueChange,
+  news,
   ref,
   ...props
 }: {
@@ -128,10 +130,12 @@ export function TagField({
   itemKey: string;
   value: string;
   onValueChange: (value: string) => void;
+  /** What else a screen reader hears from the box the field is in, said in this field's live region. */
+  news?: ReactNode;
   ref?: Ref<HTMLTextAreaElement>;
 } & Pick<
   ComponentProps<typeof Textarea>,
-  "id" | "className" | "readOnly" | "aria-describedby" | "aria-invalid"
+  "id" | "className" | "bare" | "readOnly" | "aria-describedby" | "aria-invalid"
 >) {
   const source = useTagSource();
   const fieldRef = useRef<HTMLTextAreaElement>(null);
@@ -369,7 +373,8 @@ export function TagField({
         }}
         onFocus={(event) => {
           readBots();
-          if (!pressed.current && keyboardSettled())
+          // one that can't be typed in needs no room for a list
+          if (!props.readOnly && !pressed.current && keyboardSettled())
             scrollFieldDown(event.currentTarget);
         }}
         onClick={(event) => {
@@ -385,7 +390,7 @@ export function TagField({
         aria-controls={listed && rows.length > 0 ? listId : undefined}
         aria-activedescendant={listed ? marked?.id : undefined}
       />
-      <Announcement text={summary} typed={typed} />
+      <Announcement text={summary} typed={typed} news={news} />
       {shown &&
         createPortal(
           <TagPanel
@@ -650,7 +655,15 @@ function SkeletonRows() {
 }
 
 /** Says what the list holds once typing rests, in a region that is always there. */
-function Announcement({ text, typed }: { text: string; typed: string }) {
+function Announcement({
+  text,
+  typed,
+  news,
+}: {
+  text: string;
+  typed: string;
+  news: ReactNode;
+}) {
   const [said, setSaid] = useState("");
   // biome-ignore lint/correctness/useExhaustiveDependencies: each letter starts the wait again
   useEffect(() => {
@@ -659,7 +672,8 @@ function Announcement({ text, typed }: { text: string; typed: string }) {
   }, [text, typed]);
   return (
     <p aria-live="polite" className="sr-only">
-      {said}
+      {said === "" ? null : `${said} `}
+      {news}
     </p>
   );
 }

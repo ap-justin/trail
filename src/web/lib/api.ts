@@ -1,6 +1,7 @@
 import type {
   BotAccessApproveRequest,
   BotAccessOwnerRequestView,
+  CommentFileView,
   FeedView,
   MeView,
   PeopleView,
@@ -64,17 +65,64 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (response.status === 204) return undefined as T;
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    const error = (body as { error?: { code?: string; message?: string } })
-      ?.error;
-    const retryAfter = Number(response.headers.get("retry-after") ?? "");
-    throw new ApiError(
-      response.status,
-      error?.code ?? "http_error",
-      error?.message ?? `trail answered ${response.status}.`,
-      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null,
-    );
+    throw refusal(response.status, body, response.headers.get("retry-after"));
   }
+  // cut off after its status: as good as no answer, so a write is never taken for done
+  if (body === null) throw offline();
   return body as T;
+}
+
+function refusal(status: number, body: unknown, wait: string | null): ApiError {
+  const error = (body as { error?: { code?: string; message?: string } })
+    ?.error;
+  const retryAfter = Number(wait ?? "");
+  return new ApiError(
+    status,
+    error?.code ?? "http_error",
+    error?.message ?? `trail answered ${status}.`,
+    Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null,
+  );
+}
+
+type SentShare = (sent: number) => void;
+
+/**
+ * Posts a file's bytes as they are, telling `onProgress` the share sent, 0 to 1.
+ * XMLHttpRequest, as fetch reports no progress of what it sends.
+ */
+function upload<T>(
+  path: string,
+  file: File,
+  { signal, onProgress }: { signal: AbortSignal; onProgress: SentShare },
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", path);
+    // the server reads the type from the bytes, whatever the browser takes the file for
+    xhr.setRequestHeader("content-type", "application/octet-stream");
+    xhr.responseType = "json";
+    const abort = () => xhr.abort();
+    signal.addEventListener("abort", abort, { once: true });
+    xhr.upload.onprogress = ({ lengthComputable, loaded, total }) => {
+      if (lengthComputable) onProgress(loaded / total);
+    };
+    xhr.onloadend = () => signal.removeEventListener("abort", abort);
+    xhr.onabort = () => reject(signal.reason);
+    xhr.onerror = () => reject(offline());
+    xhr.onload = () => {
+      if (xhr.status === 201 && xhr.response) resolve(xhr.response as T);
+      else
+        reject(
+          refusal(
+            xhr.status,
+            xhr.response,
+            xhr.getResponseHeader("retry-after"),
+          ),
+        );
+    };
+    xhr.send(file);
+  });
 }
 
 const json = (method: string, body: unknown): RequestInit => ({
@@ -184,10 +232,34 @@ export const api = {
     title: string;
     description: string;
   }) => request<WebItemView>(web("/issues"), json("POST", issue)),
-  comment: (issueKey: string, body: string) =>
-    request<WebPostedCommentView>(
-      web(`/items/${seg(issueKey)}/comments`),
-      json("POST", { body }),
+  /**
+   * Text, uploaded files, or both. trail answers a second post with the same
+   * `idempotencyKey` with the first one's comment, so a retry never posts twice.
+   */
+  comment: (
+    issueKey: string,
+    { body, fileIds }: { body: string; fileIds: string[] },
+    idempotencyKey: string,
+  ) =>
+    request<WebPostedCommentView>(web(`/items/${seg(issueKey)}/comments`), {
+      ...json("POST", {
+        ...(body !== "" && { body }),
+        ...(fileIds.length > 0 && { fileIds }),
+      }),
+      headers: { "idempotency-key": idempotencyKey },
+    }),
+  /** One file's bytes, for a comment on the item to name by the id this answers. */
+  uploadFile: (
+    issueKey: string,
+    file: File,
+    options: { signal: AbortSignal; onProgress: SentShare },
+  ) =>
+    upload<CommentFileView>(
+      web(
+        `/items/${seg(issueKey)}/files${query({ name: file.name || "file" })}`,
+      ),
+      file,
+      options,
     ),
   answer: (issueKey: string, answer: WebAnswerCreate) =>
     request<WebPostedCommentView>(

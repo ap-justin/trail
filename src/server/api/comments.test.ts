@@ -23,6 +23,7 @@ test("POST /items/:key/comments adds a comment as the bot and returns 201", asyn
   expect(await res.json()).toEqual({
     id: expect.any(String),
     issueId,
+    files: [],
     authorId: bot.actor.id,
     body: "  looks good\n",
     externalRef: null,

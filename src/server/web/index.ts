@@ -10,6 +10,7 @@ import { botRoutes } from "./bots.js";
 import { createWebRouter, requireMember, requireOwnOrigin } from "./env.js";
 import { eventRoutes, type LiveStreams } from "./events.js";
 import { feedRoutes } from "./feed.js";
+import { fileRoutes } from "./files.js";
 import { itemRoutes } from "./items.js";
 import { meRoutes } from "./me.js";
 import { peopleRoutes } from "./people.js";
@@ -45,9 +46,11 @@ export function createWeb({
   web.use("/bot-access/*", noStore);
   web.use(auth.viewer);
   // registered above the member guard, which never runs for it
-  web.route("/", meRoutes(db, auth));
+  web.route("/", meRoutes(db, auth, { fileUploads: service.filesOn }));
   web.use(requireMember);
   web.use(requireOwnOrigin(auth));
+  // streams its body, with a size limit of its own, so above the general one
+  web.route("/", fileRoutes(db, service));
   web.use(limitBody(MAX_BODY_BYTES));
   web.route("/", botAccessWebRoutes(db, now));
   web.route("/", productRoutes(db));
