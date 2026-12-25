@@ -51,7 +51,10 @@ test("a stream goes out with its length, where the bucket would refuse one sent 
   const chunked: typeof fetch = (input, init) => {
     const headers = new Headers(init?.headers);
     headers.delete("content-length");
-    return s3.fetch(input, { ...init, headers });
+    return s3.fetch(input, {
+      ...init,
+      headers: Object.fromEntries(headers),
+    });
   };
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   await expect(

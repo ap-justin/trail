@@ -625,6 +625,8 @@ test("the spec documents each gated operation's 403 with the action it needs", a
   expect(forbidden).toEqual({
     "GET /activity": needs("read"),
     "GET /bots": null,
+    "GET /files/{id}": needs("read"),
+    "POST /items/{key}/files": needs("comments"),
     "GET /items": needs("read"),
     "GET /items/{key}": needs("read"),
     "GET /items/{key}/comments": needs("read"),
