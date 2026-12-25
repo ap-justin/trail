@@ -98,13 +98,21 @@ export const pngOfSize = (size: number) => {
   return out;
 };
 
-/** A GIF header claiming `width` x `height`. */
-export const gifClaiming = (width: number, height: number) =>
-  bytes(
+/** A GIF claiming `width` x `height`, with colors and an extension before its first frame, as large unless `frame` says. */
+export const gifClaiming = (
+  width: number,
+  height: number,
+  frame: [width: number, height: number] = [width, height],
+) => {
+  const u16le = (n: number) => [n & 0xff, n >> 8];
+  return bytes(
     "GIF89a",
-    [width & 0xff, width >> 8, height & 0xff, height >> 8],
-    [0, 0, 0],
+    [...u16le(width), ...u16le(height), 0x80, 0, 0],
+    [0, 0, 0, 0xff, 0xff, 0xff],
+    [0x21, 0xf9, 4, 0, 0, 0, 0, 0],
+    [0x2c, 0, 0, 0, 0, ...u16le(frame[0]), ...u16le(frame[1]), 0],
   );
+};
 
 /** A JPEG claiming `width` x `height` whose Exif orientation is `orientation`, written in either byte order. */
 export const jpegOriented = (

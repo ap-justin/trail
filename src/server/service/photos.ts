@@ -60,6 +60,8 @@ function jpegDimensions(view: DataView): Dimensions | null {
       at += 1; // fill byte before a marker
       continue;
     }
+    // no marker: a decoder looks for the next one from here, not past a length
+    if (marker === 0x00) return null;
     if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
       at += 2; // a marker without a length
       continue;

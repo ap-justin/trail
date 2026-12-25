@@ -29,6 +29,13 @@ test.each([
     6144,
   ],
   ["GIF", gifClaiming(320, 200), "image/gif", 320, 200],
+  [
+    "a GIF whose first frame is larger than it says",
+    gifClaiming(1, 1, [320, 200]),
+    "image/gif",
+    320,
+    200,
+  ],
   ["WebP", webpClaiming("VP8X", 900, 600), "image/webp", 900, 600],
   [
     "a phone's upright JPEG",
@@ -62,6 +69,19 @@ test.each([
   ["HEIC", text("\0\0\0\x18ftypheic\0\0\0\0")],
   ["plain text", TEXT],
   ["a GIF cut off before its size", text("GIF89a")],
+  ["a GIF cut off before its first frame", gifClaiming(9, 9).subarray(0, 24)],
+  [
+    "a GIF whose first frame opens to 144 million pixels",
+    gifClaiming(1, 1, [12_000, 12_000]),
+  ],
+  [
+    "a JPEG that hides its size from a reader that skips by length",
+    Buffer.concat([
+      Buffer.from([0xff, 0xd8, 0xff, 0x00, 0, 19]),
+      jpegClaiming(12_000, 12_000).subarray(2, 19),
+      jpegClaiming(8, 8).subarray(2),
+    ]),
+  ],
   ["a PNG that gives no size", PNG],
   ["a PNG of no width", pngClaiming(0, 10)],
   ["a small PNG that opens to 256 million pixels", pngClaiming(16_000, 16_000)],

@@ -38,9 +38,10 @@ const isGif = (bytes: Uint8Array) =>
  */
 export function detect(head: Uint8Array): Detected {
   if (isGif(head)) {
-    if (head.length < 10) return DOWNLOAD;
-    const view = new DataView(head.buffer, head.byteOffset, head.byteLength);
-    return shown("image/gif", view.getUint16(6, true), view.getUint16(8, true));
+    const size = gifDimensions(head);
+    return size === null
+      ? DOWNLOAD
+      : shown("image/gif", size.width, size.height);
   }
   const type = sniffImageType(head);
   if (type === null) return DOWNLOAD;
@@ -55,6 +56,36 @@ const shown = (type: FileType, width: number, height: number): Detected =>
   width > 0 && height > 0 && width * height <= SHOWN_MAX_PIXELS
     ? { type, width, height }
     : DOWNLOAD;
+
+/**
+ * The size a GIF is drawn at, or null when its first frame isn't in these
+ * bytes: a browser enlarges the size in the header to hold that frame.
+ */
+function gifDimensions(
+  gif: Uint8Array,
+): { width: number; height: number } | null {
+  const view = new DataView(gif.buffer, gif.byteOffset, gif.byteLength);
+  if (gif.length < 13) return null;
+  const flags = view.getUint8(10);
+  // the color table, when there is one, is 2 to 256 colors of 3 bytes
+  let at = 13 + (flags & 0x80 ? 3 * 2 ** ((flags & 7) + 1) : 0);
+  while (gif[at] === 0x21) {
+    at += 2; // an extension: its kind, then blocks that each start with their length
+    while (gif[at]) at += 1 + (gif[at] as number);
+    at += 1;
+  }
+  if (gif[at] !== 0x2c || at + 9 > gif.length) return null;
+  return {
+    width: Math.max(
+      view.getUint16(6, true),
+      view.getUint16(at + 1, true) + view.getUint16(at + 5, true),
+    ),
+    height: Math.max(
+      view.getUint16(8, true),
+      view.getUint16(at + 3, true) + view.getUint16(at + 7, true),
+    ),
+  };
+}
 
 /**
  * Whether a JPEG's Exif orientation turns it a quarter, as a phone held
