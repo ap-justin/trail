@@ -27,7 +27,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { sizeText } from "@/lib/comment-files";
-import { FROM_LG, useMedia } from "@/lib/use-media";
+import { FROM_LG, useMedia, usePageZoomed } from "@/lib/use-media";
 import { cn } from "@/lib/utils";
 
 /** How far a finger goes sideways, in CSS pixels, before it turns to the next image. */
@@ -166,8 +166,13 @@ function Stage({
   const zoomable = !fromLg && !failed && fill > whole * 1.01;
   const tellZoomable = useEffectEvent(onZoomable);
   useLayoutEffect(() => tellZoomable(zoomable), [zoomable]);
+  // below lg a pinch is ours, so it doesn't zoom the page with its bars, unless the page is
+  // zoomed already: then only the browser's own brings the bars back into view. From lg
+  // nothing else enlarges the image, so the pinch is the browser's
+  const pageZoomed = usePageZoomed();
+  const pinchIsOurs = !fromLg && !pageZoomed;
   usePinch(
-    !fromLg,
+    pinchIsOurs,
     spaceRef,
     scale,
     { least: whole, most: Math.max(1, fill * PINCH_MOST) },
@@ -183,7 +188,7 @@ function Stage({
   const onTouchStart = ({ touches, currentTarget: area }: TouchEvent) => {
     const touch = touches[0];
     swipe.current =
-      !fromLg && touch && touches.length === 1
+      pinchIsOurs && touch && touches.length === 1
         ? {
             x: touch.clientX,
             y: touch.clientY,
@@ -212,9 +217,10 @@ function Stage({
         ref={spaceRef}
         onTouchStart={onTouchStart}
         onTouchEnd={onTouchEnd}
-        // below lg the browser pans and a pinch is ours, so it doesn't zoom the page with its
-        // bars; from lg nothing else enlarges the image, so the pinch is the browser's
-        className="flex size-full overscroll-contain max-lg:touch-pan-x max-lg:touch-pan-y max-lg:overflow-auto"
+        className={cn(
+          "flex size-full overscroll-contain max-lg:overflow-auto",
+          pinchIsOurs && "touch-pan-x touch-pan-y",
+        )}
       >
         {failed ? (
           <div className="m-auto flex flex-col items-center gap-3">

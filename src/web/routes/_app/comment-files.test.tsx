@@ -415,9 +415,15 @@ describe("posting while files upload", () => {
     await userEvent.click(button());
     await userEvent.click(tray().getByRole("button", { name: "Remove a.mov" }));
     expect(tray().getByRole("button", { name: "Remove b.mov" })).toHaveFocus();
+    // the person reads higher up the page, which stays where it is
+    vi.stubGlobal("visualViewport", { height: 768, scale: 1, offsetTop: 0 });
+    const scroll = vi.spyOn(window, "scrollBy").mockImplementation(() => {});
     await second.letGo();
     await waitFor(() => expect(button()).not.toHaveAttribute("aria-busy"));
     expect(field).toHaveFocus();
+    expect(scroll).not.toHaveBeenCalled();
+    scroll.mockRestore();
+    vi.unstubAllGlobals();
     await first.letGo();
   });
 
@@ -659,6 +665,43 @@ describe("a read of the item asked before the comment posted", () => {
     await read.letGo();
     expect(await screen.findByText("See this")).toBeInTheDocument();
   });
+});
+
+test("a second press on Create issue while the dialog fades out files nothing more", async () => {
+  // the fade, which this DOM doesn't run
+  let faded = () => {};
+  const finished = new Promise<void>((done) => {
+    faded = done;
+  });
+  Element.prototype.getAnimations = () =>
+    [{ finished, playState: "running" }] as unknown as Animation[];
+  const { router } = await openBox();
+  let filed = 0;
+  server.use(
+    http.post("/api/web/issues", () => {
+      filed += 1;
+      return HttpResponse.json(issue({ key: "TRL-15" }), { status: 201 });
+    }),
+    http.get("/api/web/items/TRL-15", () =>
+      HttpResponse.json(issue({ key: "TRL-15" })),
+    ),
+  );
+  const [newIssue] = screen.getAllByRole("button", { name: "New issue" });
+  if (!newIssue) throw new Error("no New issue button");
+  await userEvent.click(newIssue);
+  const dialog = within(await screen.findByRole("dialog"));
+  await userEvent.type(dialog.getByLabelText("Title"), "One");
+  const create = dialog.getByRole("button", { name: "Create issue" });
+  await userEvent.click(create);
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe("/products/TRL/15"),
+  );
+  expect(create).toBeInTheDocument();
+  fireEvent.click(create);
+  faded();
+  await waitFor(() => expect(create).not.toBeInTheDocument());
+  expect(filed).toBe(1);
+  Reflect.deleteProperty(Element.prototype, "getAnimations");
 });
 
 test("New issue works again after the prompt kept the person on the page", async () => {

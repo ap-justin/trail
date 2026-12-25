@@ -373,7 +373,8 @@ export function TagField({
         }}
         onFocus={(event) => {
           readBots();
-          if (!pressed.current && keyboardSettled())
+          // one that can't be typed in needs no room for a list
+          if (!props.readOnly && !pressed.current && keyboardSettled())
             scrollFieldDown(event.currentTarget);
         }}
         onClick={(event) => {
@@ -671,7 +672,7 @@ function Announcement({
   }, [text, typed]);
   return (
     <p aria-live="polite" className="sr-only">
-      {said}
+      {said === "" ? null : `${said} `}
       {news}
     </p>
   );

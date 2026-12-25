@@ -128,7 +128,10 @@ export function AppChrome({
         defaultProductKey={dialog?.productKey ?? null}
         viewer={session.viewer}
         ownerName={session.ownerName}
-        onSubmit={(issue) => create.run(issue)}
+        // the form can still be pressed while the dialog fades out
+        onSubmit={(issue) => {
+          if (dialog !== null) create.run(issue);
+        }}
         pending={create.pending}
         error={create.error?.message ?? null}
       />

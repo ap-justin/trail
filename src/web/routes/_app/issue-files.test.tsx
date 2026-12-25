@@ -170,6 +170,15 @@ describe("an image of a comment, shown large", () => {
     expect(pinch()).toBe(false);
     resize(false);
     expect(pinch()).toBe(true);
+    // zoomed already, only the browser's own pinch brings Close back into view
+    vi.stubGlobal(
+      "visualViewport",
+      Object.assign(new EventTarget(), { scale: 1.4 }),
+    );
+    resize(true);
+    resize(false);
+    expect(pinch()).toBe(false);
+    vi.unstubAllGlobals();
     media.mockRestore();
   });
 
