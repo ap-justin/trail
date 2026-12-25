@@ -102,6 +102,7 @@ test("an issue reads with its type, product and fields, its people as actors, an
     about: [],
     notes: [],
     notesCount: { current: 0, archived: 0 },
+    mentions: { bots: [], items: [] },
   });
   const workerActor = {
     id: worker.actor.id,

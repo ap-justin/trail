@@ -2559,6 +2559,35 @@ const webItemRefSchema = webItemNameSchema.extend(webWaitFields);
 const webItemLinkSchema = webItemNameSchema.extend({
   status: webItemStatusSchema,
 });
+/** What the tags in an item's texts name: only words the server read as a bot or an item the viewer can open, each once. */
+const webMentionsSchema = z.object({
+  bots: z
+    .array(
+      z.object({
+        name: z.string().meta({ description: "In the bot's own spelling." }),
+        id: z.string().nullable().meta({
+          description:
+            "The bot's page; null for a viewer who can't open one, as only the owner can.",
+        }),
+      }),
+    )
+    .meta({
+      description: "The bots named with an @, matched as a mention is.",
+    }),
+  items: z
+    .array(
+      webItemLinkSchema.extend({
+        ref: z.string().meta({
+          description:
+            "The key as the text has it, upper-cased: the item's key now or before its product's rename, or its source key.",
+        }),
+      }),
+    )
+    .meta({
+      description:
+        "The items the viewer can open. A key naming no item, or one they can't open, is left out.",
+    }),
+});
 const webWaitingOnOptionsSchema = z
   .array(
     z.object({
@@ -3062,6 +3091,34 @@ export const webItemSchema = z.object({
     description:
       "Oldest first: the filing, the comments, the changes and the project adds and removes.",
   }),
+  mentions: webMentionsSchema.meta({
+    description: "What the description and the comments name.",
+  }),
+});
+/** The comment a person just left, as its timeline entry, with what it names. */
+export const webPostedCommentSchema = entrySchema.and(
+  z.object({ mentions: webMentionsSchema }),
+);
+
+/** Whom and what a comment on an item can tag, for the list its @ opens. */
+export const webTagBotsSchema = z.object({
+  bots: z.array(webActorSchema).meta({
+    description:
+      "The bots a live key of which can read and comment on the item: its assignee, the others in its activity, latest first, then the rest by name. For anyone but the owner, only bots they already see in the item's product.",
+  }),
+  productKeys: z.array(z.string()).meta({
+    description:
+      "The keys of the products the viewer sees, those from before a rename too: text that starts an item's key.",
+  }),
+});
+export const webTagItemsQuerySchema = z.object({
+  q: z.string().max(200).default("").meta({
+    description:
+      "What was typed after the @, its spaces kept; empty for the latest items.",
+  }),
+});
+export const webTagItemsSchema = z.object({
+  items: z.array(webItemLinkSchema),
 });
 
 export const feedSchema = pageSchema(entrySchema).extend({
@@ -3479,6 +3536,11 @@ export type WebStatusUpdatePageView = z.infer<typeof webStatusUpdatePageSchema>;
 export type EntryView = z.infer<typeof entrySchema>;
 export type EntryKind = EntryView["kind"];
 export type WebItemView = z.infer<typeof webItemSchema>;
+export type WebMentionsView = z.infer<typeof webMentionsSchema>;
+export type WebPostedCommentView = z.infer<typeof webPostedCommentSchema>;
+export type WebTagBotsView = z.infer<typeof webTagBotsSchema>;
+export type WebTagItemsView = z.infer<typeof webTagItemsSchema>;
+export type WebItemLinkView = z.infer<typeof webItemLinkSchema>;
 export type FeedView = z.infer<typeof feedSchema>;
 export type SearchView = z.infer<typeof searchSchema>;
 export type PersonView = z.infer<typeof personSchema>;

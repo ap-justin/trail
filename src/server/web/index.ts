@@ -17,6 +17,7 @@ import { productRoutes } from "./products.js";
 import { projectRoutes } from "./projects.js";
 import { searchRoutes } from "./search.js";
 import { sinceLastVisitRoutes } from "./since-last-visit.js";
+import { tagRoutes } from "./tags.js";
 import { waitingOnRoutes } from "./waiting-on.js";
 import { workingNowRoutes } from "./working-now.js";
 
@@ -52,6 +53,7 @@ export function createWeb({
   web.route("/", productRoutes(db));
   web.route("/", projectRoutes(db));
   web.route("/", itemRoutes(db, service));
+  web.route("/", tagRoutes(db));
   web.route("/", feedRoutes(db));
   web.route("/", workingNowRoutes(db));
   web.route("/", waitingOnRoutes(db));
