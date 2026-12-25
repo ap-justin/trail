@@ -29,6 +29,7 @@ import {
   apiKeyProduct,
   apiKeyProject,
   comment,
+  decision,
   type IssueStatus,
   type IssueType,
   issue,
@@ -38,6 +39,7 @@ import {
   itemInbox,
   label,
   noteAbout,
+  noteReplacement,
   noteStatuses,
   type ProjectHealth,
   product,
@@ -70,6 +72,13 @@ import {
   createBotAccessScopeEditRequest,
 } from "./bot-access.js";
 import { wakingBots } from "./bot-reach.js";
+import {
+  commentHeard,
+  type Decision,
+  type DecisionParts,
+  decisionParts,
+  similarNotes,
+} from "./decisions.js";
 import {
   ConflictError,
   ForbiddenActionError,
@@ -146,6 +155,7 @@ import {
   validAsk,
   validBotTitle,
   validChoices,
+  validDecider,
   validEstimate,
   validHealth,
   validLabelNames,
@@ -278,6 +288,10 @@ export type Issue = IssueRow & {
   access?: ItemAccess;
   /** On a note: the items it is about that the caller reaches, in key order. */
   about?: ItemRef[];
+  /** On a note that is a decision; see `Decision`. */
+  decision?: Decision;
+  /** On a note a decision replaced: that decision, when the caller reaches it. */
+  replacedBy?: ItemRef;
   /** On get_item: the newest current notes about the item that the caller reaches, newest first. */
   notes?: ItemRef[];
   /** On get_item: every note about the item that the caller reaches, per status. */
@@ -450,6 +464,26 @@ export type ItemInput = {
   ask?: string;
   /** the choices the ask offers; only sent with `ask` */
   choices?: string[];
+};
+/** A decision to record: a note titled `decision`, with `reason` as its description. */
+export type DecisionInput = {
+  product?: string;
+  project?: string;
+  /** what was decided, in one line */
+  decision: string;
+  reason: string;
+  /** left out, the author of `comment` */
+  decidedBy?: string;
+  /** an ISO time; left out, when `comment` was posted, else now */
+  decidedAt?: string;
+  /** the id of the comment that holds the decision: it also gives `about` and, without `project`, `product`, each unless sent */
+  comment?: string;
+  /** keys of the items it applies to */
+  about?: string[];
+  /** keys of the current notes it replaces */
+  replaces?: string[];
+  /** true records it beside the similar notes that would refuse it */
+  separate?: boolean;
 };
 /** Todos to create together. `product` takes the product's key or id, `project` a slug. */
 export type PlanInput = {
@@ -634,7 +668,7 @@ export type SearchQuery = PageQuery & {
 };
 
 /** An item a search found, with the passages quoted from it. */
-export type SearchHit = ItemRef & { passages: Passage[] };
+export type SearchHit = ItemRef & DecisionParts & { passages: Passage[] };
 
 /** A page of hits, best first, and how many items matched in all. */
 export type SearchResult = Page<SearchHit> & { total: number };
@@ -1989,6 +2023,11 @@ export function createService({
       rows.filter((r) => r.type === "note").map((r) => r.id),
       actor,
     );
+    const decisions = decisionParts(
+      tx,
+      rows.filter((r) => r.type === "note").map((r) => r.id),
+      itemsSeenBy(actor),
+    );
     const workIds = rows.filter((r) => r.type !== "note").map((r) => r.id);
     const deps = dependenciesOf(tx, workIds, itemsSeenBy(actor));
     return rows.map((row) => {
@@ -2016,6 +2055,7 @@ export function createService({
         }),
         ...dep,
         ...(row.type === "note" && { about: about.get(row.id) ?? [] }),
+        ...decisions.get(row.id),
       };
     });
   }
@@ -2311,6 +2351,77 @@ export function createService({
     throw new ForbiddenError(
       `${key} is a note by ${author}, and ${editors}: add what you know with add_comment on ${key}`,
     );
+  }
+
+  /** The notes `refs` name for a decision to replace: each current, and one `actor` may edit. */
+  function replacedRows(
+    tx: Tx,
+    actor: ActingActor,
+    refs: string[],
+  ): IssueRow[] {
+    const rows = aboutRows(tx, actor, refs, "replaces");
+    for (const note of hydrate(tx, rows, actor)) {
+      if (note.type !== "note") {
+        throw new ValidationError(
+          `replaces names ${note.key}, ${aType(note.type)}: a decision replaces notes only, so leave it out of replaces, and list it in about when the decision applies to it`,
+        );
+      }
+      if (note.status !== "current") {
+        throw new ValidationError(
+          `replaces names ${note.key}, which is archived already${note.replacedBy ? `, replaced by ${note.replacedBy.key}: send the key of the one in force` : ": leave it out"}`,
+        );
+      }
+      requireItemWrite(tx, actor, note, "replace a note");
+      requireNoteEdit(tx, actor, note, note.key);
+    }
+    return rows;
+  }
+
+  /** Refuses a decision over the current notes like it, listing them. */
+  function requireNoSimilar(
+    tx: Tx,
+    actor: ActingActor,
+    { ids, total }: ReturnType<typeof similarNotes>,
+  ): void {
+    if (ids.length === 0) return;
+    const found = new Map(
+      hydrate(
+        tx,
+        tx.select().from(issue).where(inArray(issue.id, ids)).all(),
+        actor,
+      ).map((note) => [note.id, note]),
+    );
+    const list = ids.map((id) => {
+      const { key, title, decision: made } = found.get(id) as Issue;
+      return `${key} ${JSON.stringify(title)}${made ? ` (decided by ${made.decidedBy} on ${made.decidedAt.toISOString().slice(0, 10)})` : ""}`;
+    });
+    throw new ConflictError(
+      `nothing was saved, because current notes look similar${total > ids.length ? ` (the nearest ${ids.length} of ${total})` : ""}: ${list.join("; ")}. Read them with get_item, then send the call again with replaces, the keys of those this decision takes the place of, and with separate true when any of the others still holds beside it`,
+    );
+  }
+
+  /** Archives `row` as replaced by the decision `noteId`; returns the event that records it. */
+  function replaceNote(
+    tx: Tx,
+    actor: ActingActor,
+    row: IssueRow,
+    noteId: string,
+  ): NewEvent {
+    tx.insert(noteReplacement)
+      .values({ noteId: row.id, replacedBy: noteId })
+      .run();
+    tx.update(issue)
+      .set({ status: "archived", updatedAt: new Date() })
+      .where(eq(issue.id, row.id))
+      .run();
+    return {
+      actorId: actor.id,
+      subjectType: "issue",
+      subjectId: row.id,
+      productId: row.productId,
+      action: "issue.updated",
+      payload: { status: { from: row.status, to: "archived" } },
+    };
   }
 
   /** `resolveIssueRow` among issues and todos: what the routes from before notes find. */
@@ -3748,7 +3859,7 @@ export function createService({
 
   /**
    * A created or updated item as `actor` sees it now: its projects, and a
-   * note's about, are those the caller reaches, since a replay may come from
+   * note's about and decision, are those the caller reaches, since a replay may come from
    * another key of the bot or after a scope edit; a stored replay from before
    * items carried their product key and projects, or before migration 0023 gave
    * them filedFor, 0032 choices, 0034 result or 0035 the parked fields, is brought to
@@ -3788,7 +3899,12 @@ export function createService({
       };
       if (item.type !== "note") return current;
       const about = aboutOf(db, [item.id], actor).get(item.id) ?? [];
-      return { ...current, about };
+      const { decision: _, replacedBy: __, ...rest } = current;
+      return {
+        ...rest,
+        about,
+        ...decisionParts(db, [item.id], itemsSeenBy(actor)).get(item.id),
+      };
     }
     const { projectId, ...stored } = item;
     // the stored item has no type: the one migration 0015 gave the row
@@ -3838,6 +3954,9 @@ export function createService({
    * `placement`, when given, replaces how the product is named and picked, and
    * may put the item in a project. A person's issue is filed for that person, a
    * bot's with `filed_for` for its handler; `filed_for` on a todo or a note is refused.
+   * `beside` writes more with the item: `check` runs before the item takes its
+   * number and gives what to write once it has, and `request` joins what an
+   * idempotency key is checked against.
    */
   function createItem(
     actor: ActingActor,
@@ -3848,11 +3967,16 @@ export function createService({
       fallback,
       typeOf,
       placement,
+      beside,
     }: {
       asked: IssueType | undefined;
       fallback?: (tx: Tx) => Product;
       typeOf: (target: Product) => IssueType;
       placement?: (tx: Tx) => Placement;
+      beside?: {
+        request: object;
+        check: (tx: Tx, target: Product) => (id: string) => NewEvent[];
+      };
     },
   ): WrittenItem {
     if (actor.kind === "human" && input.assignee != null) {
@@ -3935,6 +4059,7 @@ export function createService({
             waitingOn: wait?.waitingOn,
             ask: wait?.ask,
             choices: wait?.choices ?? undefined,
+            ...beside?.request,
           },
           // as issue.create hashed it before migration 0015, when every create named its product and none a project
           legacyRequest: named &&
@@ -4013,6 +4138,7 @@ export function createService({
                 );
               }
             }
+            const writeBeside = beside?.check(tx, product);
             const { row, skipped } = insertItem(
               tx,
               actor,
@@ -4036,23 +4162,15 @@ export function createService({
                 .run();
               touchProject(tx, into.id);
             }
+            const others = writeBeside?.(row.id) ?? [];
             const created = hydrateOne(tx, row, actor);
-            return {
-              result: withSkipped(created, skipped),
-              event:
-                into === undefined
-                  ? itemCreated(tx, actor, created)
-                  : [
-                      itemCreated(tx, actor, created),
-                      membership(
-                        actor,
-                        into,
-                        row,
-                        "project.item_added",
-                        created.key,
-                      ),
-                    ],
-            };
+            const event = [itemCreated(tx, actor, created), ...others];
+            if (into !== undefined) {
+              event.push(
+                membership(actor, into, row, "project.item_added", created.key),
+              );
+            }
+            return { result: withSkipped(created, skipped), event };
           },
         };
       }),
@@ -4997,6 +5115,126 @@ export function createService({
       );
     },
 
+    /**
+     * Records a decision: a note that also says who decided and when, on a
+     * product as `addNote` puts one there. `comment` stands in for the decider,
+     * the date, the item it is about and, without `project`, the product, each
+     * unless sent. The notes in `replaces` are archived in the same write, each
+     * one the caller may edit. Refused while a similar current note is neither
+     * replaced nor waved through with `separate`.
+     */
+    recordDecision(
+      actor: ActingActor,
+      input: DecisionInput,
+      options: WriteOptions = {},
+    ): WrittenItem {
+      requireBot(actor, "record a decision");
+      const seen = itemsSeenBy(actor);
+      const named = () => {
+        if (input.project !== undefined) {
+          resolveProject(db, input.project, actor);
+        } else if (input.product !== undefined) {
+          resolveNamedProduct(db, input.product, actor, noProductToFileOn);
+        }
+      };
+      requireAction(actor, "issues", "record a decision", named);
+      // the answer, the comment and a refusal over similar notes all show what the key reads
+      requireAction(actor, "read", "record a decision", named);
+      const heard =
+        input.comment === undefined
+          ? undefined
+          : commentHeard(db, input.comment.trim(), seen);
+      if (input.comment !== undefined && heard === undefined) {
+        throw new ValidationError(
+          `comment names ${input.comment}, which this key doesn't reach or which doesn't exist: send the id list_comments gives a comment`,
+        );
+      }
+      if (input.reason.trim() === "") {
+        throw new ValidationError(
+          "reason is blank: say why this was decided, and what was turned down, so a later bot can tell whether it still holds",
+        );
+      }
+      const decidedBy = validDecider(
+        input.decidedBy?.trim() || heard?.by || "",
+      );
+      const decidedAt =
+        input.decidedAt === undefined
+          ? (heard?.at ?? new Date())
+          : validTime(input.decidedAt, "decided_at");
+      if (decidedAt.getTime() > Date.now()) {
+        throw new ValidationError(
+          `decided_at is ${input.decidedAt}, in the future: send when it was decided, or leave it out for ${heard ? "when the comment was posted" : "now"}`,
+        );
+      }
+      const project = input.project?.trim() || undefined;
+      const ref =
+        input.product?.trim() ||
+        (project === undefined ? heard?.product : undefined);
+      if (ref === undefined && project === undefined) {
+        throw new ValidationError(
+          "record_decision needs product: the key (like TRL) of the product the decision is about, or project: the slug (like launch-q4) of a project drawing from one product, or comment: the id of the comment that holds the decision; list_products and list_projects list them",
+        );
+      }
+      const replaces = (input.replaces ?? []).map((key) =>
+        nonBlank(key, "replaces"),
+      );
+      return createItem(
+        actor,
+        {
+          product: ref,
+          project,
+          title: nonBlank(input.decision, "decision"),
+          description: input.reason,
+          about: input.about ?? (heard ? [heard.item] : []),
+        },
+        options,
+        {
+          asked: "note",
+          typeOf: () => "note",
+          placement: (tx) =>
+            issuePlacement(tx, actor, ref, project, "record_decision", "note"),
+          beside: {
+            request: {
+              decision: {
+                decidedBy: input.decidedBy,
+                decidedAt: input.decidedAt,
+                comment: input.comment,
+                replaces,
+                separate: input.separate,
+              },
+            },
+            check: (tx, target) => {
+              const old = replacedRows(tx, actor, replaces);
+              if (input.separate !== true) {
+                requireNoSimilar(
+                  tx,
+                  actor,
+                  similarNotes(
+                    db,
+                    target.id,
+                    input.decision,
+                    old.map((r) => r.id),
+                    seen,
+                  ),
+                );
+              }
+              return (noteId) => {
+                tx.insert(decision)
+                  .values({
+                    noteId,
+                    decidedBy,
+                    decidedAt,
+                    commentId: heard?.id ?? null,
+                  })
+                  .run();
+                return old.map((row) => replaceNote(tx, actor, row, noteId));
+              };
+            },
+          },
+        },
+      );
+    },
+
     /** The legacy create: a todo when the caller owns the product, else an issue in triage. */
     createIssue(
       actor: ActingActor,
@@ -5157,6 +5395,18 @@ export function createService({
         const current = hydrateOne(tx, row, actor);
         const type = patch.type ?? row.type;
         if (row.type === "note") requireNoteEdit(tx, actor, row, current.key);
+        if (current.decision !== undefined) {
+          if (type !== "note") {
+            throw new ValidationError(
+              `${current.key} is a decision, and a decision stays a note: file an issue (file_issue) for the work it leads to`,
+            );
+          }
+          if (next.description?.trim() === "") {
+            throw new ValidationError(
+              `${current.key} is a decision, and its description is the reason for it, which can't be empty: send description with why it was decided`,
+            );
+          }
+        }
         if (type === "todo" && status === "triage") {
           throw new ValidationError(
             `${current.key} is a todo, and a todo is never in triage: send type issue with status triage in the same update to put it in triage as an issue, or another status to keep it a todo`,
@@ -5432,6 +5682,12 @@ export function createService({
         if (labels && "labels" in changes) setLabels(tx, row, labels);
         if (links && "links" in changes) setLinks(tx, row.id, links);
         if (aboutIds !== undefined) setAbout(tx, row.id, aboutIds);
+        // back in force, or work now: no decision stands in its place any more
+        if (row.type === "note" && nextStatus !== "archived") {
+          tx.delete(noteReplacement)
+            .where(eq(noteReplacement.noteId, row.id))
+            .run();
+        }
         if (depChange !== undefined) {
           setDependencies(
             tx,
@@ -6663,7 +6919,9 @@ export function createService({
      * The items holding at least half of the words of `query` in their titles,
      * descriptions, results or comments, best first, notes and finished work
      * included, each with the passages quoted from it. An item `query` names
-     * comes first, whatever its words.
+     * comes first, whatever its words. Of a decision and the notes it replaced
+     * only the decision is a hit, unless `query` names one of those or the
+     * filters or the caller's reach leave the decision out.
      */
     search(actor: ActingActor, query: SearchQuery): SearchResult {
       requireAction(actor, "read", "search", () => {
@@ -6724,10 +6982,16 @@ export function createService({
           .all()
           .map(({ id, ...ref }) => [id, ref]),
       );
+      const decisions = decisionParts(
+        db,
+        found.hits.map((h) => h.issueId),
+        itemsSeenBy(actor),
+      );
       const next = from + limit;
       return {
         items: found.hits.map(({ issueId, passages }) => ({
           ...(refs.get(issueId) as ItemRef),
+          ...decisions.get(issueId),
           passages,
         })),
         nextCursor: next < found.total ? encodeSearchCursor(next, asked) : null,

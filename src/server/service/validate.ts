@@ -143,6 +143,26 @@ export function validWaitingOn(raw: string): string {
   return name;
 }
 
+/** In characters: a name, or a few. */
+export const DECIDED_BY_MAX = 100;
+
+/** Who decided, as stored: trimmed, free text never matched to an actor. */
+export function validDecider(raw: string): string {
+  const name = raw.trim();
+  if (name === "") {
+    throw new ValidationError(
+      "decided_by is missing: name who decided, like Sam, or send comment, the id of the comment that holds the decision, to take its author",
+    );
+  }
+  const length = characters(name);
+  if (length > DECIDED_BY_MAX) {
+    throw new ValidationError(
+      `decided_by is ${length} characters, and holds at most ${DECIDED_BY_MAX}: send the name alone, and put the rest in reason`,
+    );
+  }
+  return name;
+}
+
 /** An ask as stored: trimmed, 1 to `ASK_MAX` characters. */
 export function validAsk(raw: string): string {
   const ask = raw.trim();

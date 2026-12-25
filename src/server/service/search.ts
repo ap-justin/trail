@@ -4,7 +4,9 @@ import {
   activityEvent,
   actor,
   comment,
+  decision,
   issue,
+  noteReplacement,
   type SearchPart,
   searchDoc,
 } from "../db/schema.js";
@@ -22,6 +24,8 @@ const PART_WEIGHT: Record<SearchPart, number> = {
   description: 1.2,
   comment: 1,
 };
+/** How much more a decision in force counts than another item with the same words. */
+const DECISION_WEIGHT = 2;
 /** The length, in characters, at which a text counts for half of a very short one. */
 const HALF_LENGTH = 4000;
 
@@ -91,12 +95,16 @@ const weight = sql`case ${searchDoc.part} ${sql.join(
  * The items among those `where` allows (a condition on `issue` and
  * `search_doc`) that hold at least half of the words of `text` across all their
  * texts: those holding every word first, then by how rare and how prominent the
- * words are, newest text first between equals. The item `namedId`, if `where`
- * allows it, comes first of all, whatever its words.
+ * words are, a decision in force counting `DECISION_WEIGHT` times as much,
+ * newest text first between equals. The item `namedId`, if `where` allows it,
+ * comes first of all, whatever its words.
  *
  * What a word is worth is counted over the allowed texts alone. FTS5's bm25
  * would count every text in the file, so the order of a caller's own items
  * would tell it which words the items it can't open hold.
+ *
+ * A note a decision replaced gives its place to the decision, when `where`
+ * allows that one: what matched the old one is a question the new one answers.
  */
 export function findItems(
   db: Db,
@@ -111,7 +119,8 @@ export function findItems(
       sql`select ${searchDoc.issueId} as issueId, count(*) as texts, max(${weight}) as weight, max(${searchDoc.writtenAt}) as at from search_text join ${searchDoc} on ${searchDoc.id} = search_text.rowid join ${issue} on ${issue.id} = ${searchDoc.issueId} where ${and(sql`search_text match ${match}`, ...where)} group by ${searchDoc.issueId}`,
     );
 
-  const items = new Map<string, { held: number; score: number; at: number }>();
+  type Standing = { held: number; score: number; at: number };
+  const items = new Map<string, Standing>();
   const count = (found: Match[], worth: number, isWord: boolean) => {
     for (const { issueId, weight, at } of found) {
       const item = items.get(issueId) ?? { held: 0, score: 0, at: 0 };
@@ -146,6 +155,25 @@ export function findItems(
     terms.push(phrase);
   }
 
+  const successorOf = successors(db, where);
+  for (const [id, old] of [...items]) {
+    let latest = id;
+    for (let next = successorOf.get(id); next; next = successorOf.get(next)) {
+      latest = next;
+    }
+    if (latest === id || id === namedId) continue;
+    const own = items.get(latest) ?? old;
+    items.set(latest, {
+      held: Math.max(own.held, old.held),
+      score: Math.max(own.score, old.score),
+      at: Math.max(own.at, old.at),
+    });
+    items.delete(id);
+  }
+  for (const id of decisionsInForce(db, [...items.keys()])) {
+    (items.get(id) as Standing).score *= DECISION_WEIGHT;
+  }
+
   const ranked = [...items].filter(
     ([id, { held }]) => id !== namedId && held * 2 >= words.length,
   );
@@ -172,6 +200,30 @@ export function findItems(
   };
 }
 
+/** By note id, the decision that replaced it, among those `where` allows a text of. */
+const successors = (db: Db, where: (SQL | undefined)[]) =>
+  new Map(
+    db
+      .selectDistinct({
+        noteId: noteReplacement.noteId,
+        replacedBy: noteReplacement.replacedBy,
+      })
+      .from(noteReplacement)
+      .innerJoin(issue, eq(issue.id, noteReplacement.replacedBy))
+      .innerJoin(searchDoc, eq(searchDoc.issueId, issue.id))
+      .where(and(...where))
+      .all()
+      .map((r) => [r.noteId, r.replacedBy]),
+  );
+
+/** Which of these items are decisions still in force. */
+const decisionsInForce = (db: Db, issueIds: string[]) =>
+  db
+    .all<{ id: string }>(
+      sql`select ${decision.noteId} as id from ${decision} join ${issue} on ${issue.id} = ${decision.noteId} where ${issue.status} = 'current' and ${decision.noteId} in (select value from json_each(${JSON.stringify(issueIds)}))`,
+    )
+    .map((r) => r.id);
+
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
 
 type Text = {
@@ -194,7 +246,8 @@ const textsOf = (db: Db, issueIds: string[], where: (SQL | undefined)[]) =>
  * By item, the text among `texts` to quote and, when it lacks words another
  * holds, the one that adds most. The title, which every hit carries, is quoted
  * only when no other text matched. An item whose texts hold none of the words,
- * one named by its key, has its description quoted, else its newest text.
+ * one named by its key or a decision found through a note it replaced, has its
+ * description quoted, else its newest text.
  */
 function passagesOf(
   db: Db,
@@ -299,7 +352,7 @@ function quoteOf(db: Db, id: number, match: string): string {
   const found = db.get<{ quote: string } | undefined>(
     sql`select snippet(search_text, 0, '', '', '…', ${QUOTE_WORDS}) as quote from search_text where search_text match ${match} and rowid = cast(${id} as integer)`,
   );
-  // the text of an item named by its key may hold none of the words: quote its start
+  // the text of an item named by its key, or of a decision found through a note it replaced, may hold none of the words: quote its start
   const text =
     found?.quote ??
     db.get<{ body: string }>(

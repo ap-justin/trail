@@ -1239,6 +1239,53 @@ export const comment = sqliteTable(
   ],
 );
 
+/**
+ * What makes a note a decision: who decided and when. The note's title says
+ * what was decided and its description why. Nothing here pins note_id to a
+ * note; the service writes rows only for notes, which then never change type.
+ */
+export const decision = sqliteTable(
+  "decision",
+  {
+    noteId: text("note_id")
+      .primaryKey()
+      .references(() => issue.id, { onDelete: "cascade" }),
+    // a name as free text, like issue.waiting_on: most deciders are people no key can look up
+    decidedBy: text("decided_by").notNull(),
+    decidedAt: integer("decided_at", { mode: "timestamp_ms" }).notNull(),
+    // the comment that holds the decision, on any item
+    commentId: text("comment_id").references(() => comment.id),
+  },
+  (t) => [
+    check("decision_decided_by_check", sql`length(${c(t.decidedBy)}) > 0`),
+  ],
+);
+
+/**
+ * The notes a decision replaced, each archived in the same write; one put back
+ * in force loses its row. A note has at most one replacement, a decision newer
+ * than itself, so following replaced_by always ends.
+ */
+export const noteReplacement = sqliteTable(
+  "note_replacement",
+  {
+    noteId: text("note_id")
+      .primaryKey()
+      .references(() => issue.id, { onDelete: "cascade" }),
+    replacedBy: text("replaced_by")
+      .notNull()
+      .references(() => decision.noteId, { onDelete: "cascade" }),
+  },
+  (t) => [
+    check(
+      "note_replacement_self_check",
+      sql`${c(t.noteId)} <> ${c(t.replacedBy)}`,
+    ),
+    // what a decision replaced
+    index("note_replacement_replaced_by_idx").on(t.replacedBy),
+  ],
+);
+
 export const searchParts = [
   "title",
   "description",

@@ -12,6 +12,7 @@ import {
   botAccessScopeEditRequestSchema,
   commentCreateSchema,
   commentListQuerySchema,
+  decisionCreateSchema,
   ITEM_EVENT_DEPENDS_ON,
   importSchema,
   issueCreateSchema,
@@ -45,6 +46,7 @@ import {
   webhookSecretUpdateSchema,
   webhookUpdateSchema,
 } from "../../shared/schemas.js";
+import { DECISION } from "../api/decisions.js";
 import { deprecations } from "../api/deprecations.js";
 import {
   asksGoTo,
@@ -519,9 +521,28 @@ export function registerTools(
   );
 
   register(
+    "record_decision",
+    {
+      description: `Record a decision, so later bots find it with search and follow it. ${DECISION} Returns the decision with its key, like TRL-12; update_item corrects its title, description (the reason) and about.`,
+      inputSchema: () => decisionCreateSchema.extend(idempotencyKey),
+      annotations: create,
+    },
+    ({ idempotency_key, decided_by, decided_at, ...input }) =>
+      run("record_decision", () =>
+        toIssue(
+          service.recordDecision(
+            actor,
+            { ...input, decidedBy: decided_by, decidedAt: decided_at },
+            { idempotencyKey: idempotency_key },
+          ),
+        ),
+      ),
+  );
+
+  register(
     "get_item",
     {
-      description: `Get an item (a todo, an issue or a note) by its key, like TRL-12: type, product, status, assignee, labels, links, the projects it is in, notes (the ${ITEM_NOTES_MAX} newest current notes about it, newest first), notesCount (every note about it this key reaches, as {current, archived}; when it counts more than notes holds, list_items with about set to the item's key pages through all of them, archived ones too), on a note about (the items it is about), and access, why this key reaches it: product (its products cover it), project (a project the key lists holds it) or via_project (a project drawing from one of the key's products holds it: read it and comment with add_comment, and any change is refused until the key lists its product or project).`,
+      description: `Get an item (a todo, an issue or a note) by its key, like TRL-12: type, product, status, assignee, labels, links, the projects it is in, notes (the ${ITEM_NOTES_MAX} newest current notes about it, newest first), notesCount (every note about it this key reaches, as {current, archived}; when it counts more than notes holds, list_items with about set to the item's key pages through all of them, archived ones too), on a note about (the items it is about), with decision when it is one (who decided, when, the comment that holds it and what it replaced) and replacedBy when a decision replaced it, and access, why this key reaches it: product (its products cover it), project (a project the key lists holds it) or via_project (a project drawing from one of the key's products holds it: read it and comment with add_comment, and any change is refused until the key lists its product or project).`,
       inputSchema: () => z.strictObject({ item: requiredItem, ...itemAliases }),
       annotations: read,
     },
@@ -569,7 +590,7 @@ export function registerTools(
   register(
     "list_items",
     {
-      description: `List items newest first, filtered by any of query, product, project, type (todo, issue or note), status, assignee, about, waiting_on, ready, quiet and workflow_state, a page at a time: pass nextCursor back as cursor until it is null. Without type it lists issues and todos only; notes need type "note" or about, with status "current" or "archived" if any. about, an item's key like TRL-12, lists every note about that item this key reaches, archived ones too, paged like any list: it implies type "note", so type "todo" or "issue" beside it is refused. Send ready true to list only open items, not parked, whose prerequisites are satisfied and that wait on nobody (workflowState ready), or workflow_state for done, in_progress, ready, blocked, parked or waiting_on, or quiet true for in_progress items with no change, comment or prerequisite ending for 7 days (all three refused with type "note" or about). Your product's triage: product and status "triage". A project's open todos: project, type "todo" and status "open". A project's current notes: project, type "note" and status "current". Only items this key reaches are listed: every item of its products, and the items of its projects and of the projects drawing from its products, whichever product they are in (list_projects lists them; send project for the items of one). Each row is short: key, type, title, status, workflowState, priority, assignee, waitingOn, ask, blockedBy, hiddenBlockers (how many more this key can't see), projects, updatedAt and descriptionPreview, the description's start, with parkedUntil when parked, plus result on a finished item that has one; get_item or full true gives the rest. query matches only titles, keys and sourceKeys; search also reads descriptions, results and comments. ${WAITING_ON}`,
+      description: `List items newest first, filtered by any of query, product, project, type (todo, issue or note), status, assignee, about, waiting_on, ready, quiet and workflow_state, a page at a time: pass nextCursor back as cursor until it is null. Without type it lists issues and todos only; notes need type "note" or about, with status "current" or "archived" if any. about, an item's key like TRL-12, lists every note about that item this key reaches, archived ones too, paged like any list: it implies type "note", so type "todo" or "issue" beside it is refused. Send ready true to list only open items, not parked, whose prerequisites are satisfied and that wait on nobody (workflowState ready), or workflow_state for done, in_progress, ready, blocked, parked or waiting_on, or quiet true for in_progress items with no change, comment or prerequisite ending for 7 days (all three refused with type "note" or about). Your product's triage: product and status "triage". A project's open todos: project, type "todo" and status "open". A project's current notes: project, type "note" and status "current". Only items this key reaches are listed: every item of its products, and the items of its projects and of the projects drawing from its products, whichever product they are in (list_projects lists them; send project for the items of one). Each row is short: key, type, title, status, workflowState, priority, assignee, waitingOn, ask, blockedBy, hiddenBlockers (how many more this key can't see), projects, updatedAt and descriptionPreview, the description's start, with parkedUntil when parked, plus result on a finished item that has one, decidedBy and decidedAt on a decision, and replacedBy, the key of the decision that replaced a note; get_item or full true gives the rest. query matches only titles, keys and sourceKeys; search also reads descriptions, results and comments. ${WAITING_ON}`,
       inputSchema: () =>
         z.strictObject({
           query: itemListQuerySchema.shape.query,
