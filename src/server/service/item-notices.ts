@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { botMentions } from "../../shared/tags.js";
 import { newId } from "../db/id.js";
 import {
   activityEvent,
@@ -11,33 +12,19 @@ import {
 } from "../db/schema.js";
 import type { ActivityEvent, ItemNotice } from "../events/bus.js";
 import type { Tx } from "./tx.js";
-import { foldAscii, isClosed } from "./validate.js";
+import { isClosed } from "./validate.js";
 import { blockedAmong } from "./workflow.js";
 
 type Reason = (typeof inboxReasons)[number];
 
 function mentionedBots(tx: Tx, body: string) {
-  const ids = new Set<string>();
-  if (!body.includes("@")) return ids;
+  if (!body.includes("@")) return new Set<string>();
   const bots = tx
     .select({ id: actor.id, name: actor.displayName })
     .from(actor)
     .where(eq(actor.kind, "bot"))
-    .all()
-    .map(({ id, name }) => ({ id, name: foldAscii(name) }))
-    .sort((a, b) => b.name.length - a.name.length);
-  const text = foldAscii(body);
-  // A display name can contain spaces or punctuation, or start with another bot's name.
-  for (const match of text.matchAll(/(?<![\p{L}\p{M}\p{N}_.+@-])@/gu)) {
-    const start = match.index + 1;
-    const bot = bots.find(
-      ({ name }) =>
-        text.startsWith(name, start) &&
-        !/^\.?[\p{L}\p{M}\p{N}_-]/u.test(text.slice(start + name.length)),
-    );
-    if (bot) ids.add(bot.id);
-  }
-  return ids;
+    .all();
+  return new Set(botMentions(body, bots).map(({ bot }) => bot.id));
 }
 
 type Target = { issueId: string; botId: string; reason: Reason };
