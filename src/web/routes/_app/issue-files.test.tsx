@@ -1,8 +1,16 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  createEvent,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { describe, expect, test, vi } from "vitest";
 import type { CommentFileView } from "@/lib/api-types";
+import { FROM_LG } from "@/lib/use-media";
 import { renderApp, signedInAs } from "@/test/app";
 import { commentEntry, commentFile, issue } from "@/test/fixtures";
 import { server } from "@/test/server";
@@ -113,6 +121,51 @@ describe("an image of a comment, shown large", () => {
       );
       expect(window.scrollY).toBe(0);
     });
+  });
+
+  test("a pinch sizes the image below lg and is left to the browser from lg, also when the window changes while it is open", async () => {
+    let wide = false;
+    const listeners = new Set<() => void>();
+    const media = vi.spyOn(window, "matchMedia").mockImplementation(
+      (query) =>
+        ({
+          matches: wide && query === FROM_LG,
+          media: query,
+          addEventListener: (_: string, listener: () => void) =>
+            listeners.add(listener),
+          removeEventListener: (_: string, listener: () => void) =>
+            listeners.delete(listener),
+        }) as unknown as MediaQueryList,
+    );
+    const resize = (toWide: boolean) =>
+      act(() => {
+        wide = toWide;
+        for (const listener of [...listeners]) listener();
+      });
+    /** Two fingers moving apart; whether the page took the move from the browser. */
+    const pinch = () => {
+      const image = within(screen.getByRole("dialog")).getByRole("img");
+      const fingers = (apart: number) => ({
+        touches: [
+          { clientX: 0, clientY: 0 },
+          { clientX: apart, clientY: 0 },
+        ],
+      });
+      fireEvent.touchStart(image, fingers(100));
+      const move = createEvent.touchMove(image, fingers(200));
+      fireEvent(image, move);
+      return move.defaultPrevented;
+    };
+    const user = userEvent.setup();
+    await openWith([before]);
+    await user.click(screen.getByRole("button", { name: "before.png" }));
+    await viewer("before.png");
+    expect(pinch()).toBe(true);
+    resize(true);
+    expect(pinch()).toBe(false);
+    resize(false);
+    expect(pinch()).toBe(true);
+    media.mockRestore();
   });
 
   test("a comment's only image has no steps, and one that doesn't load can be tried again", async () => {

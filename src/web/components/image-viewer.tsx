@@ -87,8 +87,9 @@ const middle = ([a, b]: [Touch, Touch]) => ({
 const twoOf = (touches: TouchList) =>
   touches.length === 2 ? ([touches[0], touches[1]] as [Touch, Touch]) : null;
 
-/** Two fingers on `ref` size the image between its whole and its largest, about the point between them. */
+/** While `on`, two fingers on `ref` size the image between its whole and its largest, about the point between them. */
 function usePinch(
+  on: boolean,
   ref: RefObject<HTMLDivElement | null>,
   scale: number,
   { least, most }: { least: number; most: number },
@@ -121,7 +122,7 @@ function usePinch(
   });
   useEffect(() => {
     const area = ref.current;
-    if (!area) return;
+    if (!on || !area) return;
     const ending = new AbortController();
     const { signal } = ending;
     const onTouches = (event: globalThis.TouchEvent) => start(event.touches);
@@ -129,8 +130,11 @@ function usePinch(
     area.addEventListener("touchend", onTouches, { signal });
     // React's own touchmove listeners are passive, which can't hold the page still
     area.addEventListener("touchmove", move, { signal, passive: false });
-    return () => ending.abort();
-  }, [ref]);
+    return () => {
+      ending.abort();
+      started.current = null;
+    };
+  }, [on, ref]);
 }
 
 /** One image and the room it has; keyed by the file, so each starts at its own size. */
@@ -163,12 +167,11 @@ function Stage({
   const tellZoomable = useEffectEvent(onZoomable);
   useLayoutEffect(() => tellZoomable(zoomable), [zoomable]);
   usePinch(
+    !fromLg,
     spaceRef,
     scale,
     { least: whole, most: Math.max(1, fill * PINCH_MOST) },
-    (next) => {
-      if (!fromLg) onZoom(next > whole * 1.01 ? next : "whole");
-    },
+    (next) => onZoom(next > whole * 1.01 ? next : "whole"),
   );
 
   const swipe = useRef<{
@@ -209,8 +212,9 @@ function Stage({
         ref={spaceRef}
         onTouchStart={onTouchStart}
         onTouchEnd={onTouchEnd}
-        // the browser pans; a pinch is ours, so it doesn't zoom the page with its bars
-        className="flex size-full touch-pan-x touch-pan-y overscroll-contain max-lg:overflow-auto"
+        // below lg the browser pans and a pinch is ours, so it doesn't zoom the page with its
+        // bars; from lg nothing else enlarges the image, so the pinch is the browser's
+        className="flex size-full overscroll-contain max-lg:touch-pan-x max-lg:touch-pan-y max-lg:overflow-auto"
       >
         {failed ? (
           <div className="m-auto flex flex-col items-center gap-3">
