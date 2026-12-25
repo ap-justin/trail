@@ -10,7 +10,7 @@ import { useAction } from "@/lib/use-action";
 
 type NewComment = { body: string; fileIds: string[] };
 
-const UPLOADS_GONE = "trail no longer has these uploads.";
+const UPLOADS_GONE = "These uploads can't go on a comment any more.";
 
 /**
  * Posting a comment on the item, and the files being added to it: a fresh start per page.

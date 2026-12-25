@@ -1,4 +1,4 @@
-/** The longest file name kept, in characters; a longer one loses the end of its stem, never its extension. */
+/** The longest file name kept, in characters; a longer one loses the end of its stem, not an extension of up to 16. */
 export const FILE_NAME_MAX = 200;
 
 // control characters and line breaks, half surrogates, and the marks that reorder or hide

@@ -41,7 +41,7 @@ export const uploadErrors = {
 export const uploadQuery = z.object({
   name: z.string().min(1).max(4096).meta({
     description:
-      "The file's name, percent-encoded. Only its last path part is kept, without control or text-direction characters. It decides nothing about how the file is served.",
+      "The file's name, percent-encoded. Only its last path part is kept, without control or text-direction characters. It never decides the type the file is served as; a download is saved under it.",
     example: "empty-day.png",
   }),
 });
@@ -109,7 +109,7 @@ export const serveFileRoute = createRoute({
     ),
     404: jsonContent(
       errorSchema,
-      "No such file, or one on an item you can't open, or one not posted yet",
+      "No such file, one on an item you can't open, or one somebody else has not posted yet",
     ),
     503: jsonContent(errorSchema, FILES_OFF),
   },

@@ -668,7 +668,7 @@ export const fileSchema = z
     }),
     url: z.string().meta({
       description:
-        "A path on this server that answers the bytes to whoever can open the item, with a bot key or a session.",
+        "A path on this server that answers the bytes, with a bot key or a session, to whoever can open the item; until the file is posted, to its uploader alone.",
       example: "/api/files/0199f1c2-7d0a-7c3e-9f1b-8a6d4e2c1f07",
     }),
   })

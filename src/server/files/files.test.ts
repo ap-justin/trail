@@ -724,7 +724,7 @@ test("over MCP a bot attaches a file, posts it, and reads an image as an image a
   );
 });
 
-/** What one POST of `get_file` calls answers for each id: "image", or why it is a link. */
+/** What one POST of `get_file` calls answers for each id: "image" or "text", why it is a link, or the tool's error. */
 async function getFiles(
   ids: string[],
   { also = [], signal }: { also?: object[]; signal?: AbortSignal } = {},

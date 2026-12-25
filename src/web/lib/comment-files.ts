@@ -207,7 +207,7 @@ export function createTray(upload: Upload) {
       fill();
     },
 
-    /** The server no longer has the uploads: each is there to retry or remove. */
+    /** The server won't post these uploads: each is there to retry or remove. */
     expire() {
       set(
         rows.map((row) => {

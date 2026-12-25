@@ -28,8 +28,8 @@ function visible() {
 }
 
 /**
- * Below `lg`, scrolls the page so the field ends just above the keyboard, which leaves the
- * list the most room.
+ * Below `lg`, scrolls the page so the field, with the box drawn around it, ends just above the
+ * keyboard, which leaves the list the most room.
  */
 export function scrollFieldDown(field: HTMLElement) {
   if (isWide() || !window.visualViewport) return;

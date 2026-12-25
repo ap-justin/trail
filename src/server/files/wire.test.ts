@@ -161,7 +161,7 @@ test("a sender that leaves halfway leaves nothing in storage and nothing to post
   log.mockRestore();
 });
 
-/** A posted image of 3.5 MB: four fill what `get_file` holds at once. */
+/** An uploaded image of 3.5 MB: four fill what `get_file` holds at once. */
 async function largeImage(): Promise<string> {
   const bytes = Buffer.concat([
     pngClaiming(40, 30),

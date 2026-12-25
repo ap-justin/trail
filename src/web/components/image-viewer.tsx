@@ -32,7 +32,7 @@ import { cn } from "@/lib/utils";
 
 /** How far a finger goes sideways, in CSS pixels, before it turns to the next image. */
 const SWIPE = 48;
-/** How much larger than its first size a pinch makes an image. */
+/** A pinch makes an image up to this many times its first size, or its own size when that is larger. */
 const PINCH_MOST = 3;
 
 /** An aria-disabled button here is a muted glyph, with no box around it. */
@@ -137,7 +137,7 @@ function usePinch(
   }, [on, ref]);
 }
 
-/** One image and the room it has; keyed by the file, so each starts at its own size. */
+/** One image and the room it has; keyed by the file, so one that failed to load doesn't leave the next failed. */
 function Stage({
   file,
   fromLg,

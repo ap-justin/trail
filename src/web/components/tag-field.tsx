@@ -130,7 +130,7 @@ export function TagField({
   itemKey: string;
   value: string;
   onValueChange: (value: string) => void;
-  /** What else a screen reader hears from the box the field is in; its one live region is here. */
+  /** What else a screen reader hears from the box the field is in, said in this field's live region. */
   news?: ReactNode;
   ref?: Ref<HTMLTextAreaElement>;
 } & Pick<

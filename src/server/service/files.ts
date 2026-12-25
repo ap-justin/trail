@@ -174,9 +174,9 @@ const wrongLength = (size: number) =>
   );
 
 /**
- * `body` with its first `DETECT_BYTES` read ahead, never holding more than
- * those: the stream ends with an error once the bytes pass `size` or end short
- * of it, whatever the sender declared, and when the sender goes silent.
+ * `body` with its first `DETECT_BYTES` read ahead, holding no more than those
+ * and the rest of the chunk they end in: the stream ends with an error once the
+ * bytes pass `size` or end short of it, and when the sender goes silent.
  */
 async function readAhead(body: ByteStream, size: number, silenceMs: number) {
   const reader = body.getReader();

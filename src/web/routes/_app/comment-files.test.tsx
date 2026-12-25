@@ -590,7 +590,7 @@ test("the last post's error is gone while the next one waits, and only an error 
   });
   const retry = () => tray().findByRole("button", { name: "Retry a.csv" });
   const oldError = () =>
-    screen.queryByText("trail no longer has these uploads.");
+    screen.queryByText("These uploads can't go on a comment any more.");
   await pick(fileOf("a.csv"));
   await uploadsDone();
   await userEvent.click(button());
