@@ -195,20 +195,21 @@ async function answersImage(id: string): Promise<boolean> {
 async function askAndNotRead(id: string) {
   const req = open("POST", "/mcp", getFileHeaders);
   req.on("error", () => {});
-  const begun = new Promise<void>((resolve) =>
-    req.on("response", (res) => {
-      res.on("error", () => {});
-      resolve();
-    }),
+  const begun = new Promise<{ res: IncomingMessage; closed: Promise<void> }>(
+    (resolve) =>
+      req.on("response", (res) => {
+        res.on("error", () => {});
+        const closed = new Promise<void>((done) => res.once("close", done));
+        resolve({ res, closed });
+      }),
   );
   req.end(getFile(id, 1, 2, 3, 4));
-  await begun;
-  return req;
+  return { req, ...(await begun) };
 }
 
 test("images in an answer nobody reads count as held until its reader leaves", async () => {
   const id = await largeImage();
-  const req = await askAndNotRead(id);
+  const { req } = await askAndNotRead(id);
   expect(await answersImage(id)).toBe(false);
   req.destroy();
   await vi.waitFor(async () => expect(await answersImage(id)).toBe(true));
@@ -217,11 +218,13 @@ test("images in an answer nobody reads count as held until its reader leaves", a
 test("an answer with images that nobody reads is cut off in the end", async () => {
   const id = await largeImage();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const req = await askAndNotRead(id);
+  const { res, closed } = await askAndNotRead(id);
   await vi.advanceTimersByTimeAsync(HELD_MAX_MS);
   vi.useRealTimers();
   await vi.waitFor(async () => expect(await answersImage(id)).toBe(true));
-  req.destroy();
+  res.resume();
+  await closed;
+  expect(res.complete).toBe(false);
 });
 
 test("calls that share a request id stop reading once their POST is answered", async () => {

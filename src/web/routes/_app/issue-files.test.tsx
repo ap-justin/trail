@@ -163,6 +163,8 @@ describe("an image of a comment, shown large", () => {
     };
     const user = userEvent.setup();
     await openWith([before]);
+    const viewport = Object.assign(new EventTarget(), { scale: 1 });
+    vi.stubGlobal("visualViewport", viewport);
     await user.click(screen.getByRole("button", { name: "before.png" }));
     await viewer("before.png");
     expect(pinch()).toBe(true);
@@ -170,13 +172,11 @@ describe("an image of a comment, shown large", () => {
     expect(pinch()).toBe(false);
     resize(false);
     expect(pinch()).toBe(true);
-    // zoomed already, only the browser's own pinch brings Close back into view
-    vi.stubGlobal(
-      "visualViewport",
-      Object.assign(new EventTarget(), { scale: 1.4 }),
-    );
-    resize(true);
-    resize(false);
+    // once the page is zoomed, only the browser's own pinch brings Close back into view
+    act(() => {
+      viewport.scale = 1.4;
+      viewport.dispatchEvent(new Event("resize"));
+    });
     expect(pinch()).toBe(false);
     vi.unstubAllGlobals();
     media.mockRestore();
