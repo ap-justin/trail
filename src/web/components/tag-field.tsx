@@ -28,7 +28,7 @@ import {
   botsMatching,
   itemStarts,
   movedBy,
-  pastBotName,
+  pastTag,
   startsKey,
   tagStart,
 } from "@/lib/tag-query";
@@ -101,7 +101,7 @@ function useTagBots(source: TagSource | null, itemKey: string) {
       (bots) => {
         if (wanted.current === itemKey) setRead(bots);
       },
-      // the items are listed without them, and the next focus tries again
+      // the items are listed without them; the next focus, @ or Try again reads them again
       () => setRead((current) => current ?? noBots),
     );
   });
@@ -241,9 +241,8 @@ export function TagField({
       (now) => now && { ...now, leaving: true, marked: marked?.id ?? null },
     );
   const gone = () => setTagging((now) => (now?.leaving ? null : now));
-  // the bots can arrive after one's whole name and a space were typed
-  const past =
-    tagging !== null && !tagging.leaving && pastBotName(typed, bots.bots);
+  // the bots can arrive after a whole tag and more were typed
+  const past = tagging !== null && !tagging.leaving && pastTag(typed, bots);
   // nothing on the page fades out for it
   useLayoutEffect(() => {
     if (past || (tagging?.leaving && !shown)) setTagging(null);
@@ -260,12 +259,13 @@ export function TagField({
       at === null ||
       done.current.some((tag) => tag.at === at) ||
       (!typing && at !== open?.start) ||
-      pastBotName(now, bots.bots)
+      pastTag(now, bots)
     ) {
       if (open) close();
       return;
     }
     if (at === open?.start && now === open.typed) return;
+    if (at !== open?.start && botsRead === noBots) readBots();
     setTagging({
       start: at,
       typed: now,
@@ -487,6 +487,7 @@ export function TagField({
                   // focus stays in the field; typing on tries again too
                   tabIndex={-1}
                   onClick={() => {
+                    if (botsRead === noBots) readBots();
                     setTagging({ ...current, answer: null });
                     setTries((n) => n + 1);
                   }}

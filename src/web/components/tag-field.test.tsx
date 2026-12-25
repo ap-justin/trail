@@ -5,7 +5,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { TagField } from "@/components/tag-field";
@@ -99,10 +99,13 @@ function renderField(
 const field = () => screen.getByRole("textbox", { name: "Comment" });
 const options = () =>
   screen.queryAllByRole("option").map((o) => o.getAttribute("aria-label"));
-const marked = () =>
-  document
-    .getElementById(field().getAttribute("aria-activedescendant") ?? "")
-    ?.getAttribute("aria-label");
+/** The one highlighted row, which must also be the one the field names. */
+const marked = () => {
+  const [row, ...more] = screen.queryAllByRole("option", { selected: true });
+  expect(more).toEqual([]);
+  expect(field().getAttribute("aria-activedescendant")).toBe(row?.id ?? null);
+  return row?.getAttribute("aria-label");
+};
 const listed = (...names: string[]) =>
   waitFor(() => expect(options()).toEqual(names));
 
@@ -202,7 +205,6 @@ describe("picking", () => {
     expect(marked()).toBe(allItems[2]);
     await user.keyboard("{ArrowDown}{ArrowUp}{ArrowUp}");
     expect(marked()).toBe(allItems[1]);
-    expect(screen.getAllByRole("option", { selected: true })).toHaveLength(1);
     await user.keyboard("{Tab}");
     expect(field()).toHaveValue("See ORC-214 ");
     expect(field()).toHaveFocus();
@@ -315,6 +317,23 @@ describe("closing", () => {
     await listed("Scout, bot, PM, Orchard", lateRow);
     await user.keyboard(" {Enter}");
     expect(field()).toHaveValue("@scout \n");
+  });
+
+  test("a whole name or key with punctuation or a space after it is no search, whatever a title holds", async () => {
+    const user = userEvent.setup();
+    const { items: read } = renderField({
+      items: async (_, typed) =>
+        typed === "" ? [] : [item("ORC-300", "Scout: ORC-214 follow-up")],
+    });
+    for (const text of ["(@scout)", "@Scout:", "@ORC-214.", "@orc-214 "]) {
+      await user.clear(field());
+      await user.type(field(), text.slice(0, -1));
+      await screen.findByRole("listbox");
+      const asked = read.mock.calls.length;
+      await user.keyboard(`${text.slice(-1)}{Enter}`);
+      expect(field()).toHaveValue(`${text}\n`);
+      expect(read).toHaveBeenCalledTimes(asked);
+    }
   });
 
   test("a bot's name and a space list on while a longer name starts with them", async () => {
@@ -449,7 +468,7 @@ describe("answers", () => {
     expect(field()).toHaveValue("ORC-7 ");
   });
 
-  test("a highlight moved to an item that stops matching goes to the first that matches", async () => {
+  test("a letter puts a moved highlight back on the first row that can be picked", async () => {
     const user = userEvent.setup();
     const { read, answer } = held();
     renderField({ items: read });
@@ -458,11 +477,29 @@ describe("answers", () => {
     await answer("", items);
     await user.keyboard("{ArrowUp}");
     expect(marked()).toBe(allItems[2]);
-    await user.keyboard("cr");
-    expect(options()).toEqual(allItems);
-    expect(marked()).toBe(allItems[1]);
+    // the item still matches, below a bot that does too
+    await user.keyboard("l");
+    expect(options()).toEqual([all[0], ...allItems]);
+    expect(marked()).toBe(all[0]);
     await user.keyboard("{Tab}");
-    expect(field()).toHaveValue("ORC-214 ");
+    expect(field()).toHaveValue("@Atlas ");
+  });
+
+  test("a whole key picks only its own item while the items listed are those for its start", async () => {
+    const user = userEvent.setup();
+    const { read, answer } = held();
+    const longer = item("ORC-2145", "Crates lost");
+    renderField({ items: read });
+    await user.type(field(), "@ORC-21");
+    await answer("ORC-21", [longer, items[1] as WebItemLinkView]);
+    expect(marked()).toBe("ORC-2145, Open, Crates lost");
+    await user.keyboard("4");
+    expect(marked()).toBe(allItems[1]);
+    await user.clear(field());
+    await user.type(field(), "@ORC-21");
+    await answer("ORC-21", [longer]);
+    await user.keyboard("4{Enter}");
+    expect(field()).toHaveValue("@ORC-214\n");
   });
 
   /** The line under "No results": those words alone are also in the screen reader's region. */
@@ -535,6 +572,31 @@ describe("answers", () => {
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await listed(...all, ...allItems);
     expect(field()).toHaveFocus();
+  });
+
+  test.each([
+    [
+      "Try again",
+      (user: UserEvent) =>
+        user.click(screen.getByRole("button", { name: "Try again" })),
+    ],
+    ["a new @", (user: UserEvent) => user.keyboard(" @sc")],
+  ])("bots that couldn't be read are read again by %s", async (_, again) => {
+    const user = userEvent.setup();
+    let down = true;
+    const read = async <T,>(found: T) => {
+      if (down) throw new Error("down");
+      return found;
+    };
+    renderField({
+      bots: () => read({ bots, productKeys: [] }),
+      items: () => read([]),
+    });
+    await user.type(field(), "@sc");
+    await screen.findByText("Couldn't search");
+    down = false;
+    await again(user);
+    await listed("Scout, bot, PM, Orchard");
   });
 
   test("what the list holds is said once typing rests", async () => {

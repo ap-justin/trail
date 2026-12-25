@@ -3,7 +3,7 @@ import type {
   WebItemLinkView,
   WebTagBotsView,
 } from "@/lib/api-types";
-import { foldAscii } from "../../shared/tags";
+import { botMentions, foldAscii, itemRefs } from "../../shared/tags";
 
 /** The most the server reads of what follows an @. */
 const TYPED_MAX = 200;
@@ -83,13 +83,15 @@ export function botsMatching(
 /**
  * Whether `typed` starts the item's key or a word of its title, as `keyStarts` and
  * `titleWordStarts` in src/server/service/item-search.ts have it. The server also finds an
- * item by a former or source key, which can't be told from here.
+ * item by a former or source key, which can't be told from here. A whole key matches only the
+ * item it names, so TRL-14 never puts in TRL-145.
  */
 export function itemStarts(
   typed: string,
   { key, title }: Pick<WebItemLinkView, "key" | "title">,
 ): boolean {
   const text = foldAscii(typed);
+  if (/^[a-z0-9]{2,10}-\d+$/.test(text)) return foldAscii(key) === text;
   if (foldAscii(key).startsWith(text)) return true;
   const words = foldAscii(title);
   for (
@@ -103,16 +105,22 @@ export function itemStarts(
   return false;
 }
 
-/** Whether `typed` goes on past a bot's whole name and a space, and starts no longer name. */
-export function pastBotName(
+/**
+ * Whether `typed` goes on past a tag typed out in full, a bot's name or an item's key, and
+ * starts no longer name: "Scout." or "TRL-12 and".
+ */
+export function pastTag(
   typed: string,
-  bots: readonly WebActorView[],
+  { bots, productKeys }: WebTagBotsView,
 ): boolean {
-  const text = foldAscii(typed);
-  const names = bots.map(({ name }) => foldAscii(name));
+  const text = `@${typed}`;
+  const keyed = itemRefs(text).filter(({ ref }) =>
+    isProductKey(ref.slice(0, ref.indexOf("-")), productKeys),
+  );
+  const start = foldAscii(typed);
   return (
-    names.some(
-      (name) => text.startsWith(name) && /\s/.test(text[name.length] ?? ""),
-    ) && !names.some((name) => name.startsWith(text))
+    [...botMentions(text, bots), ...keyed].some(
+      (tag) => tag.start === 0 && tag.end < text.length,
+    ) && !bots.some(({ name }) => foldAscii(name).startsWith(start))
   );
 }
