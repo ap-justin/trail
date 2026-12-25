@@ -121,7 +121,8 @@ test("a reader who stops mid-download closes it, with nothing in the log", async
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   const { res, state } = halfSent();
   const found = await storeAnswering(async () => res).get("files/six");
-  const reader = (found?.body as ByteStream).getReader();
+  if (!found) throw new Error("no file");
+  const reader = found.body.getReader();
   await reader.read();
   const waiting = reader.read();
   await reader.cancel();

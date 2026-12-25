@@ -322,7 +322,7 @@ describe("dropping files", () => {
     drag("dragOver", field, ["Files"]);
     expect(label()).toBeInTheDocument();
     fireEvent.pointerMove(field);
-    expect(label()).toBeNull();
+    await waitFor(() => expect(label()).toBeNull());
     drag("dragStart", title, image);
     fireEvent.pointerMove(field);
     drag("dragOver", field, image);
