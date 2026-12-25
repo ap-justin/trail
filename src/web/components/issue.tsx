@@ -37,9 +37,9 @@ import {
   typeLabel,
   waitingOnOf,
 } from "@/components/status";
+import { TagField } from "@/components/tag-field";
 import { KeyPill, KeyText, LabelChip } from "@/components/text";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
 import { stepStateOf, WorkflowStateLabel } from "@/components/workflow-state";
 import type {
   EntryView,
@@ -1279,11 +1279,13 @@ function Timeline({ item }: { item: WebItemView }) {
 }
 
 function CommentBox({
+  itemKey,
   viewer,
   onComment,
   pending,
   error,
 }: {
+  itemKey: string;
   viewer: { name: string };
   onComment: (body: string) => void;
   pending: boolean;
@@ -1312,10 +1314,11 @@ function CommentBox({
       <label htmlFor={fieldId} className="mb-1.5 font-medium">
         Comment
       </label>
-      <Textarea
+      <TagField
+        itemKey={itemKey}
         id={fieldId}
         value={body}
-        onChange={(event) => setBody(event.currentTarget.value)}
+        onValueChange={setBody}
         aria-describedby={errorId}
         aria-invalid={error ? true : undefined}
         className="min-h-21 resize-none text-sm"
@@ -1394,6 +1397,7 @@ export function IssueView(props: IssueViewProps) {
           <Timeline item={data} />
         </div>
         <CommentBox
+          itemKey={data.key}
           viewer={props.viewer}
           onComment={props.onComment}
           pending={props.commentPending}

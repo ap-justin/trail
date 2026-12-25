@@ -239,6 +239,17 @@
   }
 }
 
+/* The @ list opens as the menus do, from the field's edge, and closes with a shorter fade alone. */
+[data-slot="tag-list"] {
+  --tw-animation-duration: var(--duration-menu);
+  --tw-ease: ease-out;
+  --tw-enter-scale: 0.96;
+
+  &[data-closed] {
+    --tw-animation-duration: 80ms;
+  }
+}
+
 /*
  * The dialog opens at scale(0.98) over the scrim at 1024px and up; below, it is a
  * full-screen sheet that slides up. Reduced motion keeps the fade alone. Unlayered for

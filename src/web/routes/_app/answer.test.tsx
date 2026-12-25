@@ -13,11 +13,19 @@ import {
   renderApp,
   serveFeed,
   serveInProgress,
+  serveTags,
   serveWaitingOnYou,
   signedInAs,
 } from "@/test/app";
 import { FakeEventSource } from "@/test/event-source";
-import { alpha, commentEntry, issue, maya, trail } from "@/test/fixtures";
+import {
+  alpha,
+  commentEntry,
+  issue,
+  maya,
+  postedComment,
+  trail,
+} from "@/test/fixtures";
 import { server } from "@/test/server";
 
 const since = "2026-11-10T09:00:00.000Z";
@@ -63,10 +71,12 @@ function serveAnswer(reply: () => Response | Promise<Response>) {
 
 const posted = (body: string) =>
   HttpResponse.json(
-    commentEntry("answer", new Date().toISOString(), {
-      actor: maya,
-      comment: { id: "c-answer", body, sourceAuthor: null },
-    }),
+    postedComment(
+      commentEntry("answer", new Date().toISOString(), {
+        actor: maya,
+        comment: { id: "c-answer", body, sourceAuthor: null },
+      }),
+    ),
     { status: 201 },
   );
 
@@ -178,6 +188,25 @@ describe("answering from home", () => {
       ).not.toBeInTheDocument(),
     );
     await waitFor(() => expect(outcome("Answered TRL-1: Hold")).toHaveFocus());
+  });
+
+  test("an @ in an answer lists what its item can tag; Escape closes the list and leaves the box", async () => {
+    const user = await openHome(waiting("TRL-1", { choices: null }));
+    serveTags({ bots: [alpha] });
+    await user.click(
+      answersTo("TRL-1").getByRole("button", { name: "Answer TRL-1" }),
+    );
+    const box = answersTo("TRL-1").getByRole("textbox", {
+      name: "Your answer to TRL-1",
+    });
+    await user.type(box, "Ask @al");
+    expect(
+      await screen.findByRole("option", { name: "Alpha, bot" }),
+    ).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(box).toHaveFocus();
+    expect(box).toHaveValue("Ask @al");
   });
 
   test("a written answer goes out by keyboard alone", async () => {

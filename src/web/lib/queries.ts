@@ -52,6 +52,8 @@ export const keys = {
   projectStatusUpdates: (slug: string) =>
     ["project", slug, "status-updates"] as const,
   issue: (key: string) => ["issue", key] as const,
+  tagBots: (key: string) => ["tag-bots", key] as const,
+  tagItems: (key: string, typed: string) => ["tag-items", key, typed] as const,
   feed: (filter: FeedFilter) => ["feed", filter] as const,
   workingNow: ["working-now"] as const,
   waitingOnYou: ["waiting-on-you"] as const,

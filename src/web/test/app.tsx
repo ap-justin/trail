@@ -9,6 +9,8 @@ import type {
   WebBotListView,
   WebBotRowView,
   WebSinceLastVisitView,
+  WebTagBotsView,
+  WebTagItemsView,
   WebWaitingOnYouView,
   WebWorkingNowView,
 } from "@/lib/api-types";
@@ -88,6 +90,7 @@ export function signedInAs(state: MeView["state"]) {
   serveSinceLastVisit();
   serveBots();
   serveServerInvites();
+  serveTags();
   server.use(http.get("/api/web/me", () => HttpResponse.json(meView(state))));
 }
 
@@ -108,6 +111,22 @@ export function serveServerInvites(invites: ServerInviteView[] = []) {
   server.use(
     http.get("/api/web/bot-access/invites", () =>
       HttpResponse.json({ invites }),
+    ),
+  );
+}
+
+/** Answers what the @ list of any item's fields reads with `bots` and `items`, none by default. */
+export function serveTags({
+  bots = [],
+  productKeys = [],
+  items = [],
+}: Partial<WebTagBotsView & WebTagItemsView> = {}) {
+  server.use(
+    http.get("/api/web/items/:key/tags/bots", () =>
+      HttpResponse.json({ bots, productKeys } satisfies WebTagBotsView),
+    ),
+    http.get("/api/web/items/:key/tags/items", () =>
+      HttpResponse.json({ items } satisfies WebTagItemsView),
     ),
   );
 }
