@@ -21,6 +21,13 @@ const download = {
 test.each([
   ["PNG", pngClaiming(1200, 750), "image/png", 1200, 750],
   ["JPEG", jpegClaiming(640, 480), "image/jpeg", 640, 480],
+  [
+    "a phone's 50 megapixel JPEG",
+    jpegClaiming(8160, 6144),
+    "image/jpeg",
+    8160,
+    6144,
+  ],
   ["GIF", gifClaiming(320, 200), "image/gif", 320, 200],
   ["WebP", webpClaiming("VP8X", 900, 600), "image/webp", 900, 600],
   [
@@ -57,6 +64,7 @@ test.each([
   ["a GIF cut off before its size", text("GIF89a")],
   ["a PNG that gives no size", PNG],
   ["a PNG of no width", pngClaiming(0, 10)],
+  ["a small PNG that opens to 256 million pixels", pngClaiming(16_000, 16_000)],
   ["nothing", new Uint8Array()],
 ])("%s only downloads", (_, bytes) => {
   expect(detect(bytes)).toEqual(download);

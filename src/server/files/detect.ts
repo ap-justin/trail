@@ -8,6 +8,13 @@ import { declaredDimensions, sniffImageType } from "../service/photos.js";
  */
 export const DETECT_BYTES = 256 * 1024;
 
+/**
+ * The most pixels a page shows. Each takes 4 bytes in every reader's browser,
+ * however small the file is: this many is about 256 MB, and more than a
+ * phone's largest usual photo has.
+ */
+const SHOWN_MAX_PIXELS = 64_000_000;
+
 export type Detected = {
   type: FileType;
   width: number | null;
@@ -26,8 +33,8 @@ const isGif = (bytes: Uint8Array) =>
 /**
  * What a file is, by its leading bytes alone: an image of one of the four
  * kinds a page shows, with the width and height it is shown at, or a
- * download. An image whose header gives no size is a download too, so a page
- * always knows how much room an image takes.
+ * download. An image whose header gives no size, or more pixels than a page
+ * shows, is a download too.
  */
 export function detect(head: Uint8Array): Detected {
   if (isGif(head)) {
@@ -45,7 +52,9 @@ export function detect(head: Uint8Array): Detected {
 }
 
 const shown = (type: FileType, width: number, height: number): Detected =>
-  width > 0 && height > 0 ? { type, width, height } : DOWNLOAD;
+  width > 0 && height > 0 && width * height <= SHOWN_MAX_PIXELS
+    ? { type, width, height }
+    : DOWNLOAD;
 
 /**
  * Whether a JPEG's Exif orientation turns it a quarter, as a phone held
