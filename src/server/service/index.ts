@@ -17,6 +17,7 @@ import {
 } from "drizzle-orm";
 import type { z } from "zod";
 import type { BotAccessScopeInput } from "../../shared/schemas.js";
+import { foldAscii } from "../../shared/tags.js";
 import type { Db } from "../db/client.js";
 import { newId } from "../db/id.js";
 import type { ActorKind, ApiKeyAction, ProductKind } from "../db/schema.js";
@@ -126,7 +127,6 @@ import type { Tx } from "./tx.js";
 import {
   checkParkedUntil,
   completedAtOf,
-  foldAscii,
   ITEM_NOTES_MAX,
   isClosed,
   type Link,

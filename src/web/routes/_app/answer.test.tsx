@@ -8,16 +8,28 @@ import {
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { describe, expect, onTestFinished, test } from "vitest";
-import type { WebItemView, WebWaitingOnYouView } from "@/lib/api-types";
+import type {
+  WebItemView,
+  WebMentionsView,
+  WebWaitingOnYouView,
+} from "@/lib/api-types";
 import {
   renderApp,
   serveFeed,
   serveInProgress,
+  serveTags,
   serveWaitingOnYou,
   signedInAs,
 } from "@/test/app";
 import { FakeEventSource } from "@/test/event-source";
-import { alpha, commentEntry, issue, maya, trail } from "@/test/fixtures";
+import {
+  alpha,
+  commentEntry,
+  issue,
+  maya,
+  postedComment,
+  trail,
+} from "@/test/fixtures";
 import { server } from "@/test/server";
 
 const since = "2026-11-10T09:00:00.000Z";
@@ -61,12 +73,15 @@ function serveAnswer(reply: () => Response | Promise<Response>) {
   return sent;
 }
 
-const posted = (body: string) =>
+const posted = (body: string, mentions: Partial<WebMentionsView> = {}) =>
   HttpResponse.json(
-    commentEntry("answer", new Date().toISOString(), {
-      actor: maya,
-      comment: { id: "c-answer", body, sourceAuthor: null },
-    }),
+    postedComment(
+      commentEntry("answer", new Date().toISOString(), {
+        actor: maya,
+        comment: { id: "c-answer", body, sourceAuthor: null },
+      }),
+      mentions,
+    ),
     { status: 201 },
   );
 
@@ -178,6 +193,25 @@ describe("answering from home", () => {
       ).not.toBeInTheDocument(),
     );
     await waitFor(() => expect(outcome("Answered TRL-1: Hold")).toHaveFocus());
+  });
+
+  test("an @ in an answer lists what its item can tag; Escape closes the list and leaves the box", async () => {
+    const user = await openHome(waiting("TRL-1", { choices: null }));
+    serveTags({ bots: [alpha] });
+    await user.click(
+      answersTo("TRL-1").getByRole("button", { name: "Answer TRL-1" }),
+    );
+    const box = answersTo("TRL-1").getByRole("textbox", {
+      name: "Your answer to TRL-1",
+    });
+    await user.type(box, "Ask @al");
+    expect(
+      await screen.findByRole("option", { name: "Alpha, bot" }),
+    ).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(box).toHaveFocus();
+    expect(box).toHaveValue("Ask @al");
   });
 
   test("a written answer goes out by keyboard alone", async () => {
@@ -721,6 +755,62 @@ describe("answering on the item page", () => {
     await waitFor(() => expect(outcome("Answered TRL-14: Hold")).toBeDefined());
     expect(callout).not.toBeInTheDocument();
     expect(screen.getAllByText("Hold")).toHaveLength(1);
+  });
+
+  test("a posted answer's tags and those already on the page are links before the item is read again", async () => {
+    // the owner, for whom a bot's tag is a link too
+    signedInAs("owner");
+    serveItem(
+      asking({
+        timeline: [
+          commentEntry("t1", since, {
+            comment: {
+              id: "c1",
+              body: "After TRL-8, @Alpha.",
+              sourceAuthor: null,
+            },
+          }),
+        ],
+        mentions: {
+          bots: [{ name: "Alpha", id: "a-alpha" }],
+          items: [
+            {
+              ref: "TRL-8",
+              key: "TRL-8",
+              title: "Roles",
+              type: "issue",
+              status: "open",
+            },
+          ],
+        },
+      }),
+    );
+    renderApp("/products/TRL/14");
+    const user = userEvent.setup();
+    await screen.findByRole("region", { name: "Waiting on Maya" });
+    serveAnswer(() => {
+      holdReads("/api/web/items/TRL-14");
+      return posted("@Beta has TRL-9 now", {
+        bots: [{ name: "Beta", id: "a-beta" }],
+        items: [
+          {
+            ref: "TRL-9",
+            key: "TRL-9",
+            title: "Invites",
+            type: "issue",
+            status: "done",
+          },
+        ],
+      });
+    });
+    await write(user, "TRL-14", "@Beta has TRL-9 now");
+    await sendWritten(user, "TRL-14");
+    expect(
+      await screen.findByRole("link", { name: "TRL-9, Done, Invites" }),
+    ).toBeInTheDocument();
+    for (const name of ["@Beta", "TRL-8, Open, Roles", "@Alpha"]) {
+      expect(screen.getByRole("link", { name })).toBeInTheDocument();
+    }
   });
 
   test("someone it isn't waiting on reads the ask with nothing to press", async () => {

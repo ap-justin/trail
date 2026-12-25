@@ -10,7 +10,6 @@ import {
   sql,
 } from "drizzle-orm";
 import {
-  entrySchema,
   errorSchema,
   type WebActorView,
   type WebItemCountsView,
@@ -24,6 +23,7 @@ import {
   webCommentCreateSchema,
   webIssueCreateSchema,
   webItemSchema,
+  webPostedCommentSchema,
 } from "../../shared/schemas.js";
 import { jsonBody, jsonContent } from "../api/routes.js";
 import { toLink } from "../api/serialize.js";
@@ -57,6 +57,7 @@ import {
 } from "../service/workflow.js";
 import { timelineOf, waitOf } from "./entries.js";
 import { createWebRouter, type Member } from "./env.js";
+import { mentionsIn } from "./mentions.js";
 import { actingAs, actorsById, visibleIds, visibleProduct } from "./visible.js";
 import { namesOf } from "./waiting-on.js";
 
@@ -89,7 +90,10 @@ const createComment = createRoute({
   path: "/items/{key}/comments",
   request: { params: keyParam, body: jsonBody(webCommentCreateSchema) },
   responses: {
-    201: jsonContent(entrySchema, "The comment, as a timeline entry"),
+    201: jsonContent(
+      webPostedCommentSchema,
+      "The comment, as a timeline entry, and what it names",
+    ),
     404: jsonContent(errorSchema, "No such item"),
   },
 });
@@ -100,8 +104,8 @@ const answerAsk = createRoute({
   request: { params: keyParam, body: jsonBody(webAnswerCreateSchema) },
   responses: {
     201: jsonContent(
-      entrySchema,
-      "The answer, as the comment it left; the item no longer waits",
+      webPostedCommentSchema,
+      "The answer, as the comment it left, and what it names; the item no longer waits",
     ),
     403: jsonContent(errorSchema, "The item waits on someone else"),
     404: jsonContent(errorSchema, "No such item"),
@@ -159,7 +163,7 @@ export function visibleItem(db: Db, member: Member, ref: string) {
 const nameOf = (actorOf: (id: string) => WebActorView, id: string | null) =>
   id === null ? null : { name: actorOf(id).name };
 
-/** The item `visibleItem` found, for display, with its projects, dependencies, timeline and pull request states. */
+/** The item `visibleItem` found, for display, with its projects, dependencies, timeline, pull request states and what its texts name. */
 export function itemView(
   db: Db,
   service: Service,
@@ -194,6 +198,12 @@ export function itemView(
       row.type === "note" ? [] : [row.id],
       amongProducts(issue.productId, visibleIds(member)),
     ).get(row.id) ?? noDependencies();
+  const timeline = timelineOf(
+    db,
+    row,
+    { key, title: row.title, type: row.type, ...waitOf(row) },
+    productRef,
+  );
   return {
     key,
     type: row.type,
@@ -247,12 +257,11 @@ export function itemView(
       ITEM_NOTES_MAX,
     ),
     notesCount: notesCountAbout(db, member, row.id),
-    timeline: timelineOf(
-      db,
-      row,
-      { key, title: row.title, type: row.type, ...waitOf(row) },
-      productRef,
-    ),
+    timeline,
+    mentions: mentionsIn(db, member, [
+      row.description,
+      ...timeline.flatMap((e) => (e.kind === "comment" ? e.comment.body : [])),
+    ]),
   };
 }
 
@@ -441,7 +450,7 @@ export function waitingOnOptions(
   );
 }
 
-/** The comment `created` on the item, as its timeline entry. */
+/** The comment `created` on the item, as its timeline entry, with what it names. */
 const commentEntry = (
   db: Db,
   member: Member,
@@ -462,6 +471,7 @@ const commentEntry = (
   project: null,
   item: { key, title: row.title, type: row.type, ...waitOf(row) },
   comment: { id: created.id, body: created.body, sourceAuthor: null },
+  mentions: mentionsIn(db, member, [created.body]),
 });
 
 export function itemRoutes(db: Db, service: Service) {

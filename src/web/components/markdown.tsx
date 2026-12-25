@@ -1,5 +1,14 @@
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { BotTag, ItemTag } from "@/components/text-tags";
+import type { WebMentionsView } from "@/lib/api-types";
+import {
+  type BotTagView,
+  botTagElement,
+  type ItemTagView,
+  itemTagElement,
+  rehypeTags,
+} from "@/lib/text-tags";
 import { cn } from "@/lib/utils";
 
 const safeScheme = /^(?:https?|mailto):/i;
@@ -18,7 +27,16 @@ const subHeading: Components["h2"] = ({ node: _node, ...props }) => (
   <h4 {...props} />
 );
 
+// the elements `rehypeTags` puts in the tree, which no HTML element's props describe
+const tagComponents = {
+  [botTagElement]: ({ bot }: { bot: BotTagView }) => <BotTag bot={bot} />,
+  [itemTagElement]: ({ item }: { item: ItemTagView }) => (
+    <ItemTag item={item} />
+  ),
+};
+
 const components: Components = {
+  ...tagComponents,
   h1: sectionHeading,
   h2: subHeading,
   h3: subHeading,
@@ -45,12 +63,19 @@ const components: Components = {
 /**
  * Bot- and person-written Markdown (GFM). Raw HTML renders as the literal text it is,
  * never as elements, and images are not rendered: the CSP allows same-origin images only.
+ * With `tags`, the bots and items the text names outside code and links show as tags.
  */
 export function Markdown({
   children,
+  tags,
   className,
 }: {
   children: string;
+  tags?: {
+    mentions: WebMentionsView;
+    /** The key of the item the text belongs to, whose title the page already shows. */
+    ownKey: string;
+  };
   className?: string;
 }) {
   return (
@@ -68,6 +93,7 @@ export function Markdown({
     >
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
+        rehypePlugins={tags && [[rehypeTags, { source: children, ...tags }]]}
         disallowedElements={["img"]}
         urlTransform={urlTransform}
         components={components}

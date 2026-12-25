@@ -1,3 +1,4 @@
+import { foldAscii } from "../../shared/tags.js";
 import {
   type IssueStatus,
   issueStatuses,
@@ -368,9 +369,6 @@ export function validEstimate(
 export function optionalRef(ref: string | null | undefined): string | null {
   return ref == null ? null : nonBlank(ref, "externalRef");
 }
-
-export const foldAscii = (text: string) =>
-  text.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
 /**
  * A label name as the labels unique index compares it: SQLite's nocase folds

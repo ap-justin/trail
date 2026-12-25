@@ -1,7 +1,6 @@
 import type {
   BotAccessApproveRequest,
   BotAccessOwnerRequestView,
-  EntryView,
   FeedView,
   MeView,
   PeopleView,
@@ -15,6 +14,7 @@ import type {
   WebItemRowView,
   WebItemType,
   WebItemView,
+  WebPostedCommentView,
   WebProductDetailView,
   WebProductListView,
   WebProjectDetailView,
@@ -22,6 +22,8 @@ import type {
   WebProjectPageView,
   WebSinceLastVisitView,
   WebStatusUpdatePageView,
+  WebTagBotsView,
+  WebTagItemsView,
   WebWaitingOnYouView,
   WebWorkingNowView,
 } from "@/lib/api-types";
@@ -183,14 +185,22 @@ export const api = {
     description: string;
   }) => request<WebItemView>(web("/issues"), json("POST", issue)),
   comment: (issueKey: string, body: string) =>
-    request<EntryView>(
+    request<WebPostedCommentView>(
       web(`/items/${seg(issueKey)}/comments`),
       json("POST", { body }),
     ),
   answer: (issueKey: string, answer: WebAnswerCreate) =>
-    request<EntryView>(
+    request<WebPostedCommentView>(
       web(`/items/${seg(issueKey)}/answer`),
       json("POST", answer),
+    ),
+  /** The bots a comment on the item can tag, and the product keys an item's key can start with. */
+  tagBots: (issueKey: string) =>
+    request<WebTagBotsView>(web(`/items/${seg(issueKey)}/tags/bots`)),
+  /** The items `q`, what was typed after the @, finds. */
+  tagItems: (issueKey: string, q: string) =>
+    request<WebTagItemsView>(
+      web(`/items/${seg(issueKey)}/tags/items${query({ q })}`),
     ),
   botAccess: (id: string, signal: AbortSignal) =>
     request<BotAccessOwnerRequestView>(accessRequest(id), { signal }),

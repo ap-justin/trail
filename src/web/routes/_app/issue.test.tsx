@@ -1,10 +1,19 @@
+import { onlineManager } from "@tanstack/react-query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { describe, expect, test } from "vitest";
-import type { EntryView, WebItemView } from "@/lib/api-types";
-import { notFound, renderApp, signedInAs } from "@/test/app";
-import { issue, issueList, maya, product, trail } from "@/test/fixtures";
+import { afterEach, describe, expect, test } from "vitest";
+import type { EntryView, WebItemLinkView, WebItemView } from "@/lib/api-types";
+import { notFound, renderApp, serveTags, signedInAs } from "@/test/app";
+import {
+  commentEntry,
+  issue,
+  issueList,
+  maya,
+  postedComment,
+  product,
+  trail,
+} from "@/test/fixtures";
 import { server } from "@/test/server";
 
 function serveIssue() {
@@ -12,6 +21,13 @@ function serveIssue() {
     http.get("/api/web/items/TRL-14", () => HttpResponse.json(issue())),
   );
 }
+
+const invites: WebItemLinkView = {
+  key: "TRL-9",
+  title: "Invites",
+  type: "issue",
+  status: "done",
+};
 
 describe("issue page shell", () => {
   test("links back to its product and marks that product's row as where it sits", async () => {
@@ -199,9 +215,30 @@ describe("filing an issue", () => {
 });
 
 describe("commenting", () => {
-  test("Comment is held while empty; a posted comment appends to the timeline as the human", async () => {
-    signedInAs("member");
-    serveIssue();
+  test("Comment is held while empty; a posted comment appends to the timeline as the human, its tags and those before it drawn", async () => {
+    // the owner, for whom a bot's tag is a link too
+    signedInAs("owner");
+    const before = commentEntry("t1", "2026-11-10T12:00:00.000Z", {
+      comment: { id: "c1", body: "After TRL-8, @Alpha.", sourceAuthor: null },
+    });
+    const shown = issue({
+      timeline: [before],
+      mentions: {
+        bots: [{ name: "Alpha", id: "a-alpha" }],
+        items: [
+          {
+            ref: "TRL-8",
+            key: "TRL-8",
+            title: "Roles",
+            type: "issue",
+            status: "open",
+          },
+        ],
+      },
+    });
+    server.use(
+      http.get("/api/web/items/TRL-14", () => HttpResponse.json(shown)),
+    );
     const sent: unknown[] = [];
     server.use(
       http.post("/api/web/items/TRL-14/comments", async ({ request }) => {
@@ -222,9 +259,23 @@ describe("commenting", () => {
             waitingSince: null,
             choices: null,
           },
-          comment: { id: "c9", body: "Ship it.", sourceAuthor: null },
+          comment: {
+            id: "c9",
+            body: "Ship TRL-9, @Beta.",
+            sourceAuthor: null,
+          },
         };
-        return HttpResponse.json(entry, { status: 201 });
+        // no later read of the item is answered: the links come from the reply
+        server.use(
+          http.get("/api/web/items/TRL-14", () => new Promise<never>(() => {})),
+        );
+        return HttpResponse.json(
+          postedComment(entry, {
+            bots: [{ name: "Beta", id: "a-beta" }],
+            items: [{ ref: invites.key, ...invites }],
+          }),
+          { status: 201 },
+        );
       }),
     );
     renderApp("/products/TRL/14");
@@ -232,11 +283,17 @@ describe("commenting", () => {
     expect(button).toHaveAttribute("aria-disabled", "true");
     await userEvent.type(
       screen.getByRole("textbox", { name: "Comment" }),
-      "Ship it.",
+      "Ship TRL-9, @Beta.",
     );
     await userEvent.click(button);
-    expect(await screen.findAllByText("Ship it.")).not.toHaveLength(0);
-    expect(sent).toEqual([{ body: "Ship it." }]);
+    // what it names reads as a link at once
+    expect(
+      await screen.findByRole("link", { name: "TRL-9, Done, Invites" }),
+    ).toBeInTheDocument();
+    for (const name of ["@Beta", "TRL-8, Open, Roles", "@Alpha"]) {
+      expect(screen.getByRole("link", { name })).toBeInTheDocument();
+    }
+    expect(sent).toEqual([{ body: "Ship TRL-9, @Beta." }]);
     await waitFor(() =>
       expect(screen.getByRole("textbox", { name: "Comment" })).toHaveValue(""),
     );
@@ -277,7 +334,7 @@ describe("commenting", () => {
           },
           comment: { id: "c9", body: "Ship it.", sourceAuthor: null },
         };
-        return HttpResponse.json(entry, { status: 201 });
+        return HttpResponse.json(postedComment(entry), { status: 201 });
       }),
     );
     const { router, queryClient } = renderApp("/products/TRL/14");
@@ -327,5 +384,66 @@ describe("commenting", () => {
     await userEvent.click(screen.getByRole("button", { name: "Comment" }));
     expect(await screen.findByText("Comment is too long")).toBeInTheDocument();
     expect(box).toHaveValue("Hello");
+  });
+});
+
+describe("tags", () => {
+  afterEach(() => onlineManager.setOnline(true));
+
+  test("a key in the description reads as a link, and an @ in the comment box lists what is served for what was typed, Enter putting its key in", async () => {
+    signedInAs("member");
+    const shown = issue({
+      description: "See TRL-9",
+      timeline: [],
+      mentions: { bots: [], items: [{ ref: invites.key, ...invites }] },
+    });
+    server.use(
+      http.get("/api/web/items/TRL-14", () => HttpResponse.json(shown)),
+      http.get("/api/web/items/TRL-14/tags/items", ({ request }) =>
+        HttpResponse.json({
+          items:
+            new URL(request.url).searchParams.get("q") === "inv"
+              ? [invites]
+              : [],
+        }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderApp("/products/TRL/14");
+    expect(
+      await screen.findByRole("link", { name: "TRL-9, Done, Invites" }),
+    ).toBeInTheDocument();
+    const box = screen.getByRole("textbox", { name: "Comment" });
+    await user.type(box, "@inv");
+    expect(
+      await screen.findByRole("option", { name: "TRL-9, Done, Invites" }),
+    ).toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    expect(box).toHaveValue("TRL-9 ");
+  });
+
+  test("offline the @ list says it couldn't search, and trying again once online lists the item", async () => {
+    signedInAs("member");
+    serveIssue();
+    const user = userEvent.setup();
+    renderApp("/products/TRL/14");
+    const box = await screen.findByRole("textbox", { name: "Comment" });
+
+    onlineManager.setOnline(false);
+    server.use(
+      http.get("/api/web/items/TRL-14/tags/items", () => HttpResponse.error()),
+    );
+    await user.type(box, "@");
+    // the screen reader's region comes to say the same words
+    expect(
+      await screen.findByText("Couldn't search", { ignore: ".sr-only" }),
+    ).toBeInTheDocument();
+
+    onlineManager.setOnline(true);
+    serveTags({ items: [invites] });
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(
+      await screen.findByRole("option", { name: "TRL-9, Done, Invites" }),
+    ).toBeInTheDocument();
   });
 });

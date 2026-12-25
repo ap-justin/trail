@@ -37,9 +37,9 @@ import {
   typeLabel,
   waitingOnOf,
 } from "@/components/status";
+import { TagField } from "@/components/tag-field";
 import { KeyPill, KeyText, LabelChip } from "@/components/text";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
 import { stepStateOf, WorkflowStateLabel } from "@/components/workflow-state";
 import type {
   EntryView,
@@ -972,7 +972,19 @@ const fullLines = 5;
 
 type CommentEntry = Extract<EntryView, { kind: "comment" }>;
 
-function Comment({ entry }: { entry: CommentEntry }) {
+/** What a text on the item's page can name, for `Markdown`. */
+const tagsOf = (item: WebItemView) => ({
+  mentions: item.mentions,
+  ownKey: item.key,
+});
+
+function Comment({
+  entry,
+  tags,
+}: {
+  entry: CommentEntry;
+  tags: ReturnType<typeof tagsOf>;
+}) {
   const bodyId = useId();
   const contentRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -1058,7 +1070,7 @@ function Comment({ entry }: { entry: CommentEntry }) {
       >
         {/* measured unclamped, so opening and closing never changes the count */}
         <div ref={contentRef}>
-          <Markdown>{entry.comment.body}</Markdown>
+          <Markdown tags={tags}>{entry.comment.body}</Markdown>
         </div>
       </div>
       {long && (
@@ -1147,10 +1159,12 @@ const isComment = (entry: EntryView): entry is CommentEntry =>
 function EntryGroupItem({
   group,
   current,
+  tags,
   className,
 }: {
   group: EntryGroup;
   current: EntryView | undefined;
+  tags: ReturnType<typeof tagsOf>;
   className?: string;
 }) {
   const { parts, named } = group;
@@ -1219,7 +1233,7 @@ function EntryGroupItem({
         const id = alone ? undefined : entry.id;
         return isComment(entry) ? (
           <div key={entry.id} data-entry-id={id} className={place}>
-            <Comment entry={entry} />
+            <Comment entry={entry} tags={tags} />
           </div>
         ) : (
           <p
@@ -1255,6 +1269,7 @@ function Timeline({ item }: { item: WebItemView }) {
             key={group.parts[0].id}
             group={group}
             current={current}
+            tags={tagsOf(item)}
             className={above && (onlyChanges ? "mt-3" : "mt-6")}
           />
         );
@@ -1264,11 +1279,13 @@ function Timeline({ item }: { item: WebItemView }) {
 }
 
 function CommentBox({
+  itemKey,
   viewer,
   onComment,
   pending,
   error,
 }: {
+  itemKey: string;
   viewer: { name: string };
   onComment: (body: string) => void;
   pending: boolean;
@@ -1297,10 +1314,11 @@ function CommentBox({
       <label htmlFor={fieldId} className="mb-1.5 font-medium">
         Comment
       </label>
-      <Textarea
+      <TagField
+        itemKey={itemKey}
         id={fieldId}
         value={body}
-        onChange={(event) => setBody(event.currentTarget.value)}
+        onValueChange={setBody}
         aria-describedby={errorId}
         aria-invalid={error ? true : undefined}
         className="min-h-21 resize-none text-sm"
@@ -1356,7 +1374,7 @@ export function IssueView(props: IssueViewProps) {
       <Result issue={data} />
       <ParkedCallout issue={data} />
       {data.description.trim() !== "" && (
-        <Markdown className="px-4 py-3.5 lg:mt-4 lg:p-0">
+        <Markdown tags={tagsOf(data)} className="px-4 py-3.5 lg:mt-4 lg:p-0">
           {data.description}
         </Markdown>
       )}
@@ -1379,6 +1397,7 @@ export function IssueView(props: IssueViewProps) {
           <Timeline item={data} />
         </div>
         <CommentBox
+          itemKey={data.key}
           viewer={props.viewer}
           onComment={props.onComment}
           pending={props.commentPending}

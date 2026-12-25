@@ -7,8 +7,8 @@ import {
   useRef,
 } from "react";
 import { flushSync } from "react-dom";
+import { TagField } from "@/components/tag-field";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
 import {
   type Answer,
   type Answers,
@@ -142,14 +142,13 @@ export function AnswerAsk({
           <label htmlFor={fieldId} className="sr-only">
             Your answer to {item.key}
           </label>
-          <Textarea
+          <TagField
+            itemKey={item.key}
             ref={fieldRef}
             id={fieldId}
             value={body}
             readOnly={pending}
-            onChange={(event) =>
-              answers.onDraft(item, { body: event.currentTarget.value })
-            }
+            onValueChange={(text) => answers.onDraft(item, { body: text })}
             aria-describedby={errorAtField ? errorId : undefined}
             aria-invalid={errorAtField || undefined}
             className="min-h-16 resize-none bg-background text-sm"

@@ -2,10 +2,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { ApiError, api } from "@/lib/api";
 import type {
-  EntryView,
   WebItemView,
+  WebPostedCommentView,
   WebWaitingOnYouView,
 } from "@/lib/api-types";
+import { withPosted } from "@/lib/posted-comment";
 import { keys } from "@/lib/queries";
 import { useKeyedAction } from "@/lib/use-action";
 
@@ -115,19 +116,16 @@ function without(
 
 const answered = (
   item: WebItemView | undefined,
-  entry: EntryView,
+  posted: WebPostedCommentView,
 ): WebItemView | undefined =>
   item && {
-    ...item,
+    ...withPosted(item, posted),
     waitingOn: null,
     ask: null,
     choices: null,
     waitingSince: null,
     waitingSetBy: null,
     waitingOnYou: false,
-    timeline: item.timeline.some((e) => e.id === entry.id)
-      ? item.timeline
-      : [...item.timeline, entry],
   };
 
 /**
@@ -201,7 +199,7 @@ export function useAnswerAsk(): Answers {
       }
     },
     (sent) => sent.key,
-    async (entry, sent) => {
+    async (posted, sent) => {
       // a read asked before the answer posted would put the ask back
       await Promise.all([
         queryClient.cancelQueries({ queryKey: keys.waitingOnYou }),
@@ -211,7 +209,7 @@ export function useAnswerAsk(): Answers {
         without(sent.key, view),
       );
       queryClient.setQueryData<WebItemView>(keys.issue(sent.key), (item) =>
-        answered(item, entry),
+        answered(item, posted),
       );
       setSettled({ sent, result: "posted" });
       setDrafts((current) => {

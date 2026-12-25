@@ -11,6 +11,8 @@ import type {
   WebItemRefView,
   WebItemRowView,
   WebItemView,
+  WebMentionsView,
+  WebPostedCommentView,
   WebProductDetailView,
   WebProductView,
   WebProjectDetailView,
@@ -78,6 +80,15 @@ export function commentEntry(
     ...overrides,
   };
 }
+
+/** A comment entry as the answer to posting it, naming `mentions`, by default nothing. */
+export const postedComment = (
+  entry: EntryView,
+  mentions: Partial<WebMentionsView> = {},
+): WebPostedCommentView => ({
+  ...entry,
+  mentions: { bots: [], items: [], ...mentions },
+});
 
 export function statusEntry(
   id: string,
@@ -297,6 +308,7 @@ export function issue(overrides: Partial<WebItemView> = {}): WebItemView {
     blockedBy: [],
     blocks: [],
     hiddenBlockers: 0,
+    mentions: { bots: [], items: [] },
     about: [],
     notes: [],
     notesCount: { current: 0, archived: 0 },

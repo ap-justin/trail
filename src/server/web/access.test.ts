@@ -116,6 +116,16 @@ const matrix: [string, Call, Record<Viewer, number>][] = [
     { method: "GET", path: () => `/items/${issueKey}` },
     members(200, 200, 404),
   ],
+  [
+    "GET /items/:key/tags/bots",
+    { method: "GET", path: () => `/items/${issueKey}/tags/bots` },
+    members(200, 200, 404),
+  ],
+  [
+    "GET /items/:key/tags/items",
+    { method: "GET", path: () => `/items/${issueKey}/tags/items?q=target` },
+    members(200, 200, 404),
+  ],
   ["GET /feed", { method: "GET", path: () => "/feed" }, members(200, 200, 200)],
   [
     "GET /feed?product=",
@@ -267,6 +277,8 @@ const keyed: [string, string, (k: string) => unknown][] = [
   ["GET", "/products/{K}/items", () => undefined],
   ["GET", "/products/{K}/status-updates", () => undefined],
   ["GET", "/items/{K}-1", () => undefined],
+  ["GET", "/items/{K}-1/tags/bots", () => undefined],
+  ["GET", "/items/{K}-1/tags/items?q={K}-1", () => undefined],
   ["GET", "/feed?product={K}", () => undefined],
   ["GET", "/events?product={K}", () => undefined],
   ["POST", "/issues", (k) => ({ product: k, title: "t" })],
