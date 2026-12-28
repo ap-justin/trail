@@ -579,17 +579,19 @@ export function BotView({
 }) {
   const retry = useRetry(status, onRetry);
   if (status === "not_found") return <NotFoundPanel />;
+  if (status === "error") {
+    return (
+      <ErrorState
+        title="Couldn't load this bot"
+        description="Check your connection, then try again."
+        onRetry={retry}
+      />
+    );
+  }
   return (
     <div className="w-full px-4 pt-5 pb-6 lg:p-6">
       <div className="mx-auto max-w-220">
         {status === "loading" && <BotSkeleton />}
-        {status === "error" && (
-          <ErrorState
-            title="Couldn't load this bot"
-            description="Check your connection, then try again."
-            onRetry={retry}
-          />
-        )}
         {page && (
           <>
             <BotHeader bot={page.bot} lastActiveAt={page.lastActiveAt} />

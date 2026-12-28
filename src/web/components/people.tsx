@@ -59,7 +59,7 @@ export type PeopleViewProps = {
   onRemove: (id: string) => void;
   /** One entry per row with a save or remove in flight or just failed, matched by id. */
   rowMutations: RowMutation[];
-  /** The People pages' tabs, above the invite form. */
+  /** The People pages' tabs, above the list. */
   tabs?: ReactNode;
 };
 
@@ -296,7 +296,7 @@ function InviteForm({
       aria-labelledby={ids.heading}
       className="flex flex-col gap-1.5"
     >
-      <h2 id={ids.heading} className="sr-only">
+      <h2 id={ids.heading} className="mb-1.5 text-base font-semibold">
         Invite someone
       </h2>
       {/* at lg labels over one row of controls; below, each label over its own control */}
@@ -608,8 +608,8 @@ function PersonRow({
 }
 
 /**
- * The owner's People page: invite by GitHub username or email with the products they may see,
- * then everyone with access. The owner's row has no actions.
+ * The owner's People page: everyone with access, then the form that invites one more by GitHub
+ * username or email with the products they may see. The owner's row has no actions.
  */
 export function PeopleView(props: PeopleViewProps) {
   const listHeading = useId();
@@ -637,27 +637,15 @@ export function PeopleView(props: PeopleViewProps) {
     <div className="w-full pt-3 lg:px-6 lg:py-6">
       <div className="mx-auto flex max-w-220 flex-col gap-6">
         {props.tabs}
-        <div className="px-4 lg:px-0">
-          <InviteForm
-            products={props.products}
-            onInvite={props.onInvite}
-            pending={props.invitePending}
-            error={props.inviteError}
-          />
-        </div>
         <section aria-labelledby={listHeading}>
+          {/* for screen readers alone: the tab above says it, with the count */}
           <h2
             id={listHeading}
             ref={headingRef}
             tabIndex={-1}
-            className="mb-1 text-base font-semibold outline-none max-lg:px-4"
+            className="sr-only"
           >
             People
-            {props.status === "ready" && (
-              <span className="ml-1 font-normal text-muted-foreground">
-                {props.people.length}
-              </span>
-            )}
           </h2>
           {props.status === "loading" && (
             <ListSkeleton className="px-4 lg:px-0" />
@@ -688,6 +676,14 @@ export function PeopleView(props: PeopleViewProps) {
             </ul>
           )}
         </section>
+        <div className="px-4 lg:px-0">
+          <InviteForm
+            products={props.products}
+            onInvite={props.onInvite}
+            pending={props.invitePending}
+            error={props.inviteError}
+          />
+        </div>
       </div>
     </div>
   );

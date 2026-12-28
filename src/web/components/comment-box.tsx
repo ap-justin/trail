@@ -294,17 +294,16 @@ export function CommentBox({
       <p id={errorId} role="status" className="mt-1 text-xs text-destructive">
         {shownError}
       </p>
-      {/* below lg the reason runs on in the same sentence and the button takes its own row */}
+      {/* below lg the reason and the button each take a row of their own */}
       <div className="mt-1 text-muted-foreground lg:flex lg:flex-wrap lg:items-center lg:gap-x-2.5 lg:gap-y-2">
-        <p className="min-w-0 flex-1 max-lg:inline">
+        <p className="min-w-0 flex-1">
           Commenting as{" "}
           <span className="wrap-anywhere font-medium text-foreground">
             {viewer.name}
           </span>
-          . Markdown works.
         </p>{" "}
         {reason && (
-          <p id={reasonId} className="max-lg:inline lg:text-xs">
+          <p id={reasonId} className="max-lg:mt-1 lg:text-xs">
             {reason}
           </p>
         )}

@@ -93,6 +93,16 @@ describe("people list", () => {
     expect(row("jordansmith").getByText("Owner")).toBeInTheDocument();
   });
 
+  test("the list comes before the invite form", () => {
+    renderPeople();
+    expect(
+      screen
+        .getByRole("textbox", { name: "GitHub username or email" })
+        .compareDocumentPosition(screen.getByRole("list")) &
+        Node.DOCUMENT_POSITION_PRECEDING,
+    ).toBeTruthy();
+  });
+
   test("other rows name the person on each control", () => {
     renderPeople();
     expect(

@@ -25,6 +25,10 @@ import { cn } from "@/lib/utils";
 // 28px at 1440 (size sm), 44px below like every control, with room either side of the word
 export const panelAction = "max-lg:px-3.5";
 
+// alone on a page the panel fills it, and the free height splits 2 to 3 around the words, so
+// they sit a little above the middle; the negative margins take the flex gap off the two spacers
+const panel = "gap-3 py-12 before:-mb-3 before:flex-2 after:-mt-3 after:flex-3";
+
 /** The empty-state layout: icon, title, an optional line of help, an optional action. */
 export function EmptyState({
   icon: Icon,
@@ -40,7 +44,7 @@ export function EmptyState({
   className?: string;
 }) {
   return (
-    <Empty className={cn("gap-3 py-12", className)}>
+    <Empty className={cn(panel, className)}>
       <EmptyHeader className="gap-1.5">
         {Icon && (
           <EmptyMedia className="mb-0 text-muted-foreground">
@@ -78,7 +82,7 @@ export function ErrorState({
   className?: string;
 }) {
   return (
-    <div role="alert" className={className}>
+    <div role="alert" className={cn("flex flex-1 flex-col", className)}>
       <EmptyState
         icon={TriangleAlertIcon}
         title={title}
@@ -104,7 +108,7 @@ export function ErrorState({
  */
 export function NotFoundPanel({ className }: { className?: string }) {
   return (
-    <Empty className={cn("gap-3 py-12", className)}>
+    <Empty className={cn(panel, className)}>
       <EmptyHeader className="gap-1.5">
         <p
           aria-hidden="true"

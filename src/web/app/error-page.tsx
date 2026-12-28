@@ -20,7 +20,7 @@ export function ErrorPage({ error }: ErrorComponentProps) {
   const copy =
     error instanceof ApiError && error.status === 0 ? couldNotReach : failed;
   return (
-    <main className="grid min-h-dvh place-items-center p-6">
+    <main className="flex min-h-dvh flex-col p-6">
       {/* invalidate re-runs every beforeLoad and resets this boundary */}
       <ErrorState {...copy} onRetry={() => void router.invalidate()} />
     </main>

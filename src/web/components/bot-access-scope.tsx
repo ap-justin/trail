@@ -156,19 +156,22 @@ function Checklist<T extends string>({
             <label
               key={id}
               className={cn(
-                "flex min-h-11 cursor-pointer items-center gap-2 px-3 py-1.5 hover:bg-accent lg:min-h-9 lg:px-2.5",
+                "flex min-h-11 cursor-pointer items-start gap-2 px-3 py-3 hover:bg-accent lg:min-h-9 lg:px-2.5 lg:py-2",
                 selected && "font-medium",
               )}
             >
-              <Checkbox
-                checked={selected}
-                className="max-lg:size-4.5 motion-reduce:transition-none"
-                onCheckedChange={(next) =>
-                  onChange(
-                    next ? [...checked, id] : checked.filter((v) => v !== id),
-                  )
-                }
-              />
+              {/* beside the first line of a name that wraps */}
+              <span className="flex h-lh shrink-0 items-center">
+                <Checkbox
+                  checked={selected}
+                  className="max-lg:size-4.5 motion-reduce:transition-none"
+                  onCheckedChange={(next) =>
+                    onChange(
+                      next ? [...checked, id] : checked.filter((v) => v !== id),
+                    )
+                  }
+                />
+              </span>
               {render(id, marker)}
             </label>
           );

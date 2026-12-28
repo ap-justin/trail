@@ -88,7 +88,7 @@ function Terminal({
         title={title}
         description={children}
         className={cn(
-          "min-h-[75dvh] wrap-anywhere [&_[data-slot=empty-title]]:text-base [&_[data-slot=empty-description]]:text-sm",
+          "min-h-[75dvh] wrap-anywhere before:flex-1 after:flex-1 [&_[data-slot=empty-title]]:text-base [&_[data-slot=empty-description]]:text-sm",
           icon === BanIcon && "[&_[data-slot=empty-icon]]:text-destructive",
         )}
         action={
