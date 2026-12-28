@@ -41,9 +41,9 @@ const panel =
 const row =
   "flex h-8 items-center gap-2 rounded-md px-2 hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring max-lg:h-11";
 
-// a row that grows past one line: a waiting item's ask wraps under the glyphs
+// a row that grows past one line, its glyphs on the first
 const itemRow =
-  "flex min-h-8 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md px-2 py-1.5 hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring max-lg:min-h-11";
+  "flex min-h-8 items-start gap-2 rounded-md px-2 py-1.5 hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring max-lg:min-h-11 max-lg:py-3";
 
 /**
  * The search box's results, drawn in the shell's `searchResults` slot at both widths:
@@ -173,17 +173,22 @@ function SearchResultsBody({ results }: { results: Results }) {
             aria-label={itemName(issue)}
             className={itemRow}
           >
-            <StatusIcon status={issue.status} />
-            <TypeIcon type={issue.type} decorative />
-            <KeyText>{issue.key}</KeyText>
-            <span className="min-w-0 flex-1 truncate">{issue.title}</span>
-            <WaitingMark item={issue} className="max-w-1/2 shrink-0" />
-            <ParkedMark item={issue} short className="shrink-0" />
-            {issue.sourceKey && (
-              <KeyText className="font-normal">{issue.sourceKey}</KeyText>
-            )}
-            {/* indented past the status and type glyphs, under the key */}
-            <WaitingAsk item={issue} className="basis-full pl-11" />
+            <span className="flex h-lh items-center gap-2">
+              <StatusIcon status={issue.status} />
+              <TypeIcon type={issue.type} decorative />
+            </span>
+            <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+              <span className="flex max-w-full items-baseline gap-2">
+                <KeyText>{issue.key}</KeyText>
+                <span className="min-w-0 wrap-anywhere">{issue.title}</span>
+                {issue.sourceKey && (
+                  <KeyText className="font-normal">{issue.sourceKey}</KeyText>
+                )}
+              </span>
+              <WaitingMark item={issue} />
+              <ParkedMark item={issue} />
+              <WaitingAsk item={issue} />
+            </span>
           </AppLink>
         </li>
       ))}

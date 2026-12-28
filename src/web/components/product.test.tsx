@@ -197,22 +197,10 @@ describe("items", () => {
     );
   });
 
-  test("a row's labels stay on one line in the table", () => {
+  test("a row with no priority says None to screen readers alone", () => {
     renderProduct();
-    const labels = tableRow("TRL-17").querySelector(
-      '[data-slot="badge"]',
-    )?.parentElement;
-    expect(labels).toHaveClass("overflow-hidden");
-    expect(labels).not.toHaveClass("flex-wrap");
-  });
-
-  test("a canceled row's title is muted and None priority is a dash", () => {
-    renderProduct();
-    const [title] = screen.getAllByRole("link", { name: /^TRL-11 / });
-    expect(title).toHaveClass("text-muted-foreground");
     const row = tableRow("TRL-11");
-    expect(within(row).getByText("None")).toBeInTheDocument();
-    expect(row.querySelector("svg.lucide-minus")).not.toBeNull();
+    expect(within(row).getByText("None")).toHaveClass("sr-only");
   });
 
   test("no row offers a control for status, priority, labels or assignee", () => {
@@ -268,7 +256,7 @@ describe("type toggle and status tabs", () => {
     await user.click(
       within(typeToggle()).getByRole("button", { name: /^Todos/ }),
     );
-    expect(tableKeys()).toEqual(["TRL-22", "TRL-15"]);
+    expect(tableKeys()).toEqual(["TRL-15", "TRL-22"]);
     expect(
       [...document.querySelectorAll("[data-item-type]")].map(
         (b) => (b as HTMLElement).dataset.itemType,

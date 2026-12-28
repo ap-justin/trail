@@ -82,12 +82,11 @@ describe("products", () => {
     ).toHaveClass("min-w-0", "truncate", "shrink-4");
   });
 
-  test('"No status update yet" shows no health, even with a health on file; the Health column reads "No update yet"', () => {
+  test('"No status update yet" shows no health, even with a health on file', () => {
     renderProducts({
       products: [product({ latestStatusUpdate: null, health: "at_risk" })],
     });
     expect(screen.getAllByText("No status update yet")).toHaveLength(2);
-    expect(within(table()).getByText("No update yet")).toBeInTheDocument();
     for (const word of ["On track", "At risk", "Off track"]) {
       expect(screen.queryByText(word)).not.toBeInTheDocument();
     }

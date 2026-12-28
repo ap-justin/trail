@@ -6,6 +6,7 @@ import { FiltersSheet, TypeSelect } from "@/components/filter-select";
 import { EmptyState } from "@/components/states";
 import {
   hasAsk,
+  type IssueStatus,
   type ItemType,
   ParkedMark,
   PriorityLabel,
@@ -16,6 +17,7 @@ import {
   typeLabel,
   WaitingAsk,
   WaitingMark,
+  waitingOnOf,
 } from "@/components/status";
 import { Age } from "@/components/status-updates";
 import { KeyPill, KeyText, LabelChip } from "@/components/text";
@@ -102,6 +104,22 @@ export function matchesFilters(item: WebItemRowView, filters: ItemFilters) {
     return item.status === "open" || item.status === "triage";
   return item.status === filters.status;
 }
+
+const statusRank: Record<IssueStatus, number> = {
+  in_progress: 1,
+  triage: 2,
+  open: 2,
+  current: 2,
+  done: 3,
+  canceled: 3,
+  archived: 3,
+};
+const rankOf = (item: WebItemRowView) =>
+  waitingOnOf(item) === null ? statusRank[item.status] : 0;
+
+/** What waits on a person first, then work in progress, then open, then finished; within each, the order given. */
+export const byNeed = (items: WebItemRowView[]) =>
+  items.toSorted((a, b) => rankOf(a) - rankOf(b));
 
 const typeOptions: { value: string; label: string; type: ItemType | null }[] = [
   { value: ALL, label: "All", type: null },
@@ -429,25 +447,16 @@ function RowAssignee({ item }: { item: WebItemRowView }) {
   );
 }
 
-/** `oneLine` keeps a table row at its height: labels past the cell's width clip. */
-function Labels({
-  labels,
-  oneLine = false,
-}: {
-  labels: string[];
-  oneLine?: boolean;
-}) {
+function Labels({ labels }: { labels: string[] }) {
   return (
-    <span
-      className={cn(
-        "flex min-w-0 items-center gap-1",
-        oneLine ? "overflow-hidden" : "flex-wrap",
-      )}
-    >
+    <span className="flex min-w-0 flex-wrap items-center gap-1">
       {labels.map((label) => (
         // the space keeps the names apart when read as text; flex drops it visually
         <Fragment key={label}>
-          <LabelChip name={label} />{" "}
+          <LabelChip
+            name={label}
+            className="h-auto max-w-full shrink leading-4 whitespace-normal wrap-anywhere"
+          />{" "}
         </Fragment>
       ))}
     </span>
@@ -584,34 +593,34 @@ export function ItemTable({
               <TableCell className="px-0 py-2">
                 <KeyText>{item.key}</KeyText>
               </TableCell>
-              <TableCell className="px-0 py-2 pr-2.5">
-                {/* the title gives way to the marker, which never wraps */}
-                <span className="flex min-w-0 items-center gap-2">
-                  <RowLink
-                    href={paths.issue(item.key)}
-                    label={`${item.key} ${item.title}`}
-                    className={cn(
-                      "min-w-0 truncate",
-                      item.status === "canceled" && "text-muted-foreground",
-                    )}
-                  >
-                    {item.title}
-                  </RowLink>
-                  {/* half the cell at most: a long name truncates and the title keeps the rest */}
-                  <WaitingMark item={item} className="max-w-1/2 shrink-0" />
-                </span>
-                {/* on its own line: a date beside the title would cut most titles short */}
+              <TableCell className="px-0 py-2 pr-2.5 whitespace-normal">
+                <RowLink
+                  href={paths.issue(item.key)}
+                  label={`${item.key} ${item.title}`}
+                  className={cn(
+                    "wrap-anywhere",
+                    item.status === "canceled" && "text-muted-foreground",
+                  )}
+                >
+                  {item.title}
+                </RowLink>
+                {/* on a line of its own, so the title keeps the cell's width */}
+                <WaitingMark item={item} className="mt-1 flex w-fit" />
                 <ParkedMark item={item} className="mt-1 flex w-fit" />
-                <WaitingAsk item={item} className="mt-0.5 whitespace-normal" />
+                <WaitingAsk item={item} className="mt-0.5" />
               </TableCell>
               {work && (
                 <TableCell className="px-0 py-2">
-                  <PriorityLabel priority={item.priority} />
+                  {item.priority === 0 ? (
+                    <span className="sr-only">None</span>
+                  ) : (
+                    <PriorityLabel priority={item.priority} />
+                  )}
                 </TableCell>
               )}
               {labels && (
                 <TableCell className="px-0 py-2 pr-2.5">
-                  <Labels labels={item.labels} oneLine />
+                  <Labels labels={item.labels} />
                 </TableCell>
               )}
               {work && (
@@ -632,10 +641,10 @@ export function ItemTable({
 
 /**
  * Below 1024px, two lines a row beside the status glyph: the title; then the type glyph,
- * key, waiting or parked marker, assignee, priority, labels and age in grey; a waiting
- * item's ask under them. The whole row is the link, named by key and title and described
- * by its type, wait or park, status, assignee, priority, labels and ask. A group with a
- * product gets a heading.
+ * key, assignee, priority, labels and age in grey. A waiting or parked marker takes a line
+ * between them, a waiting item's ask one under them. The whole row is the link, named by
+ * key and title and described by its type, wait or park, status, assignee, priority, labels
+ * and ask. A group with a product gets a heading.
  */
 export function ItemRows({
   groups,
@@ -674,13 +683,17 @@ export function ItemRows({
             {group.items.map((item) => {
               const typeId = `${id}-${item.key}-type`;
               const metaId = `${id}-${item.key}-meta`;
+              const markId =
+                waitingOnOf(item) !== null || item.parkedUntil !== null
+                  ? `${id}-${item.key}-mark`
+                  : undefined;
               const askId = hasAsk(item) ? `${id}-${item.key}-ask` : undefined;
               return (
                 <li key={item.key} data-item-key={item.key} className="mx-4">
                   <AppLink
                     href={paths.issue(item.key)}
                     aria-label={`${item.key} ${item.title}`}
-                    aria-describedby={[typeId, metaId, askId]
+                    aria-describedby={[typeId, markId, metaId, askId]
                       .filter(Boolean)
                       .join(" ")}
                     className="flex gap-2.5 py-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
@@ -694,6 +707,12 @@ export function ItemRows({
                       >
                         {item.title}
                       </span>
+                      {markId && (
+                        <span id={markId} className="flex">
+                          <WaitingMark item={item} />
+                          <ParkedMark item={item} />
+                        </span>
+                      )}
                       <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
                         <TypeIcon type={item.type} decorative />
                         <span id={typeId} className="sr-only">
@@ -701,7 +720,6 @@ export function ItemRows({
                         </span>
                         <KeyText>{item.key}</KeyText>{" "}
                         <span id={metaId} className="contents">
-                          <WaitingMark item={item} /> <ParkedMark item={item} />{" "}
                           <span className="sr-only">
                             {statusLabel(item.status)}
                           </span>{" "}

@@ -723,7 +723,7 @@ describe("while the next filter loads", () => {
     renderApp("/products/TRL");
     expect(
       await screen.findAllByText(
-        `Only the first ${ITEM_PAGES_MAX} items are shown.`,
+        `Only the newest ${ITEM_PAGES_MAX} items are shown.`,
       ),
     ).not.toHaveLength(0);
     await userEvent.click(screen.getByRole("tab", { name: /^Done/ }));
@@ -1104,7 +1104,7 @@ describe("pages", () => {
     renderApp("/products/TRL");
     // one row a page, so the cap's pages hold ITEM_PAGES_MAX rows
     expect(
-      await screen.findAllByText("Only the first 10 items are shown."),
+      await screen.findAllByText("Only the newest 10 items are shown."),
     ).not.toHaveLength(0);
     expect(asked).toBe(ITEM_PAGES_MAX);
     expect(screen.getAllByText(`Row ${ITEM_PAGES_MAX}`)).not.toHaveLength(0);

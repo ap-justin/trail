@@ -12,7 +12,6 @@ import {
   Age,
   AsideHeading,
   LatestUpdate,
-  NO_HEALTH,
   NO_STATUS_UPDATE,
   UpdateHealth,
 } from "@/components/status-updates";
@@ -84,7 +83,7 @@ function ProductsTable({
   now: Date;
 }) {
   return (
-    <Table className="table-fixed max-lg:hidden">
+    <Table className="table-fixed max-xl:hidden">
       <TableHeader>
         <TableRow className="hover:bg-transparent">
           <TableHead className={cn(head, "w-70")}>{noun}</TableHead>
@@ -114,7 +113,7 @@ function ProductsTable({
               {product.repoUrl && <RepoLine url={product.repoUrl} />}
             </TableCell>
             <TableCell className={cell}>
-              <UpdateHealth of={product} empty={NO_HEALTH} />
+              <UpdateHealth of={product} />
             </TableCell>
             <TableCell className={cell}>
               <LatestUpdate
@@ -158,7 +157,7 @@ function Count({
 }
 
 /**
- * Below lg, a card each: key, name and health; the latest update's author over two lines
+ * Below xl, a card each: key, name and health; the latest update's author over two lines
  * of it (or "No status update yet"); then the open counts and the product's age.
  */
 function ProductCards({
@@ -169,16 +168,16 @@ function ProductCards({
   now: Date;
 }) {
   return (
-    <ul className="lg:hidden">
+    <ul className="xl:hidden">
       {products.map((product) => {
         const update = product.latestStatusUpdate;
         return (
           <li
             key={product.key}
             data-product-key={product.key}
-            className="relative mx-4 flex flex-col gap-2 py-3.5"
+            className="relative flex flex-col gap-2 px-4 py-3.5 lg:px-2"
           >
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 max-lg:justify-between">
               <ProductName product={product} />
               <UpdateHealth of={product} />
             </div>
@@ -213,7 +212,7 @@ function ProductCards({
                 one="project"
                 many="projects"
               />{" "}
-              <span className="ml-auto">
+              <span className="max-lg:ml-auto">
                 <Age iso={product.updatedAt} now={now} />
               </span>
             </p>
@@ -225,7 +224,7 @@ function ProductCards({
 }
 
 /**
- * Every product the viewer can see: a table at 1024px and up, a card each below. Teams follow
+ * Every product the viewer can see: a table at 1280px and up, a card each below. Teams follow
  * in their own table and cards under a Teams heading, drawn only when there is one. Open
  * issues count triage and open; open todos count open.
  */

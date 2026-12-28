@@ -710,11 +710,12 @@ export function RowTime({ iso, now }: { iso: string; now: Date }) {
   );
 }
 
+const rowTime = "shrink-0 text-xs whitespace-nowrap text-muted-foreground";
+
 /**
- * One feed entry. At 1440 the sentence runs on one wrapping line with the product
- * key and time at the right; below 1024 it stacks: who and when, then the verb, then
- * the title. The line wrappers turn into `display: contents` at 1440 so one DOM
- * serves both.
+ * One feed entry. At 1024px and up the sentence runs on one wrapping line that ends in the
+ * time; below, it stacks: who and when, then the verb, then the title. The line wrappers
+ * turn into `display: contents` at 1024px so one DOM serves both.
  */
 function FeedRow({
   entry,
@@ -742,7 +743,7 @@ function FeedRow({
               originally by {sentence.sourceAuthor}
             </span>
           )}
-          <span className="ml-auto shrink-0 text-xs whitespace-nowrap text-muted-foreground lg:hidden">
+          <span className={cn(rowTime, "lg:hidden")}>
             <RowTime iso={entry.createdAt} now={now} />
           </span>
         </div>
@@ -760,7 +761,7 @@ function FeedRow({
           {sentence.tail}
         </div>
         {sentence.title && (
-          <div aria-hidden="true" className="truncate lg:hidden">
+          <div aria-hidden="true" className="wrap-anywhere lg:hidden">
             {sentence.title}
           </div>
         )}
@@ -768,19 +769,15 @@ function FeedRow({
         {"item" in entry && entry.item && !sentence.noMark && (
           <WaitingMark item={entry.item} className="self-start lg:self-auto" />
         )}
+        <span className={cn(rowTime, "ml-0.5 max-lg:hidden")}>
+          <RowTime iso={entry.createdAt} now={now} />
+        </span>
         {sentence.quote && (
           <p className="mt-0.5 line-clamp-2 text-muted-foreground lg:basis-full">
             <MarkdownText source={sentence.quote} />
           </p>
         )}
       </div>
-      {/* empty on a project's own entries, which belong to no product */}
-      <span data-product-column className="min-w-8 text-right max-lg:hidden">
-        {entry.product && <KeyPill>{entry.product.key}</KeyPill>}
-      </span>
-      <span className="w-14 text-right text-xs whitespace-nowrap text-muted-foreground max-lg:hidden">
-        <RowTime iso={entry.createdAt} now={now} />
-      </span>
     </li>
   );
 }

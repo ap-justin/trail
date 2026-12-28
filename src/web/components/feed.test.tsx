@@ -605,34 +605,30 @@ describe("item events", () => {
 });
 
 describe("status update rows", () => {
-  test("a project update names the project and leaves the right column empty", () => {
-    renderFeed({ entries: [projectStatusUpdateEntry("e1", minutesAgo(1))] });
+  test("a project update names the project", () => {
+    const postedAt = minutesAgo(1);
+    renderFeed({ entries: [projectStatusUpdateEntry("e1", postedAt)] });
     const row = rowFor("e1");
     expect(row).toHaveTextContent("posted a status update on project");
+    // one per layout
+    expect(
+      within(row)
+        .getAllByRole("time")
+        .map((time) => time.getAttribute("datetime")),
+    ).toEqual([postedAt, postedAt]);
     expect(
       within(row).getByRole("link", { name: "Human UI launch" }),
     ).toHaveAttribute("href", "/projects/human-ui");
     expect(within(row).getByText("At risk")).toBeInTheDocument();
-    expect(row.querySelector("[data-product-column]")).toBeEmptyDOMElement();
   });
 
-  test("a product update names the product by name and key, and carries the key at the right", () => {
+  test("a product update names the product by name and key", () => {
     renderFeed({ entries: [productStatusUpdateEntry("e1", minutesAgo(1))] });
     const row = rowFor("e1");
     expect(row).toHaveTextContent("posted a status update on product");
     expect(
       within(row).getByRole("link", { name: "OpenBot OPB" }),
     ).toHaveAttribute("href", "/products/OPB");
-    expect(row.querySelector("[data-product-column]")).toHaveTextContent(
-      /^OPB$/,
-    );
-  });
-
-  test("an item event carries its product key at the right", () => {
-    renderFeed();
-    expect(
-      rowFor("e1").querySelector("[data-product-column]"),
-    ).toHaveTextContent(/^TRL$/);
   });
 
   test("a team created reads created team, naming the team by name and key", () => {
@@ -656,7 +652,7 @@ describe("status update rows", () => {
     ).toHaveAttribute("href", "/products/LDG");
   });
 
-  test("a project created or edited names the project, with no product key", () => {
+  test("a project created or edited names the project", () => {
     renderFeed({
       entries: [
         projectEntry("made", minutesAgo(1), "project_created"),
@@ -669,9 +665,6 @@ describe("status update rows", () => {
     expect(rowFor("edit")).toHaveTextContent(
       /updated project\s*Human UI launch/,
     );
-    expect(
-      rowFor("made").querySelector("[data-product-column]"),
-    ).toBeEmptyDOMElement();
   });
 });
 
