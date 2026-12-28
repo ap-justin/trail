@@ -303,10 +303,10 @@ function WaitingAskCallout({
         <span className="flex h-lh shrink-0 items-center">
           <ActorAvatar actor={waitingSetBy} size="xs" />
         </span>
-        <span className="min-w-0 wrap-anywhere">
-          Asked by {waitingSetBy.name} ·{" "}
-          <time dateTime={waitingSince}>{formatAbsolute(waitingSince)}</time> ·
-          waiting {formatWaitedLong(waitingSince, now)}
+        <span className="flex min-w-0 flex-wrap gap-x-2 wrap-anywhere">
+          <span>Asked by {waitingSetBy.name}</span>{" "}
+          <time dateTime={waitingSince}>{formatAbsolute(waitingSince)}</time>{" "}
+          <span>waiting {formatWaitedLong(waitingSince, now)}</span>
         </span>
       </p>
       {issue.waitingOnYou && (
@@ -441,7 +441,7 @@ function Properties({ issue }: { issue: WebItemView }) {
   const state = stepStateOf(issue);
   return (
     <section aria-labelledby={headingId} className="max-lg:px-4 max-lg:py-3.5">
-      <h2 id={headingId} className="mb-1 font-medium lg:mb-3">
+      <h2 id={headingId} className="mb-1 text-base font-semibold lg:mb-3">
         Properties
       </h2>
       <dl className="grid auto-rows-[minmax(--spacing(11),auto)] grid-cols-[--spacing(24)_minmax(0,1fr)] items-center gap-x-2 lg:auto-rows-auto lg:grid-cols-[--spacing(21)_minmax(0,1fr)] lg:gap-y-2">
@@ -588,7 +588,7 @@ function ItemRefs({
       aria-labelledby={headingId}
       className="max-lg:px-4 max-lg:py-3.5 lg:mt-7"
     >
-      <h2 id={headingId} className="mb-1.5 font-medium lg:mb-2">
+      <h2 id={headingId} className="mb-1.5 text-base font-semibold lg:mb-2">
         {heading}
       </h2>
       {items.length > 0 && (
@@ -737,7 +737,7 @@ function Links({ links }: { links: WebItemView["links"] }) {
       aria-labelledby={headingId}
       className="max-lg:px-4 max-lg:py-3.5 lg:mt-7"
     >
-      <h2 id={headingId} className="mb-1.5 font-medium lg:mb-2">
+      <h2 id={headingId} className="mb-1.5 text-base font-semibold lg:mb-2">
         Links
       </h2>
       <ul>
@@ -1354,7 +1354,7 @@ export function IssueView(props: IssueViewProps) {
   }
   const data = issue.data;
   return (
-    <div className="flex flex-col lg:grid lg:grid-cols-[minmax(0,--spacing(190))_--spacing(70)] lg:grid-rows-[auto_auto_auto_auto_auto_auto_1fr] lg:gap-x-12 lg:px-8 lg:py-6">
+    <div className="flex flex-col lg:grid lg:grid-cols-[minmax(0,--spacing(190))_--spacing(70)] lg:grid-rows-[auto_auto_auto_auto_auto_auto_1fr] lg:justify-between lg:gap-x-12 lg:py-6 lg:pr-6 lg:pl-8">
       <Header issue={data} />
       <WaitingCallout issue={data} answers={props.answers} />
       <Result issue={data} />
@@ -1375,7 +1375,7 @@ export function IssueView(props: IssueViewProps) {
         aria-labelledby={activityId}
         className="px-4 py-3.5 lg:mt-5.5 lg:p-0"
       >
-        <h2 id={activityId} className="mb-2.5 font-medium">
+        <h2 id={activityId} className="mb-2.5 text-base font-semibold">
           Activity
         </h2>
         {/* its own column's width, not the viewport's: at 1024 the rail leaves it about 390px */}

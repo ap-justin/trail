@@ -65,9 +65,9 @@ function ProjectName({ project }: { project: WebProjectView }) {
   );
 }
 
-// 16px between columns, 12px at the row's ends
-const head = "h-10 px-2 first:pl-3 last:pr-3";
-const cell = "px-2 first:pl-3 last:pr-3";
+// 16px between columns
+const head = "h-10 px-2";
+const cell = "px-2";
 
 function ProjectsTable({
   projects,
@@ -159,7 +159,7 @@ function ProjectCards({
         <li
           key={project.slug}
           data-project-slug={project.slug}
-          className="relative flex flex-col gap-2 border-b border-rule px-4 py-3.5"
+          className="relative flex flex-col gap-2 px-4 py-3.5"
         >
           <div className="flex flex-col gap-0.5">
             <div className="flex items-start justify-between gap-2">

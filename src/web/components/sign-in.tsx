@@ -182,7 +182,7 @@ function PreviewSignInSection({
   const headingId = useId();
   return (
     <section aria-labelledby={headingId} className="mt-6 border-t pt-5">
-      <h2 id={headingId} className="mb-3 font-semibold">
+      <h2 id={headingId} className="mb-3 text-base font-semibold">
         Test sign-in (preview only)
       </h2>
       <Button

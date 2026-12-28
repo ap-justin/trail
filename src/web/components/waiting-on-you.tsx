@@ -173,9 +173,12 @@ export function WaitingOnYou({
       {view.total > 0 && (
         <h2
           id={headingId}
-          className="flex items-center gap-2 px-4 pb-1 text-xs font-medium text-muted-foreground lg:px-3"
+          className="flex items-baseline gap-2 px-4 pb-1 text-base font-semibold lg:px-3"
         >
-          Waiting on you <span className="font-normal">{view.total}</span>
+          Waiting on you{" "}
+          <span className="text-sm font-normal text-muted-foreground">
+            {view.total}
+          </span>
         </h2>
       )}
       <AnswerNotice
@@ -280,7 +283,7 @@ function WaitingRow({
       // where focus goes when the row before it is answered
       tabIndex={-1}
       className={cn(
-        "relative flex items-start gap-2.5 px-4 py-3 hover:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring max-lg:border-b max-lg:border-rule lg:rounded-xl lg:px-3 lg:py-2",
+        "relative flex items-start gap-2.5 px-4 py-3 hover:bg-muted/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring lg:rounded-xl lg:px-3 lg:py-2",
         fresh && "row-fresh",
       )}
     >

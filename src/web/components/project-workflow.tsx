@@ -273,7 +273,7 @@ function StepRow({ step }: { step: WorkflowStep }) {
   const blockerKeys = new Set(step.blockedBy.map((b) => b.key));
   const after = step.dependsOn.filter((key) => !blockerKeys.has(key));
   return (
-    <li className="relative grid grid-cols-[--spacing(3.5)_minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1.25 border-b border-rule py-3 last:border-b-0 lg:px-2 lg:hover:bg-muted/50 lg:@2xl:grid-cols-[--spacing(5)_--spacing(4)_--spacing(19)_minmax(0,1fr)_--spacing(23)_--spacing(20)_--spacing(9.5)] lg:@2xl:gap-x-2.5 lg:@2xl:gap-y-1 lg:@2xl:py-2.25">
+    <li className="relative grid grid-cols-[--spacing(3.5)_minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1.25 py-3 lg:rounded-md lg:px-2 lg:hover:bg-muted/50 lg:@2xl:grid-cols-[--spacing(5)_--spacing(4)_--spacing(19)_minmax(0,1fr)_--spacing(23)_--spacing(20)_--spacing(9.5)] lg:@2xl:gap-x-2.5 lg:@2xl:gap-y-1 lg:@2xl:py-2.25">
       <span className={cn(lineCell, "hidden lg:@2xl:flex")}>
         <span className="sr-only">Step </span>
         <KeyText>{step.step}</KeyText>
@@ -353,15 +353,9 @@ function StepRow({ step }: { step: WorkflowStep }) {
   );
 }
 
-function StepRows({
-  steps,
-  className,
-}: {
-  steps: WorkflowStep[];
-  className?: string;
-}) {
+function StepRows({ steps }: { steps: WorkflowStep[] }) {
   return (
-    <ul className={className}>
+    <ul>
       {steps.map((step) => (
         <StepRow key={step.key} step={step} />
       ))}
@@ -417,7 +411,7 @@ function FinishedStages({
           className="lg:min-h-6"
         >
           <span className="flex items-baseline gap-2.5">
-            <span className="text-sm font-semibold text-foreground">
+            <span className="text-base font-semibold text-foreground">
               {first === last ? `Stage ${first}` : `Stages ${first} to ${last}`}
             </span>{" "}
             <span className="font-normal">{stepsDone(steps.length)}</span>
@@ -451,19 +445,14 @@ function OpenStage({
   return (
     <section aria-labelledby={headingId}>
       <div className="flex items-baseline gap-2.5 pb-1.5 lg:px-2">
-        <h2 id={headingId} className="font-semibold">
+        <h2 id={headingId} className="text-base font-semibold">
           {`Stage ${stage}`}
         </h2>{" "}
         <span className="text-xs text-muted-foreground">
           {size === 1 ? "1 step" : `${size} parallel steps`}
         </span>
       </div>
-      {listed.length > 0 && (
-        <StepRows
-          steps={listed}
-          className={cn(done.length > 0 && "border-b border-rule")}
-        />
-      )}
+      {listed.length > 0 && <StepRows steps={listed} />}
       {done.length > 0 && (
         <>
           <Fold open={open} onToggle={() => setOpen(!open)} className="lg:py-2">

@@ -76,8 +76,16 @@ export function messagingRows(request: RequestView, scope: Scope) {
   ] as const;
 }
 
-export function messagingSummary(request: RequestView, scope: Scope) {
+/** The mode, then (muted) who it can message; Off messages nobody. */
+export function MessagingSummary({
+  request,
+  scope,
+}: {
+  request: RequestView;
+  scope: Scope;
+}) {
   const { mode, peers, bots } = scope.messaging;
+  if (mode === "off") return modes.off;
   const names = new Set([
     ...owners(request, scope).map((o) => o.bot.name),
     ...bots,
@@ -85,7 +93,11 @@ export function messagingSummary(request: RequestView, scope: Scope) {
   if (request.bot.id) names.delete(request.bot.name);
   const reach =
     peers === "all" ? "All bots" : [...names].join(", ") || "No bots listed";
-  return `${modes[mode]} · ${reach}`;
+  return (
+    <>
+      {modes[mode]} <span className="ml-1 text-muted-foreground">{reach}</span>
+    </>
+  );
 }
 
 export function explicitIds(request: RequestView, scope: Scope) {

@@ -794,14 +794,6 @@ describe("row marks", () => {
       expect(img).toHaveAccessibleName();
     }
   });
-
-  test("rows part by pitch alone, and a quote has no bar", () => {
-    renderFeed();
-    const row = rowFor("e1");
-    expect(row.className).not.toMatch(/\bborder/);
-    const quote = within(row).getByText("Owner-only invite is right.");
-    expect(quote.closest("p")?.className).not.toMatch(/\bborder/);
-  });
 });
 
 describe("Filters on the phone", () => {

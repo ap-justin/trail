@@ -26,7 +26,7 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-const row = "border-b border-rule py-2.5 last:border-b-0 lg:py-2";
+const row = "py-2.5 lg:py-1.5";
 
 /** One item: its key before the title from lg, on a line of its own under it below. */
 function DependencyRow({
@@ -44,7 +44,7 @@ function DependencyRow({
     <li
       className={cn(
         row,
-        "relative grid grid-cols-[--spacing(3.5)_minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1 lg:grid-cols-[--spacing(3.5)_minmax(--spacing(14.5),auto)_minmax(0,1fr)_auto] lg:gap-x-2.5 lg:hover:bg-muted/50",
+        "relative grid grid-cols-[--spacing(3.5)_minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1 lg:grid-cols-[--spacing(3.5)_minmax(--spacing(14.5),auto)_minmax(0,1fr)_auto] lg:-mx-2 lg:gap-x-2.5 lg:rounded-md lg:px-2 lg:hover:bg-muted/50",
       )}
     >
       <span className="flex h-lh items-center">{icon}</span>
@@ -110,7 +110,7 @@ export function ItemDependencies({
     return null;
   return (
     <section aria-labelledby={headingId} className={className}>
-      <h2 id={headingId} className="mb-1.5 font-medium">
+      <h2 id={headingId} className="mb-1.5 text-base font-semibold">
         Dependencies
       </h2>
       <div className="flex flex-col gap-6 lg:gap-3.5">

@@ -324,7 +324,7 @@ describe("ByProduct", () => {
       screen.getByRole("heading", { name: "By product" }),
     ).toBeInTheDocument();
     expect(rows().map((r) => r.textContent)).toEqual([
-      "DOC Docs site 3 of 8 done9 h left · 2 without an estimate",
+      "DOC Docs site 3 of 8 done9 h left, 2 items without an estimate",
       "OPB OpenBot 4 of 5 done1.5 h left",
       "TRL trail 11 of 18 done14 h left",
     ]);
@@ -386,7 +386,7 @@ describe("ByProduct", () => {
   test("a product with nothing in scope draws no row", () => {
     render(<ByProduct products={[...withScope, emptyOpenBot]} />);
     expect(rows().map((r) => r.textContent)).toEqual([
-      "DOC Docs site 3 of 8 done9 h left · 2 without an estimate",
+      "DOC Docs site 3 of 8 done9 h left, 2 items without an estimate",
       "TRL trail 11 of 18 done14 h left",
     ]);
   });

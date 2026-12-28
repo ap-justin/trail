@@ -676,11 +676,7 @@ export function ItemRows({
               const metaId = `${id}-${item.key}-meta`;
               const askId = hasAsk(item) ? `${id}-${item.key}-ask` : undefined;
               return (
-                <li
-                  key={item.key}
-                  data-item-key={item.key}
-                  className="mx-4 border-b border-rule"
-                >
+                <li key={item.key} data-item-key={item.key} className="mx-4">
                   <AppLink
                     href={paths.issue(item.key)}
                     aria-label={`${item.key} ${item.title}`}

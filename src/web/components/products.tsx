@@ -16,7 +16,7 @@ import {
   NO_STATUS_UPDATE,
   UpdateHealth,
 } from "@/components/status-updates";
-import { KeyPill, TeamBadge } from "@/components/text";
+import { KeyPill } from "@/components/text";
 import {
   Table,
   TableBody,
@@ -27,7 +27,7 @@ import {
 } from "@/components/ui/table";
 import type { WebProductView } from "@/lib/api-types";
 import { paths } from "@/lib/paths";
-import { isTeam, splitByKind, type WithKind } from "@/lib/product-kind";
+import { splitByKind, type WithKind } from "@/lib/product-kind";
 import { useMinuteClock } from "@/lib/use-minute-clock";
 import { cn } from "@/lib/utils";
 
@@ -53,12 +53,6 @@ function ProductName({ product }: { product: ListedProduct }) {
     >
       <span className="truncate font-medium">{product.name}</span>{" "}
       <KeyPill>{product.key}</KeyPill>
-      {isTeam(product) && (
-        <>
-          {" "}
-          <TeamBadge />
-        </>
-      )}
     </RowLink>
   );
 }
@@ -74,9 +68,9 @@ function RepoLine({ url }: { url: string }) {
   );
 }
 
-// 16px between columns, 12px at the row's ends
-const head = "h-10 px-2 first:pl-3 last:pr-3";
-const cell = "px-2 first:pl-3 last:pr-3";
+// 16px between columns
+const head = "h-10 px-2";
+const cell = "px-2";
 const figure = cn(cell, "text-right");
 
 function ProductsTable({
@@ -182,7 +176,7 @@ function ProductCards({
           <li
             key={product.key}
             data-product-key={product.key}
-            className="relative mx-4 flex flex-col gap-2 border-b border-rule py-3.5"
+            className="relative mx-4 flex flex-col gap-2 py-3.5"
           >
             <div className="flex items-center justify-between gap-2">
               <ProductName product={product} />
@@ -261,7 +255,7 @@ export function ProductsView(props: ProductsViewProps) {
           aria-labelledby={teamsHeading}
           className={cn(products.length > 0 && "mt-6")}
         >
-          <AsideHeading id={teamsHeading} className="max-lg:px-4 lg:px-3">
+          <AsideHeading id={teamsHeading} className="max-lg:px-4 lg:px-2">
             Teams
           </AsideHeading>
           <ProductsTable products={teams} noun="Team" now={now} />

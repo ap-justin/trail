@@ -19,7 +19,8 @@ export function PaneTabs({
       variant="line"
       aria-label="Show"
       className={cn(
-        "w-full justify-start gap-4 rounded-none border-b p-0 px-4 lg:hidden",
+        // the line variant's own data-[variant=line]:p-0 beats a plain px-4
+        "data-[variant=line]:px-4 lg:hidden",
         className,
       )}
     >

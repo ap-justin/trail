@@ -190,7 +190,7 @@ describe("products", () => {
     }
   });
 
-  test("teams list apart under a Teams heading, in their own table and cards, each with a Team badge", () => {
+  test("teams list apart under a Teams heading, in their own table and cards", () => {
     renderProducts({
       products: [
         { ...product(), kind: "product" as const },
@@ -204,25 +204,27 @@ describe("products", () => {
       within(productTable).getByRole("columnheader", { name: "Product" }),
     ).toBeInTheDocument();
     expect(within(productTable).queryByText("Ledger")).toBeNull();
-    expect(within(productTable).queryByText("Team")).toBeNull();
     expect(teams.getByRole("heading", { name: "Teams" })).toBeInTheDocument();
     expect(
       within(teamTable).getByRole("columnheader", { name: "Team" }),
     ).toBeInTheDocument();
     expect(
-      within(teamTable).getByRole("link", { name: "Ledger LDG Team" }),
+      within(teamTable).getByRole("link", { name: "Ledger LDG" }),
     ).toHaveAttribute("href", "/products/LDG");
-    expect(teams.getByRole("listitem")).toHaveTextContent("Ledger LDG Team");
+    expect(
+      within(teams.getByRole("listitem")).getByRole("link", {
+        name: "Ledger LDG",
+      }),
+    ).toHaveAttribute("href", "/products/LDG");
     expect(teams.queryByText("trail")).toBeNull();
   });
 
-  test("with no team there is no Teams heading and no Team badge", () => {
+  test("with no team there is no Teams heading", () => {
     renderProducts({
       products: [product(), product({ key: "OPB", name: "OpenBot" })],
     });
     expect(screen.queryByRole("region", { name: "Teams" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Teams" })).toBeNull();
-    expect(screen.queryByText("Team")).toBeNull();
     expect(screen.getAllByRole("table")).toHaveLength(1);
   });
 

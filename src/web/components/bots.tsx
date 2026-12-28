@@ -125,7 +125,7 @@ function BotRow({ row, now }: { row: WebBotRowView; now: Date }) {
   return (
     <li
       className={cn(
-        "relative isolate mx-4 flex gap-2.5 border-b border-rule py-3 last:border-b-0",
+        "relative isolate mx-4 flex gap-2.5 py-3 lg:border-b lg:border-rule lg:last:border-b-0",
         "before:absolute before:inset-y-0 before:-inset-x-4 before:-z-10 hover:before:bg-muted lg:before:-inset-x-3",
         "lg:mx-0 lg:min-h-13 lg:items-center lg:py-1.25",
         tracks,

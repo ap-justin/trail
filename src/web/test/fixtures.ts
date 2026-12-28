@@ -975,6 +975,10 @@ export function serverInvite(
   overrides: Partial<ServerInviteView> = {},
 ): ServerInviteView {
   const now = Date.now();
+  // by the calendar, at noon, so a clock change can't make it 9 or 11 days
+  const ends = new Date(now);
+  ends.setDate(ends.getDate() + 10);
+  ends.setHours(12, 0, 0, 0);
   const scope = (products: string[]): ServerInviteView["ceiling"] => ({
     products,
     projects: [],
@@ -988,7 +992,7 @@ export function serverInvite(
     ceiling: scope(["TRL", "KRU"]),
     maxBots: 10,
     joinedCount: 3,
-    expiresAt: new Date(now + 10 * DAY).toISOString(),
+    expiresAt: ends.toISOString(),
     revokedAt: null,
     keysRevokedAt: null,
     createdAt: new Date(now - 20 * DAY).toISOString(),

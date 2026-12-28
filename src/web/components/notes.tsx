@@ -114,7 +114,7 @@ const SHOW_NOTES_BUTTON =
   "px-1.75 font-normal text-muted-foreground max-lg:mx-2";
 
 const NOTE_ROW_BOX =
-  "flex min-h-11 items-center gap-2.5 border-b border-rule py-2 max-lg:mx-4 lg:min-h-0 lg:px-2";
+  "flex min-h-11 items-center gap-2.5 py-2 max-lg:mx-4 lg:min-h-0 lg:rounded-md lg:px-2 lg:py-1.5";
 
 /** One placeholder per known note in the rows' own box, so the section doesn't grow when they land. */
 function NoteRowsSkeleton({ rows }: { rows: number }) {

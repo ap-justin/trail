@@ -64,15 +64,12 @@ export function LabelChip({
 }
 
 /** After a team's name and key: a small outline chip, neutral, so the one hue stays on bots. */
-export function TeamBadge({ className }: { className?: string }) {
+export function TeamBadge() {
   return (
     <Badge
       variant="outline"
       data-team-badge
-      className={cn(
-        "h-4.5 bg-background px-1.75 text-2xs font-normal text-muted-foreground",
-        className,
-      )}
+      className="h-4.5 bg-background px-1.75 text-2xs font-normal text-muted-foreground"
     >
       Team
     </Badge>
