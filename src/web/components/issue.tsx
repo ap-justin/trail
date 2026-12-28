@@ -8,6 +8,7 @@ import {
   GitPullRequestDraftIcon,
   GitPullRequestIcon,
   HourglassIcon,
+  LinkIcon,
 } from "lucide-react";
 import {
   Fragment,
@@ -35,12 +36,17 @@ import {
   priorityLabel,
   StatusIcon,
   StatusLabel,
+  statusLabel,
   TypeIcon,
   typeLabel,
   waitingOnOf,
 } from "@/components/status";
 import { KeyPill, KeyText, LabelChip } from "@/components/text";
-import { stepStateOf, WorkflowStateLabel } from "@/components/workflow-state";
+import {
+  stepStateOf,
+  WorkflowStateLabel,
+  workflowStateLabel,
+} from "@/components/workflow-state";
 import type {
   EntryView,
   WebActorView,
@@ -430,32 +436,32 @@ const noAssignee: Record<Exclude<WebItemType, "note">, ReactNode> = {
  * Read-only on purpose: people never change status, priority, labels, assignee or
  * estimate, so nothing here is a control, has a hover state or carries a chevron. A note
  * is never assigned, prioritised or estimated, so it has no Assignee, Priority or Estimate row.
- * Below lg every property is a full 44px row; Type and Workflow sit in the header there
- * and Created drops, so Status leads. Without a workflow state the header carries Status
- * instead, so Priority leads (Labels on a note). Waiting on follows Workflow, or Status
- * without one, at lg and Priority below, while the item waits on someone.
+ * The header names the type. Below lg every property is a full 44px row, Workflow sits in
+ * the header and Created drops; Status drops too where the header says the same. Waiting on
+ * follows Workflow, or Status without one, at lg and Priority below, while the item waits
+ * on someone.
  */
 function Properties({ issue }: { issue: WebItemView }) {
   const headingId = useId();
   const waitingOn = waitingOnOf(issue);
   const state = stepStateOf(issue);
+  const echoesStatus =
+    state !== null && workflowStateLabel(state) === statusLabel(issue.status);
   return (
     <section aria-labelledby={headingId} className="max-lg:px-4 max-lg:py-3.5">
       <h2 id={headingId} className="mb-1 text-base font-semibold lg:mb-3">
         Properties
       </h2>
       <dl className="grid auto-rows-[minmax(--spacing(11),auto)] grid-cols-[--spacing(24)_minmax(0,1fr)] items-center gap-x-2 lg:auto-rows-auto lg:grid-cols-[--spacing(21)_minmax(0,1fr)] lg:gap-y-2">
-        <Property label="Type" className="max-lg:hidden">
-          <ItemType type={issue.type} />
-        </Property>
-        {/* below lg the key's line carries the workflow state, or the status without one */}
+        {/* below lg the key's line already carries it, unless the workflow state says more */}
         <Property
           label="Status"
-          className={cn(state === null && "max-lg:hidden")}
+          className={cn((state === null || echoesStatus) && "max-lg:hidden")}
         >
           <StatusLabel status={issue.status} className="text-sm" />
         </Property>
-        {state !== null && (
+        {/* only where it adds to the row above it or the Waiting on row below */}
+        {state !== null && !echoesStatus && state !== "waiting_on" && (
           <Property label="Workflow" className="max-lg:hidden">
             <WorkflowStateLabel state={state} />
           </Property>
@@ -597,17 +603,19 @@ function ItemRefs({
             <li key={item.key}>
               <AppLink
                 href={paths.issue(item.key)}
-                className="group flex min-h-11 items-center gap-2 rounded-md py-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring lg:min-h-0"
+                className="group flex min-h-11 items-baseline gap-2 rounded-md py-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring lg:min-h-0 lg:py-1.5"
               >
                 {/* named by its glyphs and words: "In progress Issue TRL-14 Team access" */}
-                {!currentNotes && (
-                  <>
-                    <StatusIcon status={item.status} label />{" "}
-                  </>
-                )}
-                <TypeIcon type={item.type} decorative={currentNotes} />{" "}
+                <span className="flex h-lh shrink-0 items-center gap-2 self-start">
+                  {!currentNotes && (
+                    <>
+                      <StatusIcon status={item.status} label />{" "}
+                    </>
+                  )}
+                  <TypeIcon type={item.type} decorative={currentNotes} />
+                </span>{" "}
                 <KeyText className="shrink-0">{item.key}</KeyText>{" "}
-                <span className="min-w-0 truncate group-hover:underline">
+                <span className="min-w-0 wrap-anywhere group-hover:underline">
                   {item.title}
                 </span>
               </AppLink>
@@ -701,6 +709,24 @@ const pullRequestStates: Record<
   },
 };
 
+/** The link's title over its address, or the address once for a link named by nothing else. */
+function LinkWords({ link }: { link: ItemLink }) {
+  const address = link.url.replace(webScheme, "");
+  if (link.title === link.url) {
+    return (
+      <KeyText className="wrap-anywhere whitespace-normal group-hover:underline">
+        {address}
+      </KeyText>
+    );
+  }
+  return (
+    <>
+      <span className="wrap-anywhere group-hover:underline">{link.title}</span>{" "}
+      <KeyText className="truncate">{address}</KeyText>
+    </>
+  );
+}
+
 /**
  * A pull request link: the state line, the title (wrapping), the URL. The `{" "}`s render
  * nothing between flex items but keep the words apart in the link's accessible name.
@@ -720,10 +746,7 @@ function PullRequestBody({
         <span className={cn("text-xs leading-4", ink)}>
           <span className="sr-only">Pull request</span> {word}
         </span>{" "}
-        <span className="mt-px group-hover:underline">{link.title}</span>{" "}
-        <KeyText className="truncate">
-          {link.url.replace(webScheme, "")}
-        </KeyText>
+        <LinkWords link={link} />
       </span>
     </>
   );
@@ -748,24 +771,20 @@ function Links({ links }: { links: WebItemView["links"] }) {
             <PullRequestBody link={link} state={state} />
           ) : (
             <>
-              <GitPullRequestIcon
-                aria-hidden="true"
-                className="size-4 shrink-0 text-muted-foreground"
-              />
+              <span className="flex h-lh items-center">
+                <LinkIcon
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-muted-foreground"
+                />
+              </span>
               <span className="flex min-w-0 flex-col">
-                <span className="truncate group-hover:underline">
-                  {link.title}
-                </span>
-                <KeyText className="truncate">
-                  {link.url.replace(webScheme, "")}
-                </KeyText>
+                <LinkWords link={link} />
               </span>
             </>
           );
-          // a pull request's glyph sits on its 16px state line, above the title and URL
-          const row = state
-            ? "grid grid-cols-[--spacing(4)_minmax(0,1fr)] gap-x-2 py-1.5 max-lg:min-h-11"
-            : "flex min-h-11 items-center gap-2 py-1.5 lg:min-h-0";
+          // the glyph sits on the first line: a pull request's state, or the link's name
+          const row =
+            "grid grid-cols-[--spacing(4)_minmax(0,1fr)] gap-x-2 py-1.5 max-lg:min-h-11 max-lg:content-center";
           return (
             <li key={link.url}>
               {web ? (

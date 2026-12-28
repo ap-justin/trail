@@ -351,6 +351,29 @@ describe("links", () => {
     expect(within(links).getByText("State unknown")).toBeInTheDocument();
   });
 
+  test("a link without a title shows its address once", () => {
+    renderIssue({
+      issue: {
+        status: "ready",
+        data: issue({
+          links: ["https://example.com/spec", pull(12)].map((url) => ({
+            url,
+            title: url,
+          })),
+        }),
+      },
+    });
+    const links = screen.getByRole("region", { name: "Links" });
+    expect(
+      within(links)
+        .getAllByRole("link")
+        .map((a) => a.textContent),
+    ).toEqual([
+      "example.com/spec",
+      "Pull request State unknown github.com/example/trail/pull/12",
+    ]);
+  });
+
   test("a link that is not a pull request keeps its plain row, with no state line", () => {
     renderIssue({
       issue: {
@@ -369,7 +392,7 @@ describe("links", () => {
       within(links).queryByText(/^(Open|Draft|Merged|Closed|State unknown)$/),
     ).toBeNull();
     const spec = within(links).getByText("Spec").closest("a");
-    expect(spec?.querySelector("svg")).toHaveClass("text-muted-foreground");
+    expect(spec?.querySelector("svg")).toHaveClass("lucide-link");
     expect(
       within(spec as HTMLElement).getByText("example.com/spec"),
     ).toHaveClass("font-mono");
@@ -1102,7 +1125,7 @@ describe("comment box", () => {
   test('says "Commenting as {name}" with no kind pill', () => {
     renderIssue();
     const line = screen.getByText(/^Commenting as/);
-    expect(line).toHaveTextContent("Commenting as Maya Chen. Markdown works.");
+    expect(line).toHaveTextContent("Commenting as Maya Chen");
     expect(within(line).queryByText("Human")).toBeNull();
   });
 
@@ -1301,6 +1324,19 @@ describe("reading order", () => {
     expect(propertyValue("Workflow")).toHaveTextContent(/^Blocked$/);
   });
 
+  test.each([
+    ["in_progress", "in_progress"],
+    ["done", "done"],
+  ] as const)(
+    "status %s with workflow state %s has no Workflow row: Status says it",
+    (status, workflowState) => {
+      renderIssue({
+        issue: { status: "ready", data: issue({ status, workflowState }) },
+      });
+      expect(termsOf(propertiesRegion())).not.toContain("Workflow");
+    },
+  );
+
   test.each(["triage", "canceled"] as const)(
     "an item in %s has no workflow row: its status is all there is",
     (status) => {
@@ -1347,10 +1383,14 @@ describe("reading order", () => {
 });
 
 describe("item type", () => {
-  test("properties run Type, Status, Workflow, Priority, Estimate, Assignee, Labels, Product, Projects, Created, Updated", () => {
-    renderIssue();
+  test("properties run Status, Workflow, Priority, Estimate, Assignee, Labels, Product, Projects, Created, Updated", () => {
+    renderIssue({
+      issue: {
+        status: "ready",
+        data: issue({ status: "open", workflowState: "ready" }),
+      },
+    });
     expect(termsOf(propertiesRegion())).toEqual([
-      "Type",
       "Status",
       "Workflow",
       "Priority",
@@ -1364,17 +1404,12 @@ describe("item type", () => {
     ]);
   });
 
-  test("an issue: the inbox glyph and the word Issue in the byline and Type, filed by its creator", () => {
+  test("an issue: the inbox glyph and the word Issue in the byline, filed by its creator", () => {
     renderIssue();
     const line = byline();
-    for (const type of [
-      within(line).getByText("Issue"),
-      within(propertyValue("Type")).getByText("Issue"),
-    ]) {
-      const glyph = type.querySelector("svg");
-      expect(glyph).toHaveAttribute("data-item-type", "issue");
-      expect(glyph).toHaveClass("lucide-inbox");
-    }
+    const glyph = within(line).getByText("Issue").querySelector("svg");
+    expect(glyph).toHaveAttribute("data-item-type", "issue");
+    expect(glyph).toHaveClass("lucide-inbox");
     expect(line).toHaveTextContent(/Issue\s*TRL-14\s*filed by.*Beta/);
     expect(within(line).getByRole("img", { name: "Beta, bot" })).toBeVisible();
     expect(within(line).queryByText("Bot")).toBeNull();
@@ -1389,7 +1424,6 @@ describe("item type", () => {
     const glyph = within(line).getByText("Todo").querySelector("svg");
     expect(glyph).toHaveAttribute("data-item-type", "todo");
     expect(glyph).toHaveClass("lucide-list-todo");
-    expect(within(propertyValue("Type")).getByText("Todo")).toBeInTheDocument();
     expect(line).toHaveTextContent(/Todo\s*TRL-15\s*planned by.*Alpha/);
   });
 
@@ -1794,7 +1828,7 @@ describe("notes", () => {
       issue: { status: "ready", data: note() },
     });
     const properties = screen.getByRole("region", { name: "Properties" });
-    expect(within(properties).getByText("Note")).toBeInTheDocument();
+    expect(within(byline()).getByText("Note")).toBeInTheDocument();
     expect(within(properties).getByText("Current")).toBeInTheDocument();
     expect(within(properties).queryByText("Assignee")).toBeNull();
     expect(screen.getByText("written by")).toBeInTheDocument();
@@ -1910,7 +1944,6 @@ describe("notes", () => {
       issue: { status: "ready", data: note() },
     });
     expect(termsOf(propertiesRegion())).toEqual([
-      "Type",
       "Status",
       "Labels",
       "Product",
@@ -2170,15 +2203,15 @@ describe("waiting on a person", () => {
     expect(getComputedStyle(nameLine).overflowWrap).toBe("break-word");
   });
 
-  test("the rail names whom after Workflow at lg, and after Priority below", () => {
-    renderIssue({ issue: ready(waitingIssue()) });
+  test("the rail names whom after Status at lg, and after Priority below", () => {
+    renderIssue({
+      issue: ready(waitingIssue({ workflowState: "waiting_on" })),
+    });
     const props = screen.getByRole("region", { name: "Properties" });
     const terms = [...props.querySelectorAll("dt")];
     const labels = terms.map((dt) => dt.textContent);
-    expect(labels.slice(0, 6)).toEqual([
-      "Type",
+    expect(labels.slice(0, 4)).toEqual([
       "Status",
-      "Workflow",
       "Waiting on",
       "Priority",
       "Waiting on",

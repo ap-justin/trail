@@ -165,7 +165,7 @@ function HoursCell({ progress }: { progress: ProjectProgress }) {
         </p>
       )}
       {unestimated > 0 && (
-        <p className="mt-0.5 font-medium">
+        <p className="mt-0.5">
           {`${unestimated} ${plural(unestimated, "unfinished item has", "unfinished items have")} no estimate`}
         </p>
       )}
@@ -199,7 +199,11 @@ function TargetCell({
       <CellLabel>Target date</CellLabel>
       <time
         dateTime={date}
-        className={cn(cellValue, overdue && "text-destructive")}
+        className={cn(
+          cellValue,
+          "whitespace-nowrap",
+          overdue && "text-destructive",
+        )}
       >
         {days === 0 ? "Today" : formatDate(date, now)}
       </time>
@@ -240,7 +244,7 @@ export function ProgressSummary({
 }) {
   return (
     <section aria-label="Progress" className={cn("@container", className)}>
-      <div className="grid grid-cols-[minmax(0,1fr)_--spacing(31)] gap-4 @2xl:grid-cols-[minmax(0,1fr)_--spacing(58)_--spacing(32)] @2xl:gap-x-6">
+      <div className="grid grid-cols-[minmax(0,1fr)_--spacing(32)] gap-4 @2xl:grid-cols-[minmax(0,1fr)_--spacing(58)_--spacing(32)] @2xl:gap-x-6">
         <ProgressCell progress={progress} counts={counts} note={note} />
         <HoursCell progress={progress} />
         <TargetCell progress={progress} now={now} />
