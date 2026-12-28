@@ -364,6 +364,15 @@ describe("groups", () => {
     }
   });
 
+  test("a group lists the item in progress before the open ones", () => {
+    renderProject();
+    expect(
+      [...groupBody("TRL").querySelectorAll("tr[data-item-key]")].map((row) =>
+        row.getAttribute("data-item-key"),
+      ),
+    ).toEqual(["TRL-14", "TRL-22", "TRL-17"]);
+  });
+
   test("below 1024px each group is a section headed the same way", () => {
     renderProject();
     const section = screen.getByRole("region", {

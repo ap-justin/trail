@@ -265,14 +265,10 @@ function ProjectPage() {
                   0,
                 ) ?? 0
               }
+              // A to Z by product, newest first within one
+              order={product === null ? "first" : "newest"}
               notes={
-                filters.type === "note"
-                  ? {
-                      status: filters.status,
-                      // A to Z by product, newest first within one
-                      order: product === null ? "first" : "newest",
-                    }
-                  : undefined
+                filters.type === "note" ? { status: filters.status } : undefined
               }
             />
           )

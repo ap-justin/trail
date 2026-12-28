@@ -233,22 +233,9 @@ export function WaitingOnYou({
   );
 }
 
-function Waited({
-  iso,
-  now,
-  className,
-}: {
-  iso: string;
-  now: Date;
-  className: string;
-}) {
+function Waited({ iso, now }: { iso: string; now: Date }) {
   return (
-    <span
-      className={cn(
-        "shrink-0 text-xs whitespace-nowrap text-muted-foreground",
-        className,
-      )}
-    >
+    <span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground">
       waiting{" "}
       <time dateTime={iso} title={formatAbsolute(iso)}>
         <span aria-hidden="true">{formatWaited(iso, now)}</span>
@@ -259,9 +246,9 @@ function Waited({
 }
 
 /**
- * The bot that asked, the item's type, key and title, then the ask and the controls that
- * answer it; how long it has waited at the right. Below lg the title takes its own line
- * under the key, as a feed row's does.
+ * The bot that asked, the item's type, key and title and how long it has waited, then the
+ * ask and the controls that answer it. Below lg the title takes its own line under the key,
+ * as a feed row's does.
  */
 function WaitingRow({
   item,
@@ -289,25 +276,27 @@ function WaitingRow({
     >
       <ActorAvatar actor={item.waitingSetBy} className="mt-px" />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <TypeIcon type={item.type} />
+        <div className="flex min-w-0 items-baseline gap-2">
+          <span className="flex h-lh shrink-0 items-center self-start">
+            <TypeIcon type={item.type} />
+          </span>
           <RowLink
             href={paths.issue(item.key)}
             label={`${item.key} ${item.title}`}
+            className="shrink-0"
           >
             <KeyText>{item.key}</KeyText>
           </RowLink>
-          <span aria-hidden="true" className="min-w-0 truncate max-lg:hidden">
+          <span
+            aria-hidden="true"
+            className="min-w-0 wrap-anywhere max-lg:hidden"
+          >
             {item.title}
           </span>
           {isNew && <Badge variant="secondary">New</Badge>}
-          <Waited
-            iso={item.waitingSince}
-            now={now}
-            className="ml-auto lg:hidden"
-          />
+          <Waited iso={item.waitingSince} now={now} />
         </div>
-        <div aria-hidden="true" className="truncate lg:hidden">
+        <div aria-hidden="true" className="wrap-anywhere lg:hidden">
           {item.title}
         </div>
         {/* in full: it is answered from here */}
@@ -324,11 +313,6 @@ function WaitingRow({
           className="relative mt-1.5"
         />
       </div>
-      <Waited
-        iso={item.waitingSince}
-        now={now}
-        className="w-22 text-right max-lg:hidden"
-      />
     </li>
   );
 }

@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import {
+  byNeed,
   FilterEmpty,
   GroupHeading,
   type ItemFilters,
@@ -89,6 +90,27 @@ describe("GroupHeading", () => {
   });
 });
 
+test("byNeed puts what waits on a person first and finished work last, keeping the order given within each", () => {
+  const rows = [
+    issueRow({ key: "TRL-9", status: "done" }),
+    issueRow({ key: "TRL-8", status: "open" }),
+    issueRow({ key: "TRL-7", status: "canceled" }),
+    issueRow({ key: "TRL-6", status: "triage" }),
+    issueRow({ key: "TRL-5", status: "in_progress" }),
+    issueRow({ key: "TRL-4", status: "open", waitingOn: "Justin" }),
+    issueRow({ key: "TRL-3", status: "in_progress" }),
+  ];
+  expect(byNeed(rows).map((row) => row.key)).toEqual([
+    "TRL-4",
+    "TRL-5",
+    "TRL-3",
+    "TRL-8",
+    "TRL-6",
+    "TRL-9",
+    "TRL-7",
+  ]);
+});
+
 describe("waiting items in the lists", () => {
   const now = new Date("2026-11-11T12:00:00.000Z");
   const waiting = issueRow({
@@ -150,7 +172,7 @@ describe("waiting items in the lists", () => {
     expect(within(link).getByText(/^Confirm/)).toHaveClass("line-clamp-2");
   });
 
-  test("a phone row's description points only at ids that exist: a waiting row's three, a plain row's two", () => {
+  test("a phone row's description points only at ids that exist: a waiting row's four, a plain row's two", () => {
     renderLists([waiting, issueRow({ key: "TRL-68" })]);
     const describedBy = (key: string) => {
       const ids = phoneLink(key).getAttribute("aria-describedby");
@@ -161,7 +183,7 @@ describe("waiting items in the lists", () => {
       for (const id of describedBy(key))
         expect(document.getElementById(id)).not.toBeNull();
     }
-    expect(describedBy("TRL-67")).toHaveLength(3);
+    expect(describedBy("TRL-67")).toHaveLength(4);
     expect(describedBy("TRL-68")).toHaveLength(2);
   });
 
@@ -202,10 +224,11 @@ describe("waiting items in the lists", () => {
     expect(document.querySelector("[data-waiting-mark]")).toBeNull();
   });
 
-  test("at 1440 a long name can take at most half the title cell, so the title keeps the rest", async () => {
+  test("at 1440 a long title and a long name each wrap inside the title cell", async () => {
     const { container } = renderLists([
       {
         ...waiting,
+        title: "x".repeat(200),
         waitingOn:
           "Maximiliana Featherstonehaugh-Smythe of the Northern Release Desk",
       },
@@ -214,30 +237,28 @@ describe("waiting items in the lists", () => {
     const mark = tableRow("TRL-67").querySelector(
       "[data-waiting-mark]",
     ) as HTMLElement;
-    expect(getComputedStyle(mark).maxWidth).toBe("50%");
+    expect(getComputedStyle(mark).maxWidth).toBe("100%");
     const title = getComputedStyle(
       within(tableRow("TRL-67")).getByRole("link"),
     );
-    expect(title.minWidth).toBe("0px");
-    expect(title.textOverflow).toBe("ellipsis");
+    expect(title.overflowWrap).toBe("anywhere");
+    expect(title.whiteSpace).not.toBe("nowrap");
   });
 
-  test("at 375 a long name truncates inside the marker and the meta line wraps, so nothing runs past the screen", async () => {
+  test("at 375 a long name wraps inside the marker, so nothing runs past the screen", async () => {
     const { container } = renderLists([
       { ...waiting, waitingOn: "Maximiliana Featherstonehaugh-Smythe" },
     ]);
     onTestFinished(await applyCompiledCss(container));
-    const link = phoneLink("TRL-67");
-    const mark = link.querySelector("[data-waiting-mark]") as HTMLElement;
+    const mark = phoneLink("TRL-67").querySelector(
+      "[data-waiting-mark]",
+    ) as HTMLElement;
     expect(getComputedStyle(mark).maxWidth).toBe("100%");
-    expect(getComputedStyle(mark).whiteSpace).toBe("nowrap");
-    const name = getComputedStyle(
-      within(mark).getByText("Maximiliana Featherstonehaugh-Smythe"),
+    const words = getComputedStyle(
+      within(mark).getByText(/Featherstonehaugh-Smythe$/),
     );
-    expect(name.minWidth).toBe("0px");
-    expect(name.textOverflow).toBe("ellipsis");
-    // the marker sits in the meta's `contents` span, so its line is the one above
-    const line = mark.parentElement?.parentElement as Element;
-    expect(getComputedStyle(line).flexWrap).toBe("wrap");
+    expect(words.whiteSpace).not.toBe("nowrap");
+    expect(words.overflowWrap).toBe("anywhere");
+    expect(words.minWidth).toBe("0px");
   });
 });

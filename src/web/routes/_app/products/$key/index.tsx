@@ -151,7 +151,8 @@ function ProductPage() {
           <RowsMissing
             list={items.isPlaceholderData ? undefined : items.data}
             shown={items.data?.items.length ?? 0}
-            notes={type === "note" ? { status, order: "newest" } : undefined}
+            order="newest"
+            notes={type === "note" ? { status } : undefined}
           />
         }
       />

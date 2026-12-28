@@ -4,6 +4,7 @@ import { ActorAvatar } from "@/components/actor";
 import { AppLink, RowLink, textLinkFocus } from "@/components/app-link";
 import { WaitingOnSelect } from "@/components/filter-select";
 import {
+  byNeed,
   FilterEmpty,
   ItemFilterBar,
   type ItemFilters,
@@ -202,7 +203,9 @@ function ItemsBody({
       />
     );
   }
-  const rows = items.data.items.filter((item) => matchesFilters(item, filters));
+  const rows = byNeed(
+    items.data.items.filter((item) => matchesFilters(item, filters)),
+  );
   if (rows.length === 0) {
     return (
       <FilterEmpty
@@ -256,7 +259,8 @@ type PaneName = "items" | "projects" | "updates";
 /**
  * A product's items, filtered by type and status, and its current notes under them,
  * beside an aside of its repository, projects and status updates. Below 1024px the repo
- * sits under the heading and Items, Projects and Status updates switch.
+ * sits under the heading and Items, Projects and Status updates switch; from there to
+ * 1280px the aside sits under the list, which needs the width.
  */
 export function ProductView(props: ProductViewProps) {
   const now = useMinuteClock(props.now);
@@ -298,7 +302,7 @@ export function ProductView(props: ProductViewProps) {
         const picked = panes.find(([value]) => value === next);
         if (picked) setPane(picked[0]);
       }}
-      className="gap-0 lg:gap-8 lg:px-6 lg:py-4 lg:data-horizontal:flex-row"
+      className="gap-0 lg:gap-8 lg:px-6 lg:py-4 xl:data-horizontal:flex-row"
     >
       {detail?.repoUrl && (
         <RepoLink
@@ -363,7 +367,7 @@ export function ProductView(props: ProductViewProps) {
           />
         )}
       </Pane>
-      <aside className="flex flex-col gap-5 lg:w-70 lg:shrink-0">
+      <aside className="flex flex-col gap-5 lg:max-xl:max-w-100 lg:max-xl:px-2 xl:w-70 xl:shrink-0">
         {detail?.repoUrl && (
           <section aria-labelledby={repoHeading} className="max-lg:hidden">
             <AsideHeading id={repoHeading}>Repository</AsideHeading>

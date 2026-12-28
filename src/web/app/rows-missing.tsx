@@ -9,14 +9,17 @@ import type { StatusFilter } from "@/lib/item-status";
 export function RowsMissing({
   list,
   shown,
+  order,
   notes,
 }: {
   list:
     | { nextCursor: string | null; counts: Pick<WebItemCountsView, "notes"> }
     | undefined;
   shown: number;
-  /** Set when the list is of notes: the status filter it counts under and its order. */
-  notes?: { status: StatusFilter | null; order: NotesOrder };
+  /** Which rows the pages held: the newest, or the first by product. */
+  order: NotesOrder;
+  /** Set when the list is of notes: the status filter it counts under. */
+  notes?: { status: StatusFilter | null };
 }) {
   if (!list || list.nextCursor === null) return null;
   return (
@@ -25,9 +28,9 @@ export function RowsMissing({
         ? notesShownText(
             shown,
             noteTotal(list.counts.notes, notes.status),
-            notes.order,
+            order,
           )
-        : `Only the first ${shown.toLocaleString("en-US")} items are shown.`}
+        : `Only the ${order} ${shown.toLocaleString("en-US")} items are shown.`}
     </p>
   );
 }

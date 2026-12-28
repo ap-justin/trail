@@ -5,6 +5,7 @@ import { AppLink, textLinkFocus, textLinkTap } from "@/components/app-link";
 import { BurnUp } from "@/components/burn-up";
 import { ProductSelect, WaitingOnSelect } from "@/components/filter-select";
 import {
+  byNeed,
   FilterEmpty,
   ItemFilterBar,
   type ItemFilters,
@@ -128,7 +129,7 @@ const HIDDEN_FROM_FIGURES =
   "The numbers and graphs here cover only the products you can see.";
 
 /**
- * Lead, Target and Products as a ledger. `aside` (1024px and up): a 68px label column, the
+ * Lead, Target and Products as a ledger. `aside` (1280px and up): a 68px label column, the
  * lead's title under the name, each product's name and key. `inline` (below): Lead alone in
  * a 36px row on an 80px column, the title in line. With items in scope the target is the
  * progress summary's; with none it is a row here, and `inline` adds the products' keys,
@@ -210,7 +211,7 @@ function visibleGroups(
     .filter((g) => !filters.product || g.product.key === filters.product)
     .map((g) => ({
       ...g,
-      items: g.items.filter((item) => matchesFilters(item, filters)),
+      items: byNeed(g.items.filter((item) => matchesFilters(item, filters))),
     }))
     .filter((g) => g.items.length > 0);
 }
@@ -469,7 +470,7 @@ function ProjectBody(props: ProjectBodyProps) {
     product: filters.product,
   };
   return (
-    <div className="flex flex-col lg:flex-row lg:gap-9 lg:px-6 lg:pt-4 lg:pb-7">
+    <div className="flex flex-col lg:gap-9 xl:flex-row lg:px-6 lg:pt-4 lg:pb-7">
       <div className="@container flex min-w-0 flex-1 flex-col">
         <div className="flex flex-col px-4 pt-2 lg:px-2 lg:pt-0">
           <p className="text-xs text-muted-foreground max-lg:sr-only">Goal</p>
@@ -490,7 +491,7 @@ function ProjectBody(props: ProjectBodyProps) {
               Items from products you can't see are not shown.
             </p>
           )}
-          <div className="mt-3 lg:hidden">
+          <div className="mt-3 xl:hidden">
             <ProjectDetails project={project} layout="inline" now={now} />
           </div>
         </div>
@@ -523,8 +524,8 @@ function ProjectBody(props: ProjectBodyProps) {
           />
         )}
       </div>
-      <aside className="flex flex-col gap-6 max-lg:pt-5 max-lg:pb-6 lg:w-67 lg:shrink-0">
-        <section aria-labelledby={detailsHeading} className="max-lg:hidden">
+      <aside className="flex flex-col gap-6 max-lg:pt-5 max-lg:pb-6 lg:max-xl:px-2 xl:w-67 xl:shrink-0">
+        <section aria-labelledby={detailsHeading} className="max-xl:hidden">
           <AsideHeading id={detailsHeading}>Details</AsideHeading>
           <ProjectDetails project={project} layout="aside" now={now} />
         </section>
@@ -539,9 +540,10 @@ function ProjectBody(props: ProjectBodyProps) {
 
 /**
  * A project: its goal and progress, then its steps by stage or its items as a list grouped
- * by product, beside Details and the past status updates. Only the viewer's products
- * ever show; when the project has others, one line says the figures cover only those,
- * never which are missing.
+ * by product, beside Details and the past status updates. Below 1280px the steps or list
+ * need the width: Details sits above them and the status updates under them. Only the
+ * viewer's products ever show; when the project has others, one line says the figures cover
+ * only those, never which are missing.
  */
 export function ProjectView({
   project,

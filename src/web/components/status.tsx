@@ -266,7 +266,7 @@ export function waitingOnOf(item: Waitable): string | null {
 
 /**
  * "Waiting on Justin" on a warm pill: the words are its name, the hourglass is decoration.
- * Never wraps; a long name truncates. Not a status. Nothing while the item waits on nobody.
+ * Wraps only where a line can't hold it. Not a status. Nothing while the item waits on nobody.
  */
 export function WaitingMark({
   item,
@@ -281,50 +281,45 @@ export function WaitingMark({
     <span
       data-waiting-mark
       className={cn(
-        "inline-flex h-5 max-w-full min-w-0 items-center gap-1 rounded-sm bg-warning-muted px-1.5 text-2xs font-medium whitespace-nowrap text-foreground",
+        "inline-flex min-h-5 max-w-full min-w-0 items-start gap-1 rounded-sm bg-warning-muted px-1.5 py-0.5 text-2xs font-medium text-foreground",
         className,
       )}
     >
-      <HourglassIcon
-        aria-hidden="true"
-        className="size-3 shrink-0 text-warning"
-      />
-      <span className="shrink-0">Waiting on</span>{" "}
-      <span className="min-w-0 truncate">{name}</span>
+      <span className="flex h-lh shrink-0 items-center">
+        <HourglassIcon aria-hidden="true" className="size-3 text-warning" />
+      </span>
+      <span className="min-w-0 wrap-anywhere">Waiting on {name}</span>
     </span>
   );
 }
 
 /**
  * "Parked until Dec 26, 09:00" on a grey pill. Nothing on an item that isn't parked, or
- * while it waits on someone, whose marker comes first. `short` is "Parked" alone, for a
- * narrow row that says until when in its name.
+ * while it waits on someone, whose marker comes first.
  */
 export function ParkedMark({
   item,
-  short = false,
   className,
 }: {
   item: Waitable & { parkedUntil: string | null };
-  short?: boolean;
   className?: string;
 }) {
   if (item.parkedUntil === null || waitingOnOf(item) !== null) return null;
   return (
     <span
       className={cn(
-        "inline-flex h-5 max-w-full min-w-0 items-center gap-1 rounded-sm bg-muted px-1.5 text-2xs font-medium whitespace-nowrap text-foreground",
+        "inline-flex min-h-5 max-w-full min-w-0 items-start gap-1 rounded-sm bg-muted px-1.5 py-0.5 text-2xs font-medium text-foreground",
         className,
       )}
     >
-      <CirclePauseIcon
-        aria-hidden="true"
-        className="size-3 shrink-0 text-muted-foreground"
-      />
-      <span className="min-w-0 truncate">
-        {short
-          ? "Parked"
-          : `Parked until ${formatUntil(item.parkedUntil, new Date())}`}
+      <span className="flex h-lh shrink-0 items-center">
+        <CirclePauseIcon
+          aria-hidden="true"
+          className="size-3 text-muted-foreground"
+        />
+      </span>
+      <span className="min-w-0">
+        Parked until {formatUntil(item.parkedUntil, new Date())}
       </span>
     </span>
   );

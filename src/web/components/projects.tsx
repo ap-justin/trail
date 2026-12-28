@@ -159,7 +159,7 @@ function ProjectCards({
         <li
           key={project.slug}
           data-project-slug={project.slug}
-          className="relative flex flex-col gap-2 px-4 py-3.5"
+          className="relative flex flex-col gap-2 px-4 py-3.5 lg:px-2"
         >
           <div className="flex flex-col gap-0.5">
             <div className="flex items-start justify-between gap-2">

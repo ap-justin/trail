@@ -298,12 +298,12 @@ describe("an item waiting on someone", () => {
     expect(within(link).getByText(ask)).toHaveClass("line-clamp-2");
   });
 
-  test("a parked item says so in its row, and until when in the link's name", () => {
+  test("a parked item says until when, in its row and in the link's name", () => {
     const year = new Date().getFullYear();
     const parkedUntil = new Date(year, 11, 26, 9).toISOString();
     renderItems([{ ...base, parkedUntil }]);
     const link = itemLink();
-    expect(link).toHaveTextContent("Parked");
+    expect(link).toHaveTextContent("Parked until Dec 26, 09:00");
     expect(link).toHaveAccessibleName(
       "Issue TRL-14 Team access: invite people OLD-187, parked until Dec 26, 09:00",
     );

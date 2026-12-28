@@ -43,28 +43,21 @@ export function TargetDate({ date, now }: { date: string; now: Date }) {
 
 /**
  * Health with its word, drawn only beside a status update: the health is the latest
- * update's, so with none there is nothing to show, or `empty` where a column needs a word.
+ * update's, so with none there is nothing to show.
  */
 export function UpdateHealth({
   of,
-  empty = null,
   className,
 }: {
   of: {
     health: ProjectHealth | null;
     latestStatusUpdate: WebStatusUpdateView | null;
   };
-  empty?: ReactNode;
   className?: string;
 }) {
-  if (!of.latestStatusUpdate || !of.health) return empty;
+  if (!of.latestStatusUpdate || !of.health) return null;
   return <HealthPill health={of.health} className={className} />;
 }
-
-/** A Health cell with no status update behind it. */
-export const NO_HEALTH = (
-  <span className="text-muted-foreground">No update yet</span>
-);
 
 export const NO_STATUS_UPDATE = "No status update yet";
 
