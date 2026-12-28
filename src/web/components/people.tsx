@@ -458,7 +458,7 @@ function PersonRow({
     <li
       data-person={personId(person)}
       className={cn(
-        "flex flex-col gap-2 border-b border-rule py-3 max-lg:mx-4 lg:min-h-14 lg:flex-row lg:flex-wrap lg:items-center lg:gap-3 lg:px-2 lg:py-2",
+        "flex flex-col gap-2 py-3 max-lg:mx-4 lg:-mx-2 lg:min-h-14 lg:flex-row lg:flex-wrap lg:items-center lg:gap-3 lg:px-2 lg:py-2",
         editing && "lg:my-1.5 lg:rounded-xl lg:border lg:bg-muted lg:py-3",
       )}
     >
@@ -650,7 +650,7 @@ export function PeopleView(props: PeopleViewProps) {
             id={listHeading}
             ref={headingRef}
             tabIndex={-1}
-            className="mb-1 font-medium outline-none max-lg:px-4"
+            className="mb-1 text-base font-semibold outline-none max-lg:px-4"
           >
             People
             {props.status === "ready" && (

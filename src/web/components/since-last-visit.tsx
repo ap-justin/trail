@@ -105,8 +105,11 @@ function News({
   return (
     <section aria-labelledby={headingId} className={className}>
       <div className="flex items-center gap-3 px-4 lg:px-3">
-        <div className="flex min-w-0 flex-1 flex-wrap gap-x-2 text-xs text-muted-foreground">
-          <h2 id={headingId} className="font-medium">
+        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 text-muted-foreground">
+          <h2
+            id={headingId}
+            className="text-base font-semibold text-foreground"
+          >
             New since{" "}
             <time
               dateTime={seenAt}
@@ -161,7 +164,7 @@ function News({
                 {items.map((item) => (
                   <li
                     key={item.key}
-                    className="relative flex min-h-11 items-center gap-2 px-4 hover:bg-muted/50 max-lg:border-b max-lg:border-rule lg:min-h-7 lg:rounded-xl lg:px-3"
+                    className="relative flex min-h-11 items-center gap-2 px-4 hover:bg-muted/50 lg:min-h-7 lg:rounded-xl lg:px-3"
                   >
                     <StatusIcon status={status} />
                     <RowLink

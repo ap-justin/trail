@@ -228,7 +228,7 @@ function ItemsBody({
 
 function ProjectItem({ project, now }: { project: WebProjectView; now: Date }) {
   return (
-    <li className="relative flex flex-col gap-1 border-b border-rule py-2 max-lg:px-4 max-lg:py-3">
+    <li className="relative flex flex-col gap-1 py-2 max-lg:px-4 max-lg:py-3">
       <span className="flex min-w-0 items-center gap-2">
         <RowLink
           href={paths.project(project.slug)}

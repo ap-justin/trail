@@ -2106,7 +2106,11 @@ describe("waiting on a person", () => {
     const callout = screen.getByRole("region", { name: "Waiting on Justin" });
     expect(within(callout).getByText(ask)).not.toHaveClass("line-clamp-2");
     expect(callout).toHaveTextContent(
-      /Asked by Alpha · [A-Z][a-z]{2} \d{1,2}, \d{2}:\d{2} · waiting 2 days$/,
+      /Asked by Alpha [A-Z][a-z]{2} \d{1,2}, \d{2}:\d{2} waiting 2 days$/,
+    );
+    expect(within(callout).getByRole("time")).toHaveAttribute(
+      "datetime",
+      since,
     );
     expect(
       screen

@@ -650,25 +650,17 @@ describe("teams in the sidebar", () => {
   }
   const teamsNav = () => screen.getByRole("navigation", { name: "Teams" });
 
-  test("teams list apart under the Teams label, after the products, each with a Team badge", () => {
+  test("teams list apart under the Teams label", () => {
     renderWithTeams([
       { key: "LDG", name: "Ledger", kind: "team" },
       { key: "TRL", name: "trail", kind: "product" },
       { key: "OPB", name: "OpenBot" },
     ]);
     expect(names(productsNav())).toEqual(["trail TRL", "OpenBot OPB"]);
-    expect(names(teamsNav())).toEqual(["Ledger LDG Team"]);
+    expect(names(teamsNav())).toEqual(["Ledger LDG"]);
     expect(
       within(teamsNav()).getByRole("heading", { name: "Teams" }),
     ).toBeInTheDocument();
-    expect(within(productsNav()).queryByText("Team")).toBeNull();
-  });
-
-  test("the Team badge is neutral, never the bot teal", () => {
-    renderWithTeams([{ key: "LDG", name: "Ledger", kind: "team" }]);
-    const badge = within(teamsNav()).getByText("Team");
-    expect(badge).toHaveClass("text-muted-foreground");
-    expect(badge.className).not.toMatch(/-bot\b/);
   });
 
   test("with no team there is no Teams label", () => {
@@ -676,7 +668,6 @@ describe("teams in the sidebar", () => {
     expect(
       screen.queryByRole("navigation", { name: "Teams" }),
     ).not.toBeInTheDocument();
-    expect(screen.queryByText("Team")).toBeNull();
   });
 
   test("a viewer who sees only teams has no Products label", () => {
@@ -684,7 +675,7 @@ describe("teams in the sidebar", () => {
     expect(
       screen.queryByRole("navigation", { name: "Products" }),
     ).not.toBeInTheDocument();
-    expect(names(teamsNav())).toEqual(["Ledger LDG Team"]);
+    expect(names(teamsNav())).toEqual(["Ledger LDG"]);
   });
 
   test("a team's page marks its row in the Teams list", () => {
@@ -696,7 +687,7 @@ describe("teams in the sidebar", () => {
       "LDG",
     );
     expect(
-      within(teamsNav()).getByRole("link", { name: "Ledger LDG Team" }),
+      within(teamsNav()).getByRole("link", { name: "Ledger LDG" }),
     ).toHaveAttribute("aria-current", "page");
   });
 });

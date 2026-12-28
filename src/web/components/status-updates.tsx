@@ -146,7 +146,7 @@ export function AsideHeading({
       id={id}
       tabIndex={-1}
       className={cn(
-        "flex h-8 items-center gap-1.5 font-medium outline-none",
+        "flex h-8 items-center gap-1.5 text-base font-semibold outline-none",
         className,
       )}
     >
@@ -251,7 +251,7 @@ export function PastStatusUpdates({
         ref={headingRef}
         id={headingId}
         tabIndex={-1}
-        className="font-semibold outline-none max-lg:px-4"
+        className="text-base font-semibold outline-none max-lg:px-4"
       >
         {updates.status === "ready" ? (
           <button

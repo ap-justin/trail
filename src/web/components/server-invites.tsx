@@ -11,7 +11,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { ServerMark } from "@/components/bot-access";
-import { BotAvatar, modes } from "@/components/bot-access-messaging";
+import { BotAvatar, modes, peers } from "@/components/bot-access-messaging";
 import { accessLabel } from "@/components/bot-access-scope";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -73,19 +73,26 @@ const failure = (cause: unknown) =>
     : "Something went wrong on our side. Try again.";
 
 /**
- * The ceiling in two lines with at most one "·" each: what it reaches (a scoped
- * ceiling reads "Scoped ·" then its products and projects), then what a bot
- * may do and how it may message.
+ * The ceiling: what it reaches (a scoped one reads "Scoped" then its products and
+ * projects), then what a bot may do and how it may message, a line each.
  */
 function ceilingLines(ceiling: Scope): { reach: ReactNode; detail: ReactNode } {
-  const { mode, peers } = ceiling.messaging;
-  const messaging = mode === "off" ? "No messaging" : modes[mode];
-  const allBots = peers === "all" && mode !== "off";
-  if (ceiling.inboxOnly)
-    return {
-      reach: "Inbox only",
-      detail: allBots ? `${messaging} · All bots` : messaging,
-    };
+  const { mode } = ceiling.messaging;
+  const messaging =
+    mode === "off" ? (
+      "No messaging"
+    ) : (
+      <>
+        Messaging <span className="ml-1 text-foreground">{modes[mode]}</span>
+        {ceiling.messaging.peers === "all" && (
+          <>
+            {" "}
+            <span className="ml-1">{peers.all}</span>
+          </>
+        )}
+      </>
+    );
+  if (ceiling.inboxOnly) return { reach: "Inbox only", detail: messaging };
   const reach = [
     ...(ceiling.products ?? ["All products"]),
     ...(ceiling.projects ?? ["All projects"]),
@@ -94,8 +101,8 @@ function ceilingLines(ceiling: Scope): { reach: ReactNode; detail: ReactNode } {
     reach:
       accessLabel(ceiling) === "Scoped" ? (
         <>
-          {"Scoped · "}
-          <span className="font-mono text-xs">{reach.join(", ")}</span>
+          Scoped{" "}
+          <span className="ml-1 font-mono text-xs">{reach.join(", ")}</span>
         </>
       ) : (
         accessLabel(ceiling)
@@ -104,14 +111,14 @@ function ceilingLines(ceiling: Scope): { reach: ReactNode; detail: ReactNode } {
       <>
         <span className="font-mono">
           {ceiling.actions?.join(", ") ?? "All actions"}
-        </span>
-        {` · ${allBots ? `${messaging}, all bots` : messaging}`}
+        </span>{" "}
+        <span className="block">{messaging}</span>
       </>
     ),
   };
 }
 
-/** A bot's own scope on its row: what it reaches, then (muted) what it may do, no "·". */
+/** A bot's own scope on its row: what it reaches, then (muted) what it may do. */
 function scopeLine(scope: Scope): { reach: string; actions: string | null } {
   if (scope.inboxOnly) return { reach: "Inbox only", actions: null };
   if (accessLabel(scope) === "All access")
@@ -553,12 +560,12 @@ function BotRow({
   const key = `trail_${bot.keyPrefix}`;
   const revoked = bot.revokedAt !== null;
   // from lg: name, scope, key, joined, action in 170/1fr/120/48/112 columns.
-  // below lg: the avatar beside three stacked lines (name, scope, key · joined), the action at the right.
+  // below lg: the avatar beside three stacked lines (name, scope, key and joined), the action at the right.
   return (
     <li
       ref={row}
       tabIndex={-1}
-      className="grid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-0.5 border-b border-rule py-2.5 last:border-b-0 lg:min-h-12 lg:grid-cols-[--spacing(42.5)_minmax(0,1fr)_--spacing(30)_--spacing(12)_--spacing(28)] lg:gap-x-4 lg:py-1.5"
+      className="grid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-0.5 py-2.5 lg:min-h-12 lg:grid-cols-[--spacing(42.5)_minmax(0,1fr)_--spacing(30)_--spacing(12)_--spacing(28)] lg:gap-x-4 lg:py-1.5"
     >
       <div className="flex min-w-0 items-center gap-2 max-lg:contents">
         <span className="flex max-lg:col-start-1 max-lg:row-span-3 max-lg:row-start-1 max-lg:self-start">
@@ -589,7 +596,8 @@ function BotRow({
         {joined}
       </p>
       <p className="col-start-2 row-start-3 truncate text-xs text-muted-foreground lg:hidden">
-        <span className="font-mono">{key}</span> · Joined {joined}
+        <span className="font-mono">{key}</span>{" "}
+        <span className="ml-1">Joined {joined}</span>
       </p>
       <div className="flex items-center justify-end max-lg:col-start-3 max-lg:row-span-3 max-lg:row-start-1 max-lg:self-stretch">
         {bot.revokedAt ? (
@@ -711,7 +719,7 @@ function InviteCard({
       ) : (
         <Facts invite={invite} now={now} />
       )}
-      <div className="mt-4 border-t border-rule pt-3">
+      <div className="mt-6">
         <div className="flex min-h-8 items-center justify-between gap-3">
           <h4 className="text-xs font-medium text-muted-foreground">
             Joined through this invite

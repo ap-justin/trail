@@ -26,7 +26,7 @@ const tabsListVariants = cva(
     variants: {
       variant: {
         default: "bg-muted",
-        // the one section rule kept: full width in --border, under the active tab's ink line
+        // a full-width rule in --border, under the active tab's ink line
         line: "bg-transparent",
       },
     },

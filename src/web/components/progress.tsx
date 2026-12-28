@@ -257,7 +257,7 @@ function productHoursLine(product: ProductProgress): string {
     return "No estimates yet";
   const left = `${formatHours(product.hoursLeft)} h left`;
   return unestimated > 0
-    ? `${left} · ${unestimated} without an estimate`
+    ? `${left}, ${unestimated} ${plural(unestimated, "item", "items")} without an estimate`
     : left;
 }
 

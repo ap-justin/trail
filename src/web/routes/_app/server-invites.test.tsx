@@ -130,7 +130,7 @@ test("the list shows each invite's state, bots and expiry, with both tabs counte
   ).toHaveAttribute("href", "/people");
 });
 
-test("a scoped ceiling reads Scoped then its reach, a bot's scope has no prefix, and each line keeps at most one dot", async () => {
+test("a scoped ceiling reads Scoped then its reach, then its actions and messaging, and a bot's scope has no prefix", async () => {
   signedInAs("owner");
   serveInvites([
     serverInvite(),
@@ -148,13 +148,26 @@ test("a scoped ceiling reads Scoped then its reach, a bot's scope has no prefix,
       bots: [],
       joinedCount: 0,
     }),
+    serverInvite({
+      id: "invite-three",
+      name: "Quiet server",
+      tokenPrefix: "5c4b3a29",
+      ceiling: {
+        products: ["TRL"],
+        projects: [],
+        actions: ["read"],
+        messaging: { mode: "off", peers: "all", bots: [] },
+      },
+      bots: [],
+      joinedCount: 0,
+    }),
   ]);
   renderApp(path);
   const scoped = await card();
   const ceiling = within(scoped).getByText("Ceiling").nextElementSibling;
   const [reach, detail] = [...(ceiling?.children ?? [])];
-  expect(reach).toHaveTextContent(/^Scoped · TRL, KRU$/);
-  expect(detail).toHaveTextContent(/^read, comments · Reply only$/);
+  expect(reach).toHaveTextContent(/^Scoped TRL, KRU$/);
+  expect(detail).toHaveTextContent(/^read, comments Messaging Reply only$/);
 
   const hazel = within(scoped).getByText("Hazel").closest("li");
   if (!hazel) throw new Error("Hazel's row is missing");
@@ -165,7 +178,13 @@ test("a scoped ceiling reads Scoped then its reach, a bot's scope has no prefix,
   const inbox = await card("Inbox server");
   const inboxCeiling = within(inbox).getByText("Ceiling").nextElementSibling;
   expect(inboxCeiling?.children[0]).toHaveTextContent(/^Inbox only$/);
-  expect(inboxCeiling?.children[1]).toHaveTextContent(/^Send · All bots$/);
+  expect(inboxCeiling?.children[1]).toHaveTextContent(
+    /^Messaging Send All bots$/,
+  );
+
+  const quiet = await card("Quiet server");
+  const quietCeiling = within(quiet).getByText("Ceiling").nextElementSibling;
+  expect(quietCeiling?.children[1]).toHaveTextContent(/^read No messaging$/);
 });
 
 test("with no invites the page explains how one is made and the tab has no count", async () => {
@@ -305,7 +324,7 @@ test("editing keeps the ceiling and token in view, with the fields in place of b
   await user.click(within(invite).getByRole("button", { name: "Edit" }));
   expect(
     within(invite).getByText("Ceiling").nextElementSibling,
-  ).toHaveTextContent("Scoped · TRL, KRU");
+  ).toHaveTextContent("Scoped TRL, KRU");
   expect(within(invite).getByText("trail_inv_0a1b2c3d")).toBeVisible();
   expect(within(invite).queryByText("3 of 10")).toBeNull();
   expect(within(invite).queryByText("in 10 days")).toBeNull();

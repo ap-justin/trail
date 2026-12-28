@@ -105,7 +105,7 @@ describe("people list", () => {
     ).toBeInTheDocument();
   });
 
-  test('a pending invite says "Invited · hasn\'t signed in"', () => {
+  test('a pending invite says "Invited, hasn\'t signed in"', () => {
     renderPeople();
     expect(
       row("alpha-dev").getByText("Invited, hasn't signed in"),

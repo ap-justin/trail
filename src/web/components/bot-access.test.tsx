@@ -223,6 +223,40 @@ test("an empty selection cannot turn into an unrestricted key", async () => {
   );
 });
 
+test("a signup says which bots it asked to message, product owners first", () => {
+  setup();
+  expect(screen.getByText(/^Messaging requested/)).toHaveTextContent(
+    /^Messaging requested Send Ada, Max, Helper$/,
+  );
+});
+
+test("a signup that asked for no messaging says Off and names no bots", () => {
+  setup({ messaging: { mode: "off", peers: "all", bots: [] } });
+  expect(screen.getByText(/^Messaging requested/)).toHaveTextContent(
+    /^Messaging requested Off$/,
+  );
+});
+
+test("an approved signup says who approved it and when", () => {
+  setup(
+    {},
+    {
+      status: "claimed",
+      approvedName: "Sample",
+      approvedScope: {
+        products: ["A"],
+        projects: [],
+        actions: ["read"],
+        messaging: { mode: "send", peers: "scoped", bots: [] },
+      },
+      decidedAt: new Date(2025, 11, 2, 9, 41).toISOString(),
+    },
+  );
+  expect(screen.getByText(/^Approved by/)).toHaveTextContent(
+    /^Approved by Owner Dec 2, 2025$/,
+  );
+});
+
 test("limiting actions only keeps unrestricted products and projects when messaging changes", async () => {
   const { press, code, onApprove } = setup({ products: null, projects: null });
   await press("Reply only");

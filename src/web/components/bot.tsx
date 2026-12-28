@@ -262,16 +262,14 @@ function MessagingFacts({
   return (
     <>
       <Fact term="Messaging">
-        <Value>
-          {mode !== "off" && allBots
-            ? `${modes[mode]} · ${peers.all}`
-            : modes[mode]}
-        </Value>
-        {mode !== "off" && !allBots && (
+        <Value>{modes[mode]}</Value>
+        {mode !== "off" && (
           <Value muted>
-            {bots.length > 0
-              ? `${peers.scoped}: ${bots.join(", ")}`
-              : "No bots listed"}
+            {allBots
+              ? peers.all
+              : bots.length > 0
+                ? `${peers.scoped}: ${bots.join(", ")}`
+                : "No bots listed"}
           </Value>
         )}
       </Fact>
@@ -428,10 +426,7 @@ function ContactsList({ contacts, now }: ContactsProps) {
       </div>
       <ul>
         {contacts.map((contact) => (
-          <li
-            key={contact.bot.id}
-            className="relative flex gap-2.5 border-b border-rule py-3 last:border-b-0"
-          >
+          <li key={contact.bot.id} className="relative flex gap-2.5 py-3">
             <ActorAvatar actor={contact.bot} size="md" />
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <div className="flex items-baseline justify-between gap-3">

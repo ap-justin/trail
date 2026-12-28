@@ -35,7 +35,7 @@ export function AccountPanel({
           <KeyText className="truncate font-normal">{viewer.handle}</KeyText>
         </div>
       </div>
-      <h2 id={themeHeading} className="mt-6 mb-2 font-medium">
+      <h2 id={themeHeading} className="mt-6 mb-2 text-base font-semibold">
         Theme
       </h2>
       <ToggleGroup

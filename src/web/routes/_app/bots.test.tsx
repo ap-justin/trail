@@ -514,7 +514,7 @@ test("a bot's facts follow its level, its projects and its messaging", async () 
   expect(times(screen.getByRole("main"))).toEqual(["2026-11-11T09:00:00.000Z"]);
   expect(fact("Products")).toEqual(["All products", "trail TRL Owner"]);
   expect(fact("Projects")).toEqual(["All projects"]);
-  expect(fact("Messaging")).toEqual(["Send · All bots"]);
+  expect(fact("Messaging")).toEqual(["Send", "All bots"]);
   expect(fact("New message")).toEqual(["Wakes it"]);
   expect(fact("Works for")).toEqual(["Not set"]);
 

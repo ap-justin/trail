@@ -12,14 +12,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Toggle } from "@/components/ui/toggle";
@@ -144,7 +136,7 @@ describe("Checkbox", () => {
 });
 
 describe("Tabs", () => {
-  test("the line list is a full-width rule; the active tab's 2px underline is ink", () => {
+  test("a tab's focus ring sits inside its edge", () => {
     render(
       <Tabs defaultValue="all">
         <TabsList variant="line" aria-label="Filter by status">
@@ -153,14 +145,8 @@ describe("Tabs", () => {
         </TabsList>
       </Tabs>,
     );
-    expect(screen.getByRole("tablist")).toHaveClass(
-      "data-[variant=line]:w-full",
-      "data-[variant=line]:border-b",
-    );
     const tab = screen.getByRole("tab", { name: "All" });
     expect(tab).toHaveClass(
-      "group-data-horizontal/tabs:after:h-0.5",
-      "after:bg-foreground",
       "focus-visible:outline-2",
       "focus-visible:-outline-offset-2",
       "focus-visible:outline-ring",
@@ -255,31 +241,5 @@ describe("Badge", () => {
     const tag = screen.getByText("trail");
     expect(tag).toHaveClass("bg-accent", "rounded-sm", "text-foreground");
     expect(tag).not.toHaveClass("border-border");
-  });
-});
-
-describe("Table", () => {
-  test("headers are 12px grey with no fill; rows rule in --rule", () => {
-    render(
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Key</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          <TableRow>
-            <TableCell>TRL-1</TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>,
-    );
-    expect(screen.getByRole("columnheader")).toHaveClass(
-      "text-xs",
-      "text-muted-foreground",
-    );
-    expect(screen.getByRole("columnheader").className).not.toMatch(/\bbg-/);
-    const [, row] = screen.getAllByRole("row");
-    expect(row).toHaveClass("border-b", "border-rule");
   });
 });

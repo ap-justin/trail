@@ -456,7 +456,9 @@ test("the owner can narrow an existing key to inbox only without renaming the bo
     await screen.findByRole("heading", { name: "Permissions updated for Pip" }),
   ).toHaveFocus();
   expect(screen.getByText("Inbox only")).toBeVisible();
-  expect(screen.getByText("Reply only · No bots listed")).toBeVisible();
+  expect(
+    screen.getByText("Messaging", { selector: "dt" }).nextElementSibling,
+  ).toHaveTextContent(/^Reply only No bots listed$/);
   expect(writes).toEqual([
     {
       userCode: "DDDD-EEEE",
@@ -662,7 +664,7 @@ test("an approved invite shows its token prefix and links to the invite list", a
         status: "claimed",
         approvedName: view.bot.name,
         approvedScope: view.requestedScope,
-        decidedAt: new Date().toISOString(),
+        decidedAt: new Date(2025, 11, 2, 9, 41).toISOString(),
         invite: { id: "invite-one", name: "Better Giving server" },
       }),
     ),
@@ -671,6 +673,9 @@ test("an approved invite shows its token prefix and links to the invite list", a
   await screen.findByRole("heading", {
     name: "Invite approved for Better Giving server",
   });
+  expect(screen.getByText(/^Approved by/)).toHaveTextContent(
+    /^Approved by Jordan Smith Dec 2, 2025$/,
+  );
   expect(screen.getByText("Sent to the bot that asked")).toBeVisible();
   expect(await screen.findByText("trail_inv_0a1b2c3d")).toBeVisible();
   expect(
@@ -740,7 +745,9 @@ test("a collected invite whose list fails says so and loads it on Try again", as
     .click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("trail_inv_0a1b2c3d")).toBeVisible();
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.getByText("Expires", { selector: "dt" })).toBeVisible();
+  expect(
+    screen.getByText("Expires", { selector: "dt" }).nextElementSibling,
+  ).toHaveTextContent(/ in 10 days$/);
 });
 
 test.each([
@@ -771,14 +778,16 @@ test.each([
             { key: "TRL", kind: "product", name: "trail", ownerId: "otto" },
             { key: "BGP", kind: "product", name: "Platform", ownerId: "otto" },
           ],
-          decidedAt: new Date().toISOString(),
+          decidedAt: new Date(2025, 11, 2, 9, 41).toISOString(),
           invite: { id: "invite-one", name: "Better Giving server" },
         }),
       ),
     );
     renderApp(path);
     await screen.findByRole("heading", { name: "Access approved for Ada" });
-    expect(screen.getByText(/^Approved through invite/)).toBeVisible();
+    expect(screen.getByText(/^Approved through invite/)).toHaveTextContent(
+      /^Approved through invite Better Giving server Dec 2, 2025, 9:41 AM$/,
+    );
     expect(
       screen.getByRole("link", { name: "Better Giving server" }),
     ).toHaveAttribute("href", "/people/invites");

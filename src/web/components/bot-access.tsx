@@ -15,8 +15,8 @@ import {
   BotAvatar,
   explicitIds,
   MessagingEditor,
+  MessagingSummary,
   messagingRows,
-  messagingSummary,
 } from "@/components/bot-access-messaging";
 import {
   accessLabel,
@@ -250,7 +250,9 @@ function ScopeDetails({
           </Details>
         </>
       )}
-      <Details label="Messaging">{messagingSummary(request, scope)}</Details>
+      <Details label="Messaging">
+        <MessagingSummary request={request} scope={scope} />
+      </Details>
     </>
   );
 }
@@ -334,6 +336,17 @@ function SuccessHeading({ children }: { children: ReactNode }) {
   );
 }
 
+/** When it was approved, after who by. */
+function DecidedAt({ at, now }: { at: string | null; now: Date }) {
+  if (!at) return null;
+  return (
+    <>
+      {" "}
+      <span className="ml-1">{formatRelative(at, now)}</span>
+    </>
+  );
+}
+
 function InviteApproved({
   request,
   ownerName,
@@ -370,7 +383,7 @@ function InviteApproved({
           <SuccessHeading>Invite approved for {bot.name}</SuccessHeading>
           <p className="text-xs text-muted-foreground">
             Approved by {ownerName}
-            {decidedAt && ` · ${formatRelative(decidedAt, now)}`}
+            <DecidedAt at={decidedAt} now={now} />
           </p>
         </div>
       </header>
@@ -403,10 +416,9 @@ function InviteApproved({
             <Details label="Expires">
               {invite ? (
                 <>
-                  {formatFullDay(new Date(invite.expiresAt))}
-                  <span className="text-muted-foreground">
-                    {" "}
-                    · {inDays(invite.expiresAt, now)}
+                  {formatFullDay(new Date(invite.expiresAt))}{" "}
+                  <span className="ml-1 text-muted-foreground">
+                    {inDays(invite.expiresAt, now)}
                   </span>
                 </>
               ) : loading ? (
@@ -491,12 +503,17 @@ function Approved({
               >
                 {via.name}
               </AppLink>
-              {decidedAt && ` · ${formatDayTime(decidedAt, now)}`}
+              {decidedAt && (
+                <>
+                  {" "}
+                  <span className="ml-1">{formatDayTime(decidedAt, now)}</span>
+                </>
+              )}
             </p>
           ) : (
             <p className="text-xs text-muted-foreground">
               Approved by {ownerName}
-              {decidedAt && ` · ${formatRelative(decidedAt, now)}`}
+              <DecidedAt at={decidedAt} now={now} />
             </p>
           )}
         </div>
@@ -883,7 +900,7 @@ function Form({
   const expiry = `in ${minutes} min`;
   const detail = bot.keyPrefix ?? bot.label;
   return (
-    <div className="mx-auto grid w-full max-w-268 gap-x-12 px-4 pt-4 pb-10 wrap-anywhere lg:grid-cols-[minmax(0,1fr)_--spacing(70)] lg:px-8 lg:pt-7">
+    <div className="grid gap-x-12 px-4 pt-4 pb-10 wrap-anywhere lg:grid-cols-[minmax(0,--spacing(170))_--spacing(70)] lg:justify-between lg:pt-7 lg:pr-6 lg:pl-8">
       <form
         ref={form}
         className={cn(
@@ -942,8 +959,7 @@ function Form({
                   {signup ? "Approve" : "Update permissions for"} {bot.name}
                 </h2>
                 <p className="mt-1 text-xs text-muted-foreground lg:text-sm">
-                  {bot.title}
-                  {bot.title && detail && " · "}
+                  {bot.title && <span className="mr-1">{bot.title}</span>}{" "}
                   <span className="font-mono text-xs">{detail}</span>
                 </p>
               </div>
@@ -959,7 +975,10 @@ function Form({
             )}
             {signup && (
               <p className="mt-1.5">
-                Messaging requested · {messagingSummary(request, original)}
+                Messaging requested{" "}
+                <span className="ml-1 text-foreground">
+                  <MessagingSummary request={request} scope={original} />
+                </span>
               </p>
             )}
           </div>
@@ -1120,7 +1139,7 @@ function Form({
         </div>
       </form>
       <aside className="sticky top-19 hidden min-w-0 self-start lg:block">
-        <h3 className="mb-3 font-semibold">Request details</h3>
+        <h3 className="mb-3 text-base font-semibold">Request details</h3>
         <dl className="mb-5 grid grid-cols-[--spacing(22)_minmax(0,1fr)] gap-y-2.5 text-xs">
           <Details label="Type">{kind}</Details>
           {/* an invite request's bot is the invite's name, not an agent, so it gets no Bot row */}

@@ -26,7 +26,7 @@ import {
   textLinkFocus,
 } from "@/components/app-link";
 import { Logo } from "@/components/logo";
-import { KeyPill, KeyText, TeamBadge } from "@/components/text";
+import { KeyPill, KeyText } from "@/components/text";
 import { useTheme } from "@/components/theme-provider";
 import { Button } from "@/components/ui/button";
 import {
@@ -43,7 +43,7 @@ import {
 import { Input } from "@/components/ui/input";
 import type { WebProductRefView } from "@/lib/api-types";
 import { paths } from "@/lib/paths";
-import { isTeam, splitByKind, type WithKind } from "@/lib/product-kind";
+import { splitByKind, type WithKind } from "@/lib/product-kind";
 import { type ThemeChoice, themeChoices, themeLabels } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
@@ -256,12 +256,6 @@ function ProductGroup({
             <KeyPill className={cn(current && "text-current")}>
               {product.key}
             </KeyPill>
-            {isTeam(product) && (
-              <>
-                {" "}
-                <TeamBadge className={cn(current && "text-current")} />
-              </>
-            )}
           </AppLink>
         );
       })}
@@ -536,13 +530,14 @@ export function AppShell({
       />
       <div className="flex min-w-0 flex-1 flex-col pb-14 lg:pb-0">
         <header className="sticky top-0 z-10 bg-frame">
-          <div className="flex h-12 items-center gap-1 pr-1 pl-4 lg:grid lg:grid-cols-[1fr_--spacing(105)_1fr] lg:gap-3 lg:pr-3 lg:pl-5">
+          <div className="flex h-12 items-center gap-1 px-4 lg:grid lg:grid-cols-[1fr_--spacing(105)_1fr] lg:gap-3 lg:px-8">
             {back ? (
               <div className="flex min-w-0 flex-1 items-center gap-1 lg:hidden">
                 <AppLink
                   href={back.href}
                   aria-label={back.label}
-                  className="grid size-11 shrink-0 place-items-center rounded-md hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  // the chevron, not its 44px target, on the content edge
+                  className="-ml-3.5 grid size-11 shrink-0 place-items-center rounded-md hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
                   <ChevronLeftIcon aria-hidden="true" className="size-4" />
                 </AppLink>
@@ -623,7 +618,7 @@ export function AppShell({
             <div className="flex items-center gap-2 px-4 pt-3 lg:hidden">
               <ShellHeading
                 kind={headingKind}
-                className="min-w-0 text-base font-medium"
+                className="min-w-0 text-lg font-semibold"
               >
                 {heading}
               </ShellHeading>
