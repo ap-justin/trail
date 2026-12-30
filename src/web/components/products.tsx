@@ -232,7 +232,7 @@ export function ProductsView(props: ProductsViewProps) {
   const now = useMinuteClock(props.now);
   const teamsHeading = useId();
   if (props.status === "loading")
-    return <ListSkeleton className="px-4 lg:px-6" />;
+    return <ListSkeleton className="px-4 lg:px-8 lg:pt-6" />;
   if (props.status === "error")
     return <ProductsError onRetry={props.onRetry} />;
   if (props.products.length === 0) {
@@ -242,7 +242,7 @@ export function ProductsView(props: ProductsViewProps) {
   }
   const { products, teams } = splitByKind(props.products);
   return (
-    <div className="flex flex-col max-lg:pt-3 lg:px-6 lg:py-2">
+    <div className="flex flex-col max-lg:pt-3 lg:px-6 lg:pt-4 lg:pb-2">
       {products.length > 0 && (
         <>
           <ProductsTable products={products} noun="Product" now={now} />

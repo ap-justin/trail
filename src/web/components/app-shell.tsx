@@ -179,8 +179,9 @@ function Sidebar({
 >) {
   const groups = splitByKind(products);
   return (
-    <aside className="sticky top-0 hidden h-dvh w-58 shrink-0 flex-col gap-0.5 px-2 py-3 lg:flex">
-      <Logo className="h-8 px-2" />
+    <aside className="sticky top-0 hidden h-dvh w-58 shrink-0 flex-col gap-0.5 px-2 pb-3 lg:flex">
+      {/* the top bar's height, so the two share a centre line; shrink-0 or a long product list squeezes it */}
+      <Logo className="-mb-0.5 h-12 shrink-0 px-2" markClassName="h-3.5" />
       <nav aria-label="Main" className="flex flex-col gap-0.5">
         {navItems(viewer.isOwner, false).map((item) => (
           <AppLink

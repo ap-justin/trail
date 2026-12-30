@@ -208,7 +208,7 @@ function ProjectCards({
 export function ProjectsView(props: ProjectsViewProps) {
   const now = useMinuteClock(props.now);
   if (props.status === "loading")
-    return <ListSkeleton className="px-4 lg:px-6" />;
+    return <ListSkeleton className="px-4 lg:px-8 lg:pt-6" />;
   if (props.status === "error")
     return <ProjectsError onRetry={props.onRetry} />;
   if (props.projects.length === 0) {
@@ -221,7 +221,7 @@ export function ProjectsView(props: ProjectsViewProps) {
     );
   }
   return (
-    <div className="flex flex-col max-lg:pt-3 lg:px-6 lg:py-2">
+    <div className="flex flex-col max-lg:pt-3 lg:px-6 lg:pt-4 lg:pb-2">
       <ProjectsTable projects={props.projects} now={now} />
       <ProjectCards projects={props.projects} now={now} />
     </div>

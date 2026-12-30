@@ -302,7 +302,7 @@ export function ProductView(props: ProductViewProps) {
         const picked = panes.find(([value]) => value === next);
         if (picked) setPane(picked[0]);
       }}
-      className="gap-0 lg:gap-8 lg:px-6 lg:py-4 xl:data-horizontal:flex-row"
+      className="gap-0 lg:gap-8 lg:px-6 lg:pt-6 lg:pb-4 xl:data-horizontal:flex-row"
     >
       {detail?.repoUrl && (
         <RepoLink
