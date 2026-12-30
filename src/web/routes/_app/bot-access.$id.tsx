@@ -165,7 +165,7 @@ function OwnerRequest({ id }: { id: string }) {
           onRetry={() => void query.refetch()}
         />
       );
-    return <ListSkeleton className="px-4 lg:pr-6 lg:pl-8" />;
+    return <ListSkeleton className="px-4 lg:pt-7 lg:pr-6 lg:pl-8" />;
   }
   const blocked = needsStatus && query.data.status === "pending";
   return (

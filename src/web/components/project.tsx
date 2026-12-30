@@ -470,7 +470,7 @@ function ProjectBody(props: ProjectBodyProps) {
     product: filters.product,
   };
   return (
-    <div className="flex flex-col lg:gap-9 xl:flex-row lg:px-6 lg:pt-4 lg:pb-7">
+    <div className="flex flex-col lg:gap-9 xl:flex-row lg:px-6 lg:pt-6 lg:pb-7">
       <div className="@container flex min-w-0 flex-1 flex-col">
         <div className="flex flex-col px-4 pt-2 lg:px-2 lg:pt-0">
           <p className="text-xs text-muted-foreground max-lg:sr-only">Goal</p>
@@ -553,7 +553,7 @@ export function ProjectView({
 }: ProjectViewProps) {
   const now = useMinuteClock(fixedNow);
   if (project.status === "loading")
-    return <ListSkeleton className="px-4 lg:px-6" />;
+    return <ListSkeleton className="px-4 lg:px-8 lg:pt-6" />;
   if (project.status === "error") {
     return (
       <ErrorState
